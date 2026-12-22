@@ -46,6 +46,7 @@ de la caja y no conoce los gates.
 | `cerrar --wi ID` | Pasa a `cerrado` un WI (tambien uno `listo`) cuyo PR se mergeo: lo confirma en el tracker y anota el commit mergeado. Con `--docker --aplicar` quema la caja enseguida. |
 | `quemar (--wi ID \| --cerradas)` | Borra todo lo de una caja cerrada en el nodo (ver "Quemar"). Sin `--aplicar` lista lo que borraria. |
 | `enfriar [--wi ID]` | Para las cajas sin actividad real (ver "Enfriar"). Lo corre el timer `agent-box-enfriar`. |
+| `tiempos` | Horas de caja, hora reloj y paralelismo (ver "Tiempos"). Lectura: corre siempre. |
 | `retomar --wi ID` | Arranca una caja fria. `paso`, `preparar` y `publicar` lo hacen solos. |
 | `olvidar --wi ID` | Saca el WI del estado (a `olvidados/`) y quema la caja; se niega si hay trabajo sin publicar. |
 
@@ -413,6 +414,24 @@ worktree se mide por debajo de 1% de CPU y tampoco escribio en ese plazo, cuenta
 no se puede medir la CPU, no se enfria. El worktree queda y
 la RAM se libera. El estado dice `enfriada` y `enfriadaDesde`. `paso`, `preparar`, `publicar` y
 `retomar` la arrancan solos (y le reescriben el DNS); si el contenedor no existe, lo dicen.
+
+## Tiempos
+
+`boxd tiempos` lee el estado y no lo modifica. Tres numeros:
+
+- **Horas de caja:** suma del trabajo de cada WI. Dos cajas en la misma hora suman dos.
+- **Hora reloj:** union de esos tramos. Es el rato del dia en el que al menos una caja trabajaba.
+- **Paralelismo:** la diferencia. No es una hora facturable; dice cuantas cajas se pisaron.
+
+Una sesion se corta cuando pasan mas de 30 minutos sin un evento de trabajo (el mismo plazo
+que enfriar). `etapa inactiva`, `sin-cambios` y `enfriar` no alargan la sesion: son el reloj
+anotando que no hubo nada. El **span** (de la primera marca a la ultima, incluyendo
+`actualizado`) se imprime para verlo y no se usa: una caja abierta de noche no trabajo de noche.
+
+El anillo guarda 50 eventos. A partir de ahora cada evento de trabajo tambien alarga `sesiones`
+y `abierta`, y eso no se recorta. Un WI viejo cuyo primer evento ya no es `admitido` sale
+`recortado: true`: su hora de caja es un piso, le falta el arranque. La mediana de terminados
+mira solo fase `listo` o `cerrado`.
 
 ## Quemar
 

@@ -55,6 +55,8 @@ Verbos
   harness --wi ID --config ARCHIVO
                     lleva a una caja viva un cambio de cmd o memMb de sus gates, sin baja y
                     alta. Sin --aplicar muestra la diferencia. El archivo va fuera del worktree
+  tiempos           horas de caja (suma), hora reloj (unión) y paralelismo.
+                    Una sesión se corta con 30 min sin trabajo. inactiva no cuenta
   latido [--wi ID]  recalcula la etapa mirando los archivos de la rama
   veredicto --wi ID --aprueba|--rechaza --quien NOMBRE [--nota TEXTO]
                     anota la revisión del commit actual, hecha por alguien que no es el autor
@@ -788,6 +790,17 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		}}, nil)
 	case "harness":
 		return verboHarness(st, *aplicar, rest[1:], stdout, stderr, *jsonOut)
+	case "tiempos":
+		sub := flag.NewFlagSet("tiempos", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		todos, err := st.Lista()
+		if err != nil {
+			return escribir(stdout, *jsonOut, "tiempos", false, nil, err)
+		}
+		return escribir(stdout, *jsonOut, "tiempos", true, reloj.Medir(todos), nil)
 	case "retomar":
 		return verboRetomar(ctx, st, dk, *conDocker, dnsLista, rest[1:], stdout, stderr, *jsonOut)
 	case "enfriar":

@@ -28,6 +28,8 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 		}
 	case d["wi"] != nil && d["memoria"] != nil: // un informe: publicar, paso, preparar
 		informe(w, op, d)
+	case op == "tiempos":
+		tiempos(w, d)
 	case d["cajas"] != nil:
 		tabla(w, d["cajas"].([]any))
 	case d["cambios"] != nil && d["hash"] != nil:
@@ -65,6 +67,17 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 			fmt.Fprintf(w, " (%s)", mensaje)
 		}
 		fmt.Fprintln(w)
+	}
+}
+
+func tiempos(w io.Writer, d map[string]any) {
+	fmt.Fprintf(w, "caja %v h · reloj %v h · paralelo %v h · span %v h · %v cajas · %v terminados (mediana %v h) · %v recortadas\n",
+		d["cajaH"], d["relojH"], d["paraleloH"], d["spanH"], d["n"], d["nTerminados"], d["medianaTerminadosH"], d["recortados"])
+	repos, _ := d["porRepo"].([]any)
+	for _, x := range repos {
+		r, _ := x.(map[string]any)
+		fmt.Fprintf(w, "  %-20s n=%v  caja %v h  mediana %v h  terminados %v (mediana %v h)  reloj %v h\n",
+			r["repo"], r["n"], r["activoH"], r["medianaH"], r["nTerminados"], r["medianaTerminadosH"], r["relojH"])
 	}
 }
 
