@@ -7,8 +7,8 @@ import (
 	"strings"
 )
 
-// Causas de un gate rojo. Las tres primeras son de infraestructura: boxd las reintenta
-// una vez sola, sin que nadie lo pida.
+// Causas de un gate rojo. Las tres primeras son de infraestructura; memoria y red se
+// reintentan una vez solas, timeout no.
 const (
 	CausaMemoria     = "memoria"
 	CausaRed         = "red"
@@ -21,7 +21,8 @@ const (
 // LineasFallo es cuánto de la salida de un gate rojo queda en el estado.
 const LineasFallo = 60
 
-// colaRunner es cuánto de la salida guardan los runners: alcanza para 60 líneas largas.
+// colaRunner es cuánto de la salida guardan los runners (colaCircular): alcanza para 60
+// líneas largas.
 const colaRunner = 16 * 1024
 
 // Fallo es el último gate rojo de la caja, legible sin entrar al nodo. Lo lee el plugin
@@ -50,9 +51,15 @@ type Fallo struct {
 	Escalado bool `json:"escalado,omitempty"`
 }
 
-// EsInfra dice si la causa se reintenta sola.
+// EsInfra dice si la causa es del nodo y no del código.
 func EsInfra(causa string) bool {
 	return causa == CausaMemoria || causa == CausaRed || causa == CausaTimeout
+}
+
+// SeReintenta dice si boxd vuelve a correr el gate solo, una vez. Un timeout no: repetir
+// un gate que ya gastó su plazo entero duplica la espera y casi nunca cambia el resultado.
+func SeReintenta(causa string) bool {
+	return causa == CausaMemoria || causa == CausaRed
 }
 
 // ColaLineas devuelve las últimas n líneas de s.
@@ -63,14 +70,6 @@ func ColaLineas(s string, n int) string {
 		lineas = lineas[len(lineas)-n:]
 	}
 	return strings.Join(lineas, "\n")
-}
-
-// colaBytes recorta por el final, para los runners.
-func colaBytes(s string) string {
-	if len(s) > colaRunner {
-		return s[len(s)-colaRunner:]
-	}
-	return s
 }
 
 var (
@@ -97,15 +96,19 @@ func Redactar(s string) string {
 	return s
 }
 
+// Marcas de memoria y de red: patrones con forma (un errno, la línea que escribe el runtime
+// o el kernel), no palabras sueltas. Una URL del registro de paquetes en la salida, o un
+// test que se llama "killed process", no dicen nada de la infraestructura.
 var (
-	marcasMemoria = []string{"out of memory", "javascript heap out of memory", "cannot allocate memory", "enomem",
-		"oomkilled", "oom-kill", "oom killer", "killed process", "memory limit", "allocation failed",
-		"system.outofmemoryexception", "fatal error: runtime: out of memory", "signal: killed"}
-	marcasRedGate = []string{"getaddrinfo enotfound", "getaddrinfo eai_again", "eai_again", "econnreset",
-		"socket hang up", "network timeout", "etimedout", "temporary failure in name resolution",
-		"could not resolve host", "name or service not known", "err_socket_timeout", "network is unreachable",
-		"tls handshake timeout", "unable to load the service index", "registry.npmjs.org", "api.nuget.org",
-		"failed to download", "request to https://", "connect etimedout", "eproto"}
+	reMemoriaGate = regexp.MustCompile(`javascript heap out of memory|fatal error: runtime: out of memory|` +
+		`system\.outofmemoryexception|java\.lang\.outofmemoryerror|std::bad_alloc|\benomem\b|cannot allocate memory|` +
+		`out of memory: killed process \d+|memory cgroup out of memory|invoked oom-killer`)
+	reRedGate = regexp.MustCompile(`getaddrinfo (enotfound|eai_again)|\b(eai_again|econnreset|etimedout|err_socket_timeout|eproto)\b|` +
+		`socket hang up|network timeout at|temporary failure in name resolution|could not resolve host|` +
+		`name or service not known|network is unreachable|tls handshake timeout|unable to load the service index|\bnu1301\b`)
+)
+
+var (
 	marcasCredGate = []string{"authentication failed", "could not read username", "terminal prompts disabled",
 		"tf400813", "bad credentials", "npm err! code e401", "npm error code e401", "npm err! code e403",
 		"npm error code e403", "401 unauthorized", "403 forbidden", "response status code does not indicate success: 401"}
@@ -164,21 +167,34 @@ func contieneAlguna(b string, ms []string) bool {
 	return false
 }
 
-// ClasificarGate dice por qué falló un gate. oom es lo que vio el cgroup de la caja
-// (memory.events: oom_kill subió durante el gate).
+// MarcaPlazo es la línea que los runners agregan a la salida cuando cortan un gate por plazo.
+// MarcaSinConfirmar la acompaña si boxd no pudo confirmar que los procesos del gate terminaron.
+const (
+	MarcaPlazo        = "[boxd] el gate pasó su plazo"
+	MarcaSinConfirmar = "NO se pudo confirmar que sus procesos terminaron"
+)
+
+// ClasificarGate dice por qué falló un gate. oom es la evidencia de afuera del gate: docker
+// inspect dice que el contenedor murió por memoria, o el cgroup contó un oom_kill. Lo que
+// boxd ve desde afuera (su corte por plazo, esa evidencia) va antes que el texto de la salida.
 func ClasificarGate(exit int, salida string, oom bool) (string, []string) {
 	b := strings.ToLower(salida)
 	tests := TestsFallidos(salida)
 	switch {
-	case oom || exit == 137 || contieneAlguna(b, marcasMemoria):
+	// La evidencia de memoria va antes que el exit 124 y que la marca de plazo en la salida:
+	// las dos las puede producir el propio gate. El plazo que boxd confirmó por su reloj lo
+	// impone quien llama (vivo), no este texto.
+	case oom:
 		return CausaMemoria, tests
-	case exit == 124 || strings.Contains(b, "[boxd] el gate pasó su plazo"):
+	case exit == 124 || strings.Contains(salida, MarcaPlazo):
 		return CausaTimeout, tests
+	case exit == 137 || reMemoriaGate.MatchString(b):
+		return CausaMemoria, tests
 	case len(tests) > 0 || reExitCodigo.MatchString(b):
 		return CausaCodigo, tests
 	case contieneAlguna(b, marcasCredGate):
 		return CausaCredencial, nil
-	case contieneAlguna(b, marcasRedGate):
+	case reRedGate.MatchString(b):
 		return CausaRed, nil
 	case exit > 0 && contieneAlguna(b, marcasCodigo):
 		return CausaCodigo, nil
@@ -237,10 +253,11 @@ func Diagnosticar(f Fallo, libresMB int) string {
 		}
 		return strings.TrimSpace("Se quedó sin memoria:" + pide + libres)
 	case CausaTimeout:
-		if dos {
-			return "Pasó su plazo dos veces (" + strconv.FormatInt(f.DuracionMS/60000, 10) + " min la última): " + ultimaUtil(f.Salida)
+		d := "Pasó su plazo (" + strconv.FormatInt(f.DuracionMS/60000, 10) + " min) y no se reintenta: " + ultimaUtil(f.Salida)
+		if strings.Contains(f.Salida, MarcaSinConfirmar) {
+			d += ". " + MarcaSinConfirmar + ": puede quedar memoria tomada en la caja"
 		}
-		return "Pasó su plazo: " + ultimaUtil(f.Salida)
+		return d
 	case CausaRed:
 		if dos {
 			return "Falló la red dos veces (DNS o registro de paquetes): " + ultimaUtil(f.Salida)
@@ -249,5 +266,34 @@ func Diagnosticar(f Fallo, libresMB int) string {
 	case CausaCredencial:
 		return "Credencial rechazada: " + ultimaUtil(f.Salida) + ". Hay que renovar la credencial del nodo"
 	}
-	return fmt.Sprintf("El gate %s salió con exit %d sin causa reconocible: %s", f.Gate, f.Exit, ultimaUtil(f.Salida))
+	d := fmt.Sprintf("El gate %s salió con exit %d sin causa reconocible: %s", f.Gate, f.Exit, ultimaUtil(f.Salida))
+	return d + pistaDesconocida(f.Salida)
+}
+
+var (
+	rePasaron    = regexp.MustCompile(`(?im)^\s*(?:tests:\s+)?(\d+) passed\b|passed!\s+-\s+failed:\s+0,\s+passed:\s+(\d+)`)
+	reRojos      = regexp.MustCompile(`(?i)\b[1-9]\d* (failed|flaky|interrupted|did not run)\b|\bfailed:\s+[1-9]`)
+	reSinReporte = regexp.MustCompile(`(?im)^.*(sin reporte\b.*|\.trx\b.*(no existe|not found|no se encontr)|no se encontr.*\.trx).*$`)
+	rePrimerErr  = regexp.MustCompile(`(?im)^.*\b(error|exception|fatal|panic|no such file|not found|permission denied)\b.*$`)
+)
+
+// pistaDesconocida suma al diagnóstico de una causa desconocida lo que la salida sí dice,
+// sin inventar una causa: que los tests pasaron y el exit vino de otro lado, que el comando
+// avisa que no hay reporte, y la primera línea con forma de error.
+func pistaDesconocida(salida string) string {
+	var out string
+	if m := rePasaron.FindStringSubmatch(salida); m != nil && !reRojos.MatchString(salida) {
+		n := m[1]
+		if n == "" {
+			n = m[2]
+		}
+		out += ". La salida dice " + n + " passed y ningún test rojo: el exit distinto de cero no viene de un test (mirar qué más corre el comando del gate: cobertura, reporte, pasos después de los tests)"
+	}
+	if l := reSinReporte.FindString(salida); l != "" {
+		out += ". El comando del gate avisa que falta el reporte de tests (el mensaje es del script del harness, no de boxd): " + recortar(strings.TrimSpace(l), 160)
+	}
+	if l := strings.TrimSpace(rePrimerErr.FindString(salida)); l != "" && !strings.Contains(out, recortar(l, 160)) && recortar(l, 160) != ultimaUtil(salida) {
+		out += ". Primera línea con error: " + recortar(l, 160)
+	}
+	return out
 }

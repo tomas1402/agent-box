@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -157,11 +158,35 @@ func (d Docker) Baja(ctx context.Context, id string) error {
 	return err
 }
 
-// Aplicar mueve el techo duro. Docker no escribe memory.high: devuelve falso.
+// Aplicar mueve el techo duro y confirma con docker inspect (HostConfig.Memory) que quedó.
+// El bool no dice si salió bien: docker no escribe memory.high, así que es siempre falso.
+// El único fracaso es el error.
 func (d Docker) Aplicar(id string, maxMB, _ int) (bool, error) {
 	args := ArgsDockerUpdate("box-"+id, maxMB)
-	_, err := d.salida(context.Background(), args[1:]...)
-	return false, err
+	if _, err := d.salida(context.Background(), args[1:]...); err != nil {
+		return false, err
+	}
+	real, err := d.TechoMB(context.Background(), id)
+	if err != nil {
+		return false, err
+	}
+	if real != maxMB {
+		return false, &Error{Codigo: "techo", Mensaje: fmt.Sprintf("docker no dejó el techo pedido en box-%s: se pidieron %d MB y docker inspect dice %d MB", id, maxMB, real)}
+	}
+	return false, nil
+}
+
+// TechoMB es el techo de memoria que la caja tiene de verdad (HostConfig.Memory).
+func (d Docker) TechoMB(ctx context.Context, id string) (int, error) {
+	out, err := d.salida(ctx, "inspect", "-f", "{{.HostConfig.Memory}}", "box-"+id)
+	if err != nil {
+		return 0, err
+	}
+	b, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil {
+		return 0, &Error{Codigo: "docker", Mensaje: "inspect no devolvió el techo de box-" + id + ": " + ultimaLinea(out)}
+	}
+	return int(b / (1024 * 1024)), nil
 }
 
 type inspeccion struct {
@@ -239,30 +264,112 @@ type EnCaja struct {
 	Usuario string
 }
 
+// guionGate corre el cmd del gate como líder de un grupo de procesos propio (set -m: cada
+// trabajo en segundo plano tiene su grupo) y deja el número de grupo en un archivo de la
+// caja, para poder matarlo entero si vence el plazo. $1 es el cmd, $2 el nonce de la corrida.
+const guionGate = `set -m
+bash -lc "$1" &
+p=$!
+echo "$p" > "/tmp/.boxd-gate-$2"
+wait "$p"
+e=$?
+rm -f "/tmp/.boxd-gate-$2"
+exit $e`
+
+// guionMatar mata el grupo de procesos del gate y espera a que no quede ninguno vivo (un
+// zombi no cuenta). Sale 0 solo si lo confirmó. $1 es el nonce.
+const guionMatar = `f="/tmp/.boxd-gate-$1"
+g=$(cat "$f" 2>/dev/null)
+case "$g" in ''|*[!0-9]*|0|1) echo "no quedó anotado el grupo de procesos del gate"; exit 3 ;; esac
+command -v ps >/dev/null 2>&1 || { kill -KILL -- "-$g" 2>/dev/null; echo "la caja no tiene ps: se mandó la señal y no se puede confirmar"; exit 4; }
+# vivo: 0 queda alguno vivo, 1 no queda ninguno, 2 ps falló (no se sabe: no es "terminó").
+vivo() {
+  l=$(ps -A -o pgid= -o stat=) || return 2
+  [ -n "$l" ] || return 2
+  while read -r pg st; do
+    if [ "$pg" = "$g" ]; then case "$st" in Z*) ;; *) return 0 ;; esac; fi
+  done <<EOF_PS
+$l
+EOF_PS
+  return 1
+}
+i=0
+r=2
+while [ "$i" -lt 20 ]; do
+  kill -KILL -- "-$g" 2>/dev/null
+  vivo
+  r=$?
+  if [ "$r" -eq 1 ]; then rm -f "$f"; exit 0; fi
+  if [ "$r" -eq 2 ]; then echo "ps falló en la caja: se mandó la señal al grupo $g y no se puede confirmar"; exit 4; fi
+  i=$((i+1))
+  sleep 0.5
+done
+echo "siguen vivos procesos del grupo $g"
+exit 1`
+
+// PlazoMatar es cuánto espera boxd a que el grupo del gate termine después de matarlo.
+const PlazoMatar = 30 * time.Second
+
 func (e EnCaja) Run(ctx context.Context, dir, _ string, cmd string) (int, string, error) {
+	nonce := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	args := []string{"exec", "-w", dir}
 	if e.Usuario != "" {
 		args = append(args, "-u", e.Usuario)
 	}
-	args = append(args, "box-"+e.ID, "bash", "-lc", cmd)
+	args = append(args, "box-"+e.ID, "bash", "-c", guionGate, "boxd-gate", cmd, nonce)
 	c := exec.CommandContext(ctx, e.Docker.bin(), args...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Al vencer el plazo, matar el docker exec no mata lo que quedó adentro: primero se mata
+	// el grupo del gate en la caja y se confirma, después el cliente. Run no vuelve (y nadie
+	// devuelve la memoria) hasta que eso terminó.
+	mato, confirmado, detalle := false, false, ""
+	c.Cancel = func() error {
+		if ctx.Err() == context.DeadlineExceeded {
+			confirmado, detalle = e.matarGrupo(nonce)
+			mato = true
+		}
+		return c.Process.Kill()
+	}
 	c.WaitDelay = 5 * time.Second
-	out, err := c.CombinedOutput()
-	cola := colaBytes(string(out))
+	salida := nuevaCola()
+	c.Stdout, c.Stderr = salida, salida
+	err := c.Run()
+	cola := salida.String()
 	if err == nil {
 		return 0, cola, nil
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		// Matar el docker exec no mata lo que quedó adentro: se corta por nombre de comando.
-		_ = exec.Command(e.Docker.bin(), "exec", "box-"+e.ID, "pkill", "-KILL", "-f", cmd).Run()
-		return 124, cola + "\n[boxd] el gate pasó su plazo y se cortó", nil
+		if !mato {
+			confirmado, detalle = e.matarGrupo(nonce)
+		}
+		if confirmado {
+			return 124, cola + "\n" + MarcaPlazo + ": se mató su grupo de procesos y se confirmó que terminó", nil
+		}
+		return 124, cola + "\n" + MarcaPlazo + "; " + MarcaSinConfirmar + ": " + detalle, nil
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return ee.ExitCode(), cola, nil
 	}
 	return -1, cola, err
+}
+
+// matarGrupo mata el grupo de procesos del gate adentro de la caja, como root y con un
+// plazo propio (el del gate ya venció). Una caja que ya no corre cuenta como terminado.
+func (e EnCaja) matarGrupo(nonce string) (bool, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), PlazoMatar)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, e.Docker.bin(), "exec", "-u", "root", "box-"+e.ID, "bash", "-c", guionMatar, "boxd-matar", nonce).CombinedOutput()
+	if err == nil {
+		return true, ""
+	}
+	if fin, ok := e.Docker.Fin(context.Background(), e.ID); ok && !fin.Corre() {
+		return true, ""
+	}
+	if d := ultimaLinea(string(out)); d != "" {
+		return false, d
+	}
+	return false, err.Error()
 }
 
 // Metrica es el consumo de una caja ahora mismo.

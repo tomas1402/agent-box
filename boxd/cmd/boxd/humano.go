@@ -32,6 +32,8 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 		tiempos(w, d)
 	case d["cajas"] != nil:
 		tabla(w, d["cajas"].([]any))
+	case d["cambios"] != nil && d["hash"] != nil:
+		harness(w, d)
 	case d["fase"] != nil && d["id"] != nil:
 		if v, si := d["veredicto"].(map[string]any); si && op == "veredicto" {
 			que := "rechazado"
@@ -187,7 +189,30 @@ func tabla(w io.Writer, cajas []any) {
 		} else if _, hay := c["metricas"]; !hay {
 			ram = "-"
 		}
+		if q, _ := c["quietaDias"].(float64); q > 0 {
+			detalle = strings.TrimSpace(fmt.Sprintf("%s · quieta hace %.0f días", detalle, q))
+		}
 		fmt.Fprintf(w, "%-10v %-11v %-12s %-12s %s\n", c["id"], c["fase"], etapa, ram, detalle)
+	}
+}
+
+func harness(w io.Writer, d map[string]any) {
+	cambios, _ := d["cambios"].([]any)
+	for _, x := range cambios {
+		c, _ := x.(map[string]any)
+		fmt.Fprintf(w, "  %v.%v: %v -> %v\n", c["gate"], c["campo"], c["antes"], c["despues"])
+	}
+	nt, _ := d["noTocado"].([]any)
+	for _, x := range nt {
+		fmt.Fprintf(w, "  no se toca: %v\n", x)
+	}
+	switch {
+	case len(cambios) == 0:
+		fmt.Fprintf(w, "harness %v: la caja %v ya tiene ese cmd y memMb\n", d["hash"], d["wi"])
+	case d["aplicado"] == true:
+		fmt.Fprintf(w, "harness %v aplicado a la caja %v: vale desde el próximo gate\n", d["hash"], d["wi"])
+	default:
+		fmt.Fprintf(w, "sin --aplicar: esto es lo que cambiaría en la caja %v (harness %v)\n", d["wi"], d["hash"])
 	}
 }
 

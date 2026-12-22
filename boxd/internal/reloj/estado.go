@@ -128,6 +128,9 @@ type WI struct {
 	Quemada        bool          `json:"quemada,omitempty"`
 	QuemadaTS      string        `json:"quemadaTs,omitempty"`
 	QuemaBloqueada *BloqueoQuema `json:"quemaBloqueada,omitempty"`
+	// QuietaDias: días sin actividad real. Lo calcula `lista` al mostrar (DiasQuieta) cuando
+	// pasa el umbral; no se guarda.
+	QuietaDias int `json:"quietaDias,omitempty"`
 }
 
 type Store struct {
@@ -178,6 +181,7 @@ func (s Store) Save(w WI) error {
 	if err != nil {
 		return err
 	}
+	w.QuietaDias = 0
 	b, err := json.MarshalIndent(w, "", "  ")
 	if err != nil {
 		return err

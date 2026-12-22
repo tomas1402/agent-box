@@ -229,7 +229,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 			exit = -1
 		}
 		res := GateInforme{Nombre: g.Nombre, Exit: exit, Cola: cola}
-		if preexisting(w.Baseline, g.Nombre, exit) {
+		if vv.excusado(g.Nombre, exit) {
 			res.Preexisting = true
 		}
 		inf.Gates = append(inf.Gates, res)
@@ -591,6 +591,21 @@ func Paso(ctx context.Context, st Store, id, gate string, run Runner, g Git, aho
 
 // PasoCon es Paso con admisión y techo por gate (rob) sobre la caja (mem).
 func PasoCon(ctx context.Context, st Store, id, gate string, run Runner, g Git, ahora time.Time, rob *Robustez, mem Memoria) (Informe, error) {
+	// Primero la traba, después leer: el gate (su cmd, su memMb) se elige del estado que
+	// nadie más puede estar cambiando, no de una copia leída antes.
+	soltar, ocupado, err := st.Trabar(id, false)
+	if err != nil {
+		return Informe{}, err
+	}
+	if ocupado {
+		w, err := st.Load(id)
+		if err != nil {
+			return Informe{}, err
+		}
+		// Otro boxd corre un gate sobre esta caja: acá no se toca nada, tampoco su techo.
+		return Informe{WI: id, Fase: w.Fase, Codigo: "en_curso"}, nil
+	}
+	defer soltar()
 	w, err := st.Load(id)
 	if err != nil {
 		return Informe{}, err
@@ -614,20 +629,14 @@ func PasoCon(ctx context.Context, st Store, id, gate string, run Runner, g Git, 
 	if run == nil {
 		return Informe{}, &Error{Codigo: "runner_ausente"}
 	}
-	soltar, ocupado, err := st.Trabar(id, false)
-	if err != nil {
-		return Informe{}, err
-	}
-	if ocupado {
-		return Informe{WI: id, Fase: w.Fase, Codigo: "en_curso"}, nil
-	}
-	defer soltar()
 	if sinDependencias(w) {
 		return Informe{WI: id, Fase: w.Fase, Codigo: "sin_dependencias", Detalle: detalleSinDependencias(w)}, nil
 	}
 	nombre, cmd := elegido.Nombre, elegido.Cmd
-	if w, err = st.Load(id); err != nil {
-		return Informe{}, err
+	// La caja vuelve al techo de edición al terminar, con la traba todavía tomada: quien no
+	// la tiene no le baja la memoria a un gate ajeno.
+	if rob != nil && mem != nil && rob.PisoMB > 0 {
+		defer func() { _, _ = mem.Aplicar(id, rob.PisoMB, rob.PisoMB*2/3) }()
 	}
 	t0 := time.Now()
 	tiempos := map[string]int64{}
@@ -645,7 +654,7 @@ func PasoCon(ctx context.Context, st Store, id, gate string, run Runner, g Git, 
 	w.Actualizado = ahora.Format(time.RFC3339)
 	inf := Informe{
 		WI: id, Fase: w.Fase,
-		Gates: []GateInforme{{Nombre: gate, Exit: exit, Cola: cola, Preexisting: preexisting(w.Baseline, gate, exit)}},
+		Gates: []GateInforme{{Nombre: gate, Exit: exit, Cola: cola, Preexisting: v.excusado(gate, exit)}},
 	}
 	cerrarCorrida(ctx, &w, &inf, "paso", ahora, t0, tiempos, g, ahora)
 	if err := st.Save(w); err != nil {
