@@ -102,6 +102,14 @@ def ids(boxd: Path, estado: Path) -> set[str]:
     return {str(c.get("wi") or c.get("id")) for c in datos["datos"].get("cajas") or []}
 
 
+def boxctl_anda(boxctl: Path) -> bool:
+    """`boxctl estado` pasa por casi todo lo que usan el vigia y el gc."""
+    try:
+        return bool(json.loads(correr(sys.executable, str(boxctl), "--json", "estado")).get("ok"))
+    except (Falla, ValueError):
+        return False
+
+
 def dir_estado() -> Path:
     return Path(leer_conf(BOXD_CONF).get("estado-dir") or "/var/lib/agent-box/wi")
 
@@ -138,11 +146,13 @@ def desempacar(datos: bytes, dst: Path) -> list[str]:
     return nombres
 
 
-def probar(dir_bin: Path, version: str, estado: Path, esperados: set[str] | None) -> None:
+def probar(dir_bin: Path, version: str, estado: Path, esperados: set[str] | None, con_boxctl: bool) -> None:
     if (v := version_de(dir_bin / "boxd")) != version:
         raise Falla(f"boxd dice {v}, se esperaba {version}")
     correr(sys.executable, str(dir_bin / "boxctl"), "--json", "version")
     correr(sys.executable, str(dir_bin / "agent-box-actualizar"), "--help")
+    if con_boxctl and not boxctl_anda(dir_bin / "boxctl"):
+        raise Falla("boxctl estado falla, y con la version instalada anda")
     vistos = ids(dir_bin / "boxd", estado)
     if esperados is not None and vistos != esperados:
         raise Falla(f"boxd {version} no ve las mismas cajas: {len(vistos)} contra {len(esperados)}")
@@ -235,20 +245,21 @@ def actualizar(aplicar: bool) -> dict:
     if hashlib.sha256(datos).hexdigest() != paquete.get("sha256"):
         raise Falla(f"el sha256 de {paquete['archivo']} no coincide")   # descarga rota: se reintenta
     DATOS.mkdir(parents=True, exist_ok=True)
+    andaba = (BIN / "boxctl").exists() and boxctl_anda(BIN / "boxctl")
     with tempfile.TemporaryDirectory(prefix="prueba-", dir=DATOS) as tmp:
         nuevo = Path(tmp) / "bin"
         nuevo.mkdir()
         try:
             nombres = desempacar(datos, nuevo)
             estado = copiar_estado(Path(tmp) / "wi")
-            probar(nuevo, nueva, estado, ids(BIN / "boxd", estado) if instalada else None)
+            probar(nuevo, nueva, estado, ids(BIN / "boxd", estado) if instalada else None, andaba)
         except Exception as e:
             descartar(nueva, str(e))
             raise Falla(f"la version {nueva} no paso la prueba y no se instalo: {e}") from e
         respaldo = respaldar(nombres, instalada)
         try:
             poner(nuevo, nombres)
-            probar(BIN, nueva, dir_estado(), None)
+            probar(BIN, nueva, dir_estado(), None, andaba)
         except BaseException as e:
             reponer(respaldo, nombres)
             descartar(nueva, str(e))

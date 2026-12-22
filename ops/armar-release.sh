@@ -15,7 +15,7 @@ for arq in amd64 arm64; do
   chmod 755 "$tmp/boxctl"
   f="agent-box-linux-$arq.tar.gz"
   # Sin entrada para el directorio: el nodo solo acepta archivos.
-  (cd "$tmp" && COPYFILE_DISABLE=1 tar czf - -- *) > "dist/$f"
+  (cd "$tmp" && COPYFILE_DISABLE=1 tar --no-xattrs -czf - -- *) > "dist/$f"
   sha=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "dist/$f")
   paquetes="$paquetes${paquetes:+, }\"$arq\": {\"archivo\": \"$f\", \"sha256\": \"$sha\"}"
   rm -r "$tmp"

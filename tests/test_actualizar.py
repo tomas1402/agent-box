@@ -129,6 +129,14 @@ class Actualizar(unittest.TestCase):
             self.m.actualizar(True)
         self.quedo_lo_viejo()
 
+    def test_boxctl_que_deja_de_andar_no_se_instala(self):
+        self.poner("boxctl", "print('{\"ok\": true}')\n")
+        viejo = self.leer("boxctl")
+        self.publicar("v0.2.0", boxctl="import sys\nprint('{\"ok\": %s}' % str('version' in sys.argv).lower())\n")
+        with self.assertRaisesRegex(self.m.Falla, "boxctl estado falla"):
+            self.m.actualizar(True)
+        self.assertEqual(self.leer("boxctl"), viejo)
+
     def test_si_falla_ya_instalada_repone(self):
         self.publicar("v0.2.0", boxd=boxd("v0.2.0", lista_en=str(self.m.DATOS)))
         with self.assertRaisesRegex(self.m.Falla, "se repuso v0.1.0"):
