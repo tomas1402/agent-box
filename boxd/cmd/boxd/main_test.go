@@ -455,3 +455,35 @@ func TestCLIAltaDeCajaViejaValidaYMontaElMismoWorktree(t *testing.T) {
 		t.Fatalf("%d %s", c, out)
 	}
 }
+
+// Quien arma el directorio con `git worktree add` no tiene que enterarse del cambio de modelo.
+func TestCLIAltaPasaUnGitWorktreeAClonPropio(t *testing.T) {
+	raiz := t.TempDir()
+	clon, wt := filepath.Join(raiz, "clon"), filepath.Join(raiz, "wt")
+	g := func(dir string, args ...string) {
+		t.Helper()
+		c := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	os.MkdirAll(clon, 0o755)
+	g(clon, "init", "-q", "-b", "main")
+	g(clon, "commit", "-q", "--allow-empty", "-m", "uno")
+	g(clon, "worktree", "add", "-q", "-b", "feature/5", wt)
+	conf := filepath.Join(raiz, "harness.json")
+	os.WriteFile(conf, []byte(`{"gates":[{"name":"t","cmd":"true","hard":true}],"prTarget":"main","branchPrefix":"feature/","tracker":{"provider":"ninguno"}}`), 0o644)
+	estado := filepath.Join(raiz, "estado")
+	var out bytes.Buffer
+	c := Ejecutar([]string{"--json", "--aplicar", "--estado-dir", estado, "caja", "alta", "--wi", "5", "--worktree", wt, "--config", conf, "--sin-preflight"}, &out, &bytes.Buffer{})
+	if c != 0 || !strings.Contains(out.String(), `"convertido":true`) || !strings.Contains(out.String(), `"modelo":"clon"`) {
+		t.Fatalf("%d %s", c, out.String())
+	}
+	if st, err := os.Lstat(filepath.Join(wt, ".git")); err != nil || !st.IsDir() {
+		t.Fatalf("%v %v", st, err)
+	}
+	b, _ := os.ReadFile(filepath.Join(estado, "5.json"))
+	if !strings.Contains(string(b), `"rama": "feature/5"`) && !strings.Contains(string(b), `"rama":"feature/5"`) {
+		t.Fatalf("%s", b)
+	}
+}

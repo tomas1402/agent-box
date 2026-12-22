@@ -28,7 +28,7 @@ de la caja y no conoce los gates.
 
 | Verbo | Que hace |
 |---|---|
-| `caja alta --wi ID --worktree DIR --config harness.json [--titulo T] [--ticket N\|ninguno] [--urgente]` | Admite el WI (ver "Con y sin work item" y "Carril urgente"): lee el `harness.config.json` una vez y guarda en el estado los gates, el setup, las reglas, el artefacto e2e y el destino del PR. Con `--docker --aplicar` crea la caja `box-<id>` (etiqueta `agent-box.wi`, sin `--env-file`). El worktree tiene que ser un clon propio (`git clone`): un `git worktree` se rechaza (`worktree_enlazado`), porque obligaria a montarle a la caja el `.git` del clon. Registra la rama de salida y la URL del remoto, que sale del harness (ver "Clon propio y entrega"). Opciones del operador: `--remoto URL`, `--commit-base SHA` (contra que commit se mide `testsConCodigo`; por defecto el HEAD del alta) y `--clon RUTA/.git` (solo cajas de modelo viejo). |
+| `caja alta --wi ID --worktree DIR --config harness.json [--titulo T] [--ticket N\|ninguno] [--urgente]` | Admite el WI (ver "Con y sin work item" y "Carril urgente"): lee el `harness.config.json` una vez y guarda en el estado los gates, el setup, las reglas, el artefacto e2e y el destino del PR. Con `--docker --aplicar` crea la caja `box-<id>` (etiqueta `agent-box.wi`, sin `--env-file`). La caja trabaja sobre un clon propio (`git clone`). Si el directorio es un `git worktree`, el alta lo pasa a clon propio ahi mismo (`convertido: true`); si no puede, lo deja como estaba y responde `worktree_enlazado` con el motivo. Registra la rama de salida y la URL del remoto, que sale del harness (ver "Clon propio y entrega"). Opciones del operador: `--remoto URL`, `--commit-base SHA` (contra que commit se mide `testsConCodigo`; por defecto el HEAD del alta) y `--clon RUTA/.git` (solo cajas de modelo viejo). |
 | `caja baja --wi ID` | Borra la caja. El worktree queda en el host. |
 | `preparar --wi ID` | Corre el `setup` del harness adentro de la caja (`npm ci`, etc.). |
 | `paso --wi ID --gate NOMBRE` | Corre un gate para ver el avance. No publica y deja el log para el panel. |
@@ -212,6 +212,14 @@ Cada caja trabaja sobre **un clon propio** del repo (`git clone URL DIR`), no so
 `git worktree`: la caja monta solo ese directorio, con su `.git` adentro. El `.git` del clon
 del workspace nunca entra a una caja nueva, asi que el agente no puede plantar hooks ni config
 en un repo que despues usa otra persona u otra caja.
+
+Si quien da el alta armo el directorio con `git worktree add`, `caja alta --aplicar` lo convierte
+en el lugar, despues del preflight: conserva el commit, la rama, lo que esta en stage y lo que esta
+sin commitear, y comprueba que `git status` de lo mismo antes y despues. El clon nuevo trae la rama
+actual y la rama destino; las otras ramas quedan en el clon del que colgaba. Lo corre un script
+(`clonpropio.sh`) en `--contenedor-clon` como `--usuario`, o en el host como el dueño del
+directorio, nunca como root. Se niega con un merge o rebase a medias, con conflictos en el indice o
+con sparse checkout. Las cajas dadas de alta con el modelo viejo no se tocan: van con `migrar`.
 
 El trabajo sale de la caja como dato, no como repo. Los objetos del clon no se leen nunca en
 el lugar (ni como alternativa de otro repo: git seguiria sus `alternates` y sus enlaces). Llegan

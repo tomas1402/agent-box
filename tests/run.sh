@@ -21,7 +21,7 @@ while IFS= read -r f; do
   fi
 done < <(git ls-files)
 [ "$sin_lf" = 0 ] && echo "gitattributes: scripts y Dockerfile con eol=lf" || fallos=1
-python3 -m py_compile boxctl/boxctl plugin/agent-box/mcp/boxctl_mcp.py && echo "py_compile: ok" || fallos=1
+python3 -m py_compile boxctl/boxctl host/agent-box-actualizar plugin/agent-box/mcp/boxctl_mcp.py && echo "py_compile: ok" || fallos=1
 for j in .claude-plugin/marketplace.json plugin/agent-box/.claude-plugin/plugin.json plugin/agent-box/.mcp.json config/nodos.json.example docs/contrato.schema.json; do
   python3 -m json.tool "$j" >/dev/null || { echo "JSON invalido: $j"; fallos=1; }
 done

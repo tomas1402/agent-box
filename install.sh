@@ -21,20 +21,23 @@
 #   5. Archivos para adentro de la caja en $WORKSPACE/.agent-box/caja (gate-lock y los hooks);
 #      se activan con caja/instalar-en-caja.sh, paso aparte (ver docs/despliegue.md).
 #   6. Timers: agent-box-mantenimiento (04:00) y agent-box-egress-refresh, GC y vigia.
-#   7. --recrear-caja: boxctl caja-reiniciar (rechaza con agentes vivos: exit 6).
+#   7. --auto-actualizar: prende el timer que instala solo cada version nueva de boxd y boxctl
+#      (apagado por defecto; ver "Actualizacion automatica" en docs/despliegue.md).
+#   8. --recrear-caja: boxctl caja-reiniciar (rechaza con agentes vivos: exit 6).
 # NO hace: aplicar el firewall (paso propio con auto-rollback), tocar secretos, buildear la imagen,
 # tocar red del host, INPUT/OUTPUT de iptables, ni otras aplicaciones del host.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NODO=""; MODO=check; RECREAR=0
+NODO=""; MODO=check; RECREAR=0; AUTO=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --node) NODO="${2:?nombre del nodo}"; shift 2 ;;
     --check|--dry-run) MODO=check; shift ;;
     --aplicar) MODO=aplicar; shift ;;
     --recrear-caja) RECREAR=1; shift ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    --auto-actualizar) AUTO=1; shift ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "argumento desconocido: $1" >&2; exit 2 ;;
   esac
 done
@@ -98,6 +101,8 @@ instalar boxctl/boxctl                      /usr/local/bin/boxctl 755
 for m in "$REPO"/boxctl/*.py; do instalar "boxctl/$(basename "$m")" "/usr/local/bin/$(basename "$m")" 644; done
 instalar host/orca-agent-shell              /usr/local/bin/orca-agent-shell 755
 instalar host/orca-secret-set               /usr/local/bin/orca-secret-set 755
+instalar host/agent-box-actualizar          /usr/local/bin/agent-box-actualizar 755
+[ -f /etc/agent-box/actualizar.conf ] || instalar config/actualizar.conf.example /etc/agent-box/actualizar.conf 644
 instalar host/firewall/agent-box-egress.sh  /usr/local/sbin/agent-box-egress 750
 instalar config/egress-allowlist.txt        /etc/agent-box/egress-allowlist.txt 644
 for u in "$REPO"/host/systemd/*; do instalar "host/systemd/$(basename "$u")" "/etc/systemd/system/$(basename "$u")" 644; done
@@ -141,6 +146,10 @@ todos=1; for t in $TIMERS; do systemctl is-enabled "$t" >/dev/null 2>&1 || todos
 if [ "$todos" = 1 ]; then
   info "ok timers habilitados"; [ "$MODO" = aplicar ] && systemctl daemon-reload
 else hacer "habilitar timers agent-box-* (GC en modo $( grep -q '^GC_APLICAR=--aplicar' "$CONF" 2>/dev/null && echo APLICA || echo dry-run))" recargar; fi
+
+if systemctl is-enabled agent-box-actualizar.timer >/dev/null 2>&1; then info "ok actualizacion automatica prendida"
+elif [ "$AUTO" = 1 ]; then hacer "prender la actualizacion automatica" systemctl enable --now agent-box-actualizar.timer
+else info "actualizacion automatica apagada (pasar --auto-actualizar)"; fi
 
 paso "7. Caja"
 if [ "$RECREAR" = 1 ]; then

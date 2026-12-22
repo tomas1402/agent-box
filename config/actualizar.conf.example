@@ -1,0 +1,3 @@
+# De donde toma las versiones agent-box-actualizar. Quien publica en este repo instala como root
+# en el nodo: apuntalo solo a uno que controles (tu fork, si no sos quien mantiene el original).
+repo=tomas1402/agent-box

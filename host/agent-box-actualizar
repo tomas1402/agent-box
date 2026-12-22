@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""agent-box-actualizar: deja boxd y boxctl del nodo en la ultima version publicada.
+
+    sudo agent-box-actualizar              dice que version hay y cual esta instalada
+    sudo agent-box-actualizar --aplicar    la baja, la prueba y la instala (lo corre el timer)
+    sudo agent-box-actualizar --volver     repone la version anterior y no vuelve a tomar la actual
+
+No corta nada: boxd no es un servicio, cada gate es un proceso que ya tiene su binario abierto,
+y el reemplazo es un rename. No reinicia cajas ni toca box.env, boxd.conf, los harness, las
+herramientas, orca-agent-shell, el firewall, la imagen ni las unidades systemd.
+
+Antes de instalar prueba la version nueva contra una copia del estado del nodo; despues vuelve a
+probar instalada. Si algo falla repone lo anterior y no reintenta esa version.
+Ver docs/despliegue.md, "Actualizacion automatica".
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import datetime as dt
+import fcntl
+import hashlib
+import io
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+BIN = Path("/usr/local/bin")
+CONF = Path("/etc/agent-box/actualizar.conf")
+BOXD_CONF = Path("/etc/agent-box/boxd.conf")
+DATOS = Path("/var/lib/agent-box/actualizar")
+LOG = Path("/var/log/agent-box.jsonl")
+GUARDAR = 3                      # versiones anteriores que quedan para volver
+TOPE_BYTES = 200 * 1024 * 1024
+OBLIGATORIOS = ("boxd", "boxctl", "agent-box-actualizar")
+NOMBRE = re.compile(r"^(boxd|boxctl|agent-box-actualizar|[a-z][a-z0-9_]*\.py)$")
+VERSION = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+
+
+class Falla(Exception):
+    pass
+
+
+def numero(v: str) -> tuple[int, int, int]:
+    """v1.2.3 y v1.2.3-4-gabc dan (1,2,3). Lo que no es una version (un build suelto) es la mas vieja."""
+    m = re.match(r"^v(\d+)\.(\d+)\.(\d+)", v or "")
+    return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
+
+
+def leer_conf(p: Path) -> dict:
+    out = {}
+    if p.exists():
+        for linea in p.read_text().splitlines():
+            k, sep, v = linea.partition("=")
+            if sep and not k.strip().startswith("#"):
+                out[k.strip()] = v.strip().strip("\"'")
+    return out
+
+
+def bajar(url: str) -> bytes:
+    if not url.startswith("https://"):
+        raise Falla(f"solo se baja por https: {url}")
+    with urllib.request.urlopen(url, timeout=60) as r:
+        if not r.geturl().startswith("https://"):
+            raise Falla(f"la descarga redirige fuera de https: {url}")
+        datos = r.read(TOPE_BYTES + 1)
+    if len(datos) > TOPE_BYTES:
+        raise Falla(f"la descarga pasa los {TOPE_BYTES} bytes: {url}")
+    return datos
+
+
+def correr(*argv: str, plazo: int = 120) -> str:
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=plazo)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise Falla(f"{Path(argv[0]).name}: {e}") from e
+    if r.returncode != 0:
+        raise Falla(f"{' '.join([Path(argv[0]).name, *argv[1:]])} dio {r.returncode}: {(r.stderr or r.stdout).strip()[-300:]}")
+    return r.stdout
+
+
+def version_de(boxd: Path) -> str:
+    if not boxd.exists():
+        return ""
+    salida = correr(str(boxd), "--json", "version")
+    return json.loads(salida)["datos"]["version"]
+
+
+def ids(boxd: Path, estado: Path) -> set[str]:
+    datos = json.loads(correr(str(boxd), "--json", "--estado-dir", str(estado), "lista"))
+    if not datos.get("ok"):
+        raise Falla(f"boxd lista: {datos.get('error')}")
+    return {str(c.get("wi") or c.get("id")) for c in datos["datos"].get("cajas") or []}
+
+
+def dir_estado() -> Path:
+    return Path(leer_conf(BOXD_CONF).get("estado-dir") or "/var/lib/agent-box/wi")
+
+
+def ultima(repo: str) -> dict:
+    """El manifest de la ultima version publicada; vacio si el repo todavia no publico ninguna."""
+    if not re.match(r"^[\w.-]+/[\w.-]+$", repo or ""):
+        raise Falla(f"{CONF}: falta repo=<duenio>/<repo>")
+    try:
+        m = json.loads(bajar(f"https://github.com/{repo}/releases/latest/download/manifest.json"))
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return {}
+        raise
+    if not VERSION.match(str(m.get("version", ""))):
+        raise Falla(f"version publicada invalida: {m.get('version')!r}")
+    return m
+
+
+def desempacar(datos: bytes, dst: Path) -> list[str]:
+    """Solo archivos comunes con nombre conocido: ni directorios, ni enlaces, ni rutas."""
+    nombres = []
+    with tarfile.open(fileobj=io.BytesIO(datos), mode="r:gz") as t:
+        for m in t.getmembers():
+            if not m.isfile() or not NOMBRE.match(m.name) or m.name in nombres:
+                raise Falla(f"el paquete trae algo inesperado: {m.name!r}")
+            destino = dst / m.name
+            destino.write_bytes(t.extractfile(m).read())
+            destino.chmod(0o644 if m.name.endswith(".py") else 0o755)
+            nombres.append(m.name)
+    faltan = [n for n in OBLIGATORIOS if n not in nombres]
+    if faltan:
+        raise Falla(f"al paquete le falta {', '.join(faltan)}")
+    return nombres
+
+
+def probar(dir_bin: Path, version: str, estado: Path, esperados: set[str] | None) -> None:
+    if (v := version_de(dir_bin / "boxd")) != version:
+        raise Falla(f"boxd dice {v}, se esperaba {version}")
+    correr(sys.executable, str(dir_bin / "boxctl"), "--json", "version")
+    correr(sys.executable, str(dir_bin / "agent-box-actualizar"), "--help")
+    vistos = ids(dir_bin / "boxd", estado)
+    if esperados is not None and vistos != esperados:
+        raise Falla(f"boxd {version} no ve las mismas cajas: {len(vistos)} contra {len(esperados)}")
+
+
+def copiar_estado(dst: Path) -> Path:
+    """Solo los JSON: alcanzan para leer todas las cajas, y los repos de entrega pesan."""
+    dst.mkdir()
+    for f in dir_estado().glob("*.json"):
+        with contextlib.suppress(FileNotFoundError):   # una caja que se quemo recien
+            shutil.copy2(f, dst / f.name)
+    return dst
+
+
+def orden(nombres) -> list[str]:
+    """boxd va ultimo: su version es la que dice que el cambio esta completo."""
+    return sorted(nombres, key=lambda n: (n == "boxd", n == "boxctl", n))
+
+
+def poner(origen: Path, nombres) -> None:
+    for n in orden(nombres):
+        tmp = BIN / f".{n}.nuevo"
+        shutil.copy2(origen / n, tmp)
+        with tmp.open("rb") as f:
+            os.fsync(f.fileno())
+        os.replace(tmp, BIN / n)
+
+
+def respaldar(nombres, version: str) -> Path:
+    limpia = re.sub(r"[^A-Za-z0-9_.-]", "_", version or "nada")
+    dst = DATOS / "versiones" / f"{dt.datetime.now():%Y%m%d-%H%M%S-%f}-{limpia}"
+    dst.mkdir(parents=True)
+    for n in nombres:
+        if (BIN / n).exists():
+            shutil.copy2(BIN / n, dst / n)
+    for vieja in sorted(dst.parent.iterdir())[:-GUARDAR]:
+        shutil.rmtree(vieja)
+    return dst
+
+
+def reponer(respaldo: Path, nombres) -> None:
+    tenia = {p.name for p in respaldo.iterdir()}
+    poner(respaldo, tenia)
+    for n in set(nombres) - tenia - {"agent-box-actualizar"}:
+        (BIN / n).unlink(missing_ok=True)
+
+
+def memoria() -> dict:
+    p = DATOS / "estado.json"
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def recordar(**cambios) -> None:
+    DATOS.mkdir(parents=True, exist_ok=True)
+    tmp = DATOS / ".estado.json"
+    tmp.write_text(json.dumps({**memoria(), **cambios}, indent=1, ensure_ascii=False))
+    os.replace(tmp, DATOS / "estado.json")
+
+
+def bitacora(resultado: str, **extra) -> None:
+    reg = {"ts": dt.datetime.now().astimezone().isoformat(timespec="seconds"), "op": "actualizar",
+           "resultado": resultado, "quien": os.environ.get("SUDO_USER") or "timer", **extra}
+    with contextlib.suppress(OSError), LOG.open("a") as f:
+        f.write(json.dumps(reg, ensure_ascii=False) + "\n")
+
+
+def descartar(version: str, motivo: str) -> None:
+    malas = [v for v in memoria().get("descartadas", []) if v != version] + [version]
+    recordar(descartadas=malas[-20:], ultimaFalla={"version": version, "motivo": motivo})
+
+
+def actualizar(aplicar: bool) -> dict:
+    instalada = version_de(BIN / "boxd")
+    m = ultima(leer_conf(CONF).get("repo", ""))
+    if not m:
+        return {"instalada": instalada, "resultado": "sin_versiones_publicadas"}
+    nueva = m["version"]
+    res = {"instalada": instalada, "publicada": nueva}
+    if numero(nueva) <= numero(instalada):
+        return {**res, "resultado": "al_dia"}
+    if nueva in memoria().get("descartadas", []):
+        return {**res, "resultado": "descartada", "motivo": "ya fallo o se volvio atras en este nodo"}
+    if not aplicar:
+        return {**res, "resultado": "hay_version_nueva"}
+    arq = {"x86_64": "amd64", "aarch64": "arm64", "arm64": "arm64"}.get(platform.machine(), platform.machine())
+    paquete = (m.get("paquetes") or {}).get(arq)
+    if not paquete or not re.match(r"^[\w.-]+$", paquete.get("archivo", "")):
+        raise Falla(f"la version {nueva} no trae paquete para {arq}")
+    datos = bajar(f"https://github.com/{leer_conf(CONF)['repo']}/releases/download/{nueva}/{paquete['archivo']}")
+    if hashlib.sha256(datos).hexdigest() != paquete.get("sha256"):
+        raise Falla(f"el sha256 de {paquete['archivo']} no coincide")   # descarga rota: se reintenta
+    DATOS.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="prueba-", dir=DATOS) as tmp:
+        nuevo = Path(tmp) / "bin"
+        nuevo.mkdir()
+        try:
+            nombres = desempacar(datos, nuevo)
+            estado = copiar_estado(Path(tmp) / "wi")
+            probar(nuevo, nueva, estado, ids(BIN / "boxd", estado) if instalada else None)
+        except Exception as e:
+            descartar(nueva, str(e))
+            raise Falla(f"la version {nueva} no paso la prueba y no se instalo: {e}") from e
+        respaldo = respaldar(nombres, instalada)
+        try:
+            poner(nuevo, nombres)
+            probar(BIN, nueva, dir_estado(), None)
+        except BaseException as e:
+            reponer(respaldo, nombres)
+            descartar(nueva, str(e))
+            raise Falla(f"la version {nueva} fallo instalada y se repuso {instalada}: {e}") from e
+    recordar(version=nueva, anterior=instalada, respaldo=str(respaldo), archivos=nombres)
+    bitacora("ok", de=instalada, a=nueva)
+    return {**res, "resultado": "actualizado"}
+
+
+def volver() -> dict:
+    est = memoria()
+    respaldo = Path(est.get("respaldo") or "/nada")
+    if not respaldo.is_dir():
+        raise Falla("no hay una version anterior guardada")
+    actual = version_de(BIN / "boxd")
+    reponer(respaldo, est.get("archivos", []))
+    repuesta = version_de(BIN / "boxd")
+    descartar(actual, "se volvio atras a mano")
+    recordar(version=repuesta, respaldo=None)
+    bitacora("vuelta_atras", de=actual, a=repuesta)
+    return {"instalada": repuesta, "descartada": actual, "resultado": "vuelta_atras"}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    que = ap.add_mutually_exclusive_group()
+    que.add_argument("--aplicar", action="store_true", help="instala la version nueva si hay")
+    que.add_argument("--volver", action="store_true", help="repone la version anterior")
+    a = ap.parse_args()
+    if os.geteuid() != 0:
+        print("correr con sudo", file=sys.stderr)
+        return 8
+    DATOS.mkdir(parents=True, exist_ok=True)
+    with (DATOS / "traba").open("w") as traba:
+        try:
+            fcntl.flock(traba, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("ya hay una actualizacion corriendo")
+            return 0
+        try:
+            r = volver() if a.volver else actualizar(a.aplicar)
+        except (Falla, OSError, ValueError, KeyError, tarfile.TarError) as e:
+            bitacora("error", mensaje=str(e)[:400])
+            print(json.dumps({"resultado": "error", "mensaje": str(e)}, ensure_ascii=False), file=sys.stderr)
+            return 1
+    print(json.dumps(r, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

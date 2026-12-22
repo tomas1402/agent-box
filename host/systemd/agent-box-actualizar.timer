@@ -1,0 +1,10 @@
+[Unit]
+Description=Busca una version nueva de agent-box cada 15 minutos
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

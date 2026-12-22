@@ -195,6 +195,16 @@ func (s Store) Load(id string) (WI, error) {
 	return w, nil
 }
 
+// Existe dice si boxd ya conoce el WI, aunque su estado no se pueda leer.
+func (s Store) Existe(id string) bool {
+	p, err := s.path(id)
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(p)
+	return !errors.Is(err, os.ErrNotExist)
+}
+
 func (s Store) Save(w WI) error {
 	if err := ValidarID(w.ID); err != nil {
 		return err

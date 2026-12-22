@@ -67,6 +67,9 @@ un nodo nuevo, copiar uno de los dos con el nombre elegido y ajustar los limites
    `boxd` el que avisa que hay que correr `preparar` (`sin_dependencias`). Sus opciones en el nodo van
    en `/etc/agent-box/boxd.conf`.
 
+   Con la actualizacion automatica prendida (seccion siguiente) este paso solo hace falta la
+   primera vez.
+
 5. **Secretos.** El valor entra por stdin, nunca por argumento. La caja los toma al proximo
    `boxctl caja-reiniciar`. Antes, crear el directorio:
    `sudo install -d -m 750 -o root -g agent /etc/orca-agent`. Despues:
@@ -99,12 +102,44 @@ un nodo nuevo, copiar uno de los dos con el nombre elegido y ajustar los limites
    (`RED_BRIDGE`): no toca `INPUT` ni `OUTPUT` del host, asi que no deja a nadie afuera del nodo.
    Corta la LAN, `100.64.0.0/10` y link-local antes de aplicar la allowlist.
 
+## Actualizacion automatica
+
+`agent-box-actualizar.timer` busca cada 15 minutos la ultima version publicada en el repo que dice
+`/etc/agent-box/actualizar.conf` y deja `boxd`, `boxctl`, sus modulos y el propio actualizador en
+esa version. Viene apagado; se prende con `install.sh --node <nodo> --aplicar --auto-actualizar`, o
+con `sudo systemctl enable --now agent-box-actualizar.timer`.
+
+**No corta nada.** `boxd` no es un servicio: cada gate es un proceso que ya tiene abierto su
+binario, y el reemplazo es un rename. No para ni recrea cajas.
+
+Antes de instalar compara el sha256 del paquete y corre la version nueva contra una copia del estado
+del nodo: tiene que ver las mismas cajas que la instalada. Despues la vuelve a probar en su lugar.
+Si algo falla, repone la anterior, lo anota en `/var/log/agent-box.jsonl` y no reintenta esa version.
+
+```
+sudo agent-box-actualizar             # que hay instalado y que hay publicado; no cambia nada
+sudo agent-box-actualizar --volver    # repone la anterior y descarta la actual en este nodo
+sudo systemctl disable --now agent-box-actualizar.timer
+```
+
+**Que no toca**: `box.env`, `boxd.conf`, los harness, las herramientas, `orca-agent-shell`, la
+allowlist, el firewall, la imagen, las unidades systemd y las cajas de modelo viejo (`boxd migrar`).
+Si una version necesita algo de eso, sus notas lo dicen y va con `install.sh`.
+
+**En quien confia**: en el repo de `actualizar.conf`. Quien pueda publicar una version ahi instala
+como root en el nodo; el sha256 detecta una descarga rota, no una cuenta tomada. Usa tu propio fork
+si no mantenes el original, y segundo factor en esa cuenta.
+
+**Publicar una version**: un tag `vX.Y.Z` sobre `main`. El workflow `release` corre los tests, arma
+los paquetes (`ops/armar-release.sh`) y publica. Un merge a `main` sin tag no llega a los nodos.
+
 ## Que deja instalado y donde
 
 | Que | Donde |
 |---|---|
 | Limites del nodo (no se pisa si existe) | `/etc/agent-box/box.env` |
 | CLI y shell de agentes | `/usr/local/bin/boxctl` y sus módulos (`disco.py`, `shipeo.py`), `orca-agent-shell`, `orca-secret-set` |
+| Actualizador y de donde toma las versiones | `/usr/local/bin/agent-box-actualizar`, `/etc/agent-box/actualizar.conf`; versiones anteriores en `/var/lib/agent-box/actualizar` |
 | Firewall de egress y su allowlist | `/usr/local/sbin/agent-box-egress`, `/etc/agent-box/egress-allowlist.txt` |
 | Unidades systemd | `/etc/systemd/system/agent-box-*.service` y `.timer` |
 | Bitacora de operaciones (JSON, una por linea) | `/var/log/agent-box.jsonl` |

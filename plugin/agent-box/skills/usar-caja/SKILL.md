@@ -18,8 +18,8 @@ repo de agent-box. `boxd ayuda` lista todos los verbos.
 Necesitás cuatro cosas. Si falta alguna, preguntá; no la inventes.
 
 1. El número del work item y su título.
-2. El worktree: un clon propio del repo (`git clone URL DIR`), parado en la rama de trabajo. No un
-   `git worktree`: boxd lo rechaza en el alta (`worktree_enlazado`).
+2. El worktree: un clon propio del repo (`git clone URL DIR`), parado en la rama de trabajo. Si
+   es un `git worktree`, el alta lo pasa a clon propio ahí mismo, con lo que tenga sin commitear.
 3. El harness de ese repo: el JSON con sus gates. No lo escribas vos ni lo edites para que algo pase.
 4. Los criterios de aceptación de la US, uno por línea con su clave (`AC1: ...`), y los umbrales de
    carga si la US los trae. Son lo que se refina en el paso 3.
@@ -196,7 +196,7 @@ cajas del mismo WI, `123-api` y `123-web` cuelgan las dos del 123.
 | `sin_veredicto`, `veredicto_viejo` | Falta la revisión de este commit (paso 6) |
 | `veredicto_autor` | `--quien` es el autor del commit. Tiene que firmar otro |
 | `reglas_git` | boxd no pudo leer la rama, el commit o su autor con git, y sin eso no evalúa las reglas. Mirá el detalle (repo roto, commit del alta que ya no existe); no hay forma de saltearlo |
-| `worktree_enlazado` (en `caja alta`) | El directorio es un `git worktree`. Hace falta un clon propio (`git clone`); si la caja ya existía, la persona corre `boxd --docker --aplicar migrar --wi ID` |
+| `worktree_enlazado` (en `caja alta`) | El directorio es un `git worktree` y no se pudo pasar a clon propio; el mensaje dice por qué (un merge a medias, por ejemplo). Resolvelo o usá `git clone`. Si la caja ya existía, la persona corre `boxd --docker --aplicar migrar --wi ID` |
 | `rama_protegida`, `rama_invalida` | La rama de salida sería `main`, `qa`, el destino del PR o un nombre inválido. No la cambies vos: avisá |
 | `entrega` | boxd no pudo traer el commit de la caja a su repo (bundle o repo roto, clon shallow). Pasale el detalle a la persona |
 | `sha_cambio` | El HEAD cambió mientras corrían los gates. Repetí `publicar` (y el veredicto, si el harness lo pide) sin commitear en el medio |
