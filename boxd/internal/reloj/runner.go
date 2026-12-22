@@ -25,10 +25,7 @@ func (Bash) Run(ctx context.Context, dir, _nombre, cmd string) (int, string, err
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 	c.WaitDelay = 5 * time.Second
 	out, err := c.CombinedOutput()
-	cola := string(out)
-	if len(cola) > 2048 {
-		cola = cola[len(cola)-2048:]
-	}
+	cola := colaBytes(string(out))
 	if err == nil {
 		return 0, cola, nil
 	}

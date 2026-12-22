@@ -1,0 +1,9 @@
+[Unit]
+Description=Enfriar cajas de WI inactivas cada 5 min
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

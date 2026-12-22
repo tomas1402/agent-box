@@ -2,6 +2,7 @@ package reloj
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 )
 
@@ -15,6 +16,10 @@ type Proveedor interface {
 	PR(w WI, rama, titulo, descripcion string) []string
 	// URL saca del stdout del comando de PR la dirección del pull request.
 	URL(stdout string) string
+	// PRsDeRama devuelve el comando que lista los PR de esa rama hacia el destino, en
+	// cualquier estado; LeerPRs lo interpreta (el mas nuevo primero).
+	PRsDeRama(w WI, rama string) []string
+	LeerPRs(stdout string) []PRVisto
 	// Falta dice qué dato del harness le falta a este proveedor, o vacío.
 	Falta(w WI) string
 }
@@ -33,6 +38,12 @@ func ProveedorDe(t Tracker) (Proveedor, bool) {
 
 func sinProveedor(t Tracker) bool { return t.Provider == "" || t.Provider == "ninguno" }
 
+// PRVisto es un PR que ya existe para la rama. Estado: abierto, mergeado o cerrado.
+type PRVisto struct {
+	URL, Estado, Head, Origen string
+	Borrador                  bool
+}
+
 // ---------- Azure DevOps (CLI az) ----------
 
 type azure struct{}
@@ -45,20 +56,66 @@ func (azure) Falta(w WI) string {
 }
 
 func (azure) Comentario(w WI, html string) []string {
-	return append([]string{"az", "boards", "work-item", "update", "--id", w.ID, "--discussion", html},
+	return append([]string{"az", "boards", "work-item", "update", "--id", w.NumeroTicket(), "--discussion", html},
 		append(argsDestino(w.Tracker, false), "--output", "none")...)
 }
 
 func (azure) PR(w WI, rama, titulo, descripcion string) []string {
-	return append([]string{
+	argv := []string{
 		"az", "repos", "pr", "create",
 		"--repository", w.Tracker.Repo,
 		"--source-branch", rama,
 		"--target-branch", w.PRTarget,
 		"--title", titulo,
-		"--work-items", w.ID,
-		"--description", descripcion,
-	}, append(argsDestino(w.Tracker, true), "--output", "json")...)
+	}
+	if t := w.NumeroTicket(); t != "" {
+		argv = append(argv, "--work-items", t)
+	}
+	argv = append(argv, "--description", descripcion)
+	return append(argv, append(argsDestino(w.Tracker, true), "--output", "json")...)
+}
+
+// PRsDeRama con rama vacia lista los ultimos PR hacia el destino (para buscar por id).
+func (azure) PRsDeRama(w WI, rama string) []string {
+	argv := []string{"az", "repos", "pr", "list", "--repository", w.Tracker.Repo}
+	if rama != "" {
+		argv = append(argv, "--source-branch", rama, "--target-branch", w.PRTarget, "--status", "all", "--top", "20")
+	} else {
+		argv = append(argv, "--target-branch", w.PRTarget, "--status", "all", "--top", "400")
+	}
+	return append(argv, append(argsDestino(w.Tracker, true), "--output", "json")...)
+}
+
+func (azure) LeerPRs(stdout string) []PRVisto {
+	var prs []struct {
+		ID         int    `json:"pullRequestId"`
+		Status     string `json:"status"`
+		Repository struct {
+			WebURL string `json:"webUrl"`
+		} `json:"repository"`
+		Fuente struct {
+			ID string `json:"commitId"`
+		} `json:"lastMergeSourceCommit"`
+		Origen   string `json:"sourceRefName"`
+		Borrador bool   `json:"isDraft"`
+	}
+	if json.Unmarshal([]byte(stdout), &prs) != nil {
+		return nil
+	}
+	sort.SliceStable(prs, func(i, j int) bool { return prs[i].ID > prs[j].ID })
+	out := make([]PRVisto, 0, len(prs))
+	for _, p := range prs {
+		est := map[string]string{"active": "abierto", "completed": "mergeado"}[p.Status]
+		if est == "" {
+			est = "cerrado"
+		}
+		u := "PR " + itoa(p.ID)
+		if p.Repository.WebURL != "" {
+			u = p.Repository.WebURL + "/pullrequest/" + itoa(p.ID)
+		}
+		out = append(out, PRVisto{URL: u, Estado: est, Head: p.Fuente.ID, Origen: strings.TrimPrefix(p.Origen, "refs/heads/"), Borrador: p.Borrador})
+	}
+	return out
 }
 
 func (azure) URL(stdout string) string {
@@ -91,12 +148,54 @@ func (github) Falta(w WI) string {
 
 func (github) Comentario(w WI, html string) []string {
 	// GitHub muestra bien el HTML simple del comentario (b, p, ul, li, code).
-	return []string{"gh", "issue", "comment", w.ID, "--repo", w.Tracker.Repo, "--body", html}
+	return []string{"gh", "issue", "comment", w.NumeroTicket(), "--repo", w.Tracker.Repo, "--body", html}
 }
 
 func (github) PR(w WI, rama, titulo, descripcion string) []string {
 	return []string{"gh", "pr", "create", "--repo", w.Tracker.Repo, "--head", rama, "--base", w.PRTarget,
-		"--title", titulo, "--body", strings.TrimSpace(descripcion) + "\n\nRefs #" + w.ID}
+		"--title", titulo, "--body", cuerpoGitHub(w, descripcion)}
+}
+
+func cuerpoGitHub(w WI, descripcion string) string {
+	cuerpo := strings.TrimSpace(descripcion)
+	if t := w.NumeroTicket(); t != "" {
+		cuerpo += "\n\nRefs #" + t
+	}
+	return cuerpo
+}
+
+func (github) PRsDeRama(w WI, rama string) []string {
+	argv := []string{"gh", "pr", "list", "--repo", w.Tracker.Repo, "--base", w.PRTarget, "--state", "all"}
+	if rama != "" {
+		argv = append(argv, "--head", rama, "--limit", "20")
+	} else {
+		argv = append(argv, "--limit", "400")
+	}
+	return append(argv, "--json", "number,url,state,headRefOid,headRefName,isDraft")
+}
+
+func (github) LeerPRs(stdout string) []PRVisto {
+	var prs []struct {
+		Number   int    `json:"number"`
+		URL      string `json:"url"`
+		State    string `json:"state"`
+		Head     string `json:"headRefOid"`
+		Origen   string `json:"headRefName"`
+		Borrador bool   `json:"isDraft"`
+	}
+	if json.Unmarshal([]byte(stdout), &prs) != nil {
+		return nil
+	}
+	sort.SliceStable(prs, func(i, j int) bool { return prs[i].Number > prs[j].Number })
+	out := make([]PRVisto, 0, len(prs))
+	for _, p := range prs {
+		est := map[string]string{"OPEN": "abierto", "MERGED": "mergeado"}[p.State]
+		if est == "" {
+			est = "cerrado"
+		}
+		out = append(out, PRVisto{URL: p.URL, Estado: est, Head: p.Head, Origen: p.Origen, Borrador: p.Borrador})
+	}
+	return out
 }
 
 func (github) URL(stdout string) string {

@@ -29,7 +29,12 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import disco  # noqa: E402  (al lado de este script)
+import shipeo  # noqa: E402
 
 CONTRATO = 1
 VERSION = "0.1.0"
@@ -324,6 +329,10 @@ def podar_uno(cfg: dict, p: str) -> dict:
         raise BoxError("operacion_invalida", f"no se poda, balde={c['balde']}", c)
     comun = _git(p, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     raiz = str(Path(comun).parent)
+    # El cache de modulos de Go queda en solo lectura adentro de .caja/ y git no puede borrarlo.
+    if os.path.isdir(p + "/.caja"):
+        sh([*COMO_AGENT, "find", p + "/.caja", "-type", "d", "!", "-perm", "-u+w",
+            "-exec", "chmod", "u+w", "{}", "+"], timeout=300)
     r = _git(raiz, "worktree", "remove", p)
     if r.returncode:
         raise BoxError("error_interno", f"git worktree remove fallo: {r.stderr.strip()[:200]}")
@@ -335,7 +344,7 @@ def podar_uno(cfg: dict, p: str) -> dict:
 def op_limpiar(a) -> dict:
     cfg = leer_env(BOX_ENV)
     items = [clasificar(p) for p in listar_worktrees(cfg["WORKSPACE"])]
-    podados, salteados = [], []
+    podados, salteados, fallos = [], [], []
     if a.aplicar:
         for it in items:
             if it["balde"] != "seguro":
@@ -344,9 +353,13 @@ def op_limpiar(a) -> dict:
                 # Orca tiene que enterarse: lo poda boxctl desde la Mac con orca worktree rm.
                 salteados.append({"path": it["path"], "motivo": "gestionado-por-orca"})
                 continue
-            podados.append(podar_uno(cfg, it["path"])["path"])
+            try:
+                podados.append(podar_uno(cfg, it["path"])["path"])
+            except BoxError as e:  # uno que no se deja no puede frenar la limpieza del resto
+                fallos.append({"path": it["path"], "motivo": e.mensaje})
+                bitacora("podar", "fallo", path=it["path"], motivo=e.mensaje)
     return {"worktrees": items, "podables": [i["path"] for i in items if i["balde"] == "seguro"],
-            "aplicado": bool(a.aplicar), "podados": podados, "salteados": salteados}
+            "aplicado": bool(a.aplicar), "podados": podados, "salteados": salteados, "fallos": fallos}
 
 
 def op_podar(a) -> dict:
@@ -569,6 +582,43 @@ def avisar(cfg: dict, al: list[dict]) -> None:
         sh(["sh", "-c", cfg["ALERTA_CMD"]], inp=txt, timeout=30)
 
 
+def rutas_en_uso() -> list[str] | None:
+    """cwd de los procesos de la caja compartida y worktrees montados en contenedores corriendo."""
+    try:
+        ids = sh(["docker", "ps", "-q"])
+        if ids.returncode:
+            return None
+        rutas = [p["cwd"] for p in leer_procesos() if p["cwd"]] if inspeccionar_caja() else []
+        ws = leer_env(BOX_ENV)["WORKSPACE"].rstrip("/")
+        if ids.stdout.split():
+            m = sh(["docker", "inspect", "-f", "{{range .Mounts}}{{println .Source}}{{end}}", *ids.stdout.split()])
+            if m.returncode:
+                return None
+            # La caja compartida monta el workspace entero: eso no dice que se usa cada worktree.
+            rutas += [x for x in m.stdout.splitlines() if x.startswith(ws + "/")]
+        return rutas
+    except BoxError:
+        return None
+
+
+def op_adelgazar(a) -> dict:
+    """En un nodo, los worktrees del workspace; con --raiz, los de esta maquina."""
+    if a.raiz:
+        return disco.adelgazar([os.path.expanduser(x) for x in a.raiz], a.dias, bool(a.aplicar),
+                               disco.cwd_de_procesos)
+    cfg = leer_env(BOX_ENV)
+    r = disco.adelgazar([cfg["WORKSPACE"]], a.dias, bool(a.aplicar), rutas_en_uso, COMO_AGENT)
+    bitacora("adelgazar", "ok" if a.aplicar else "dry-run", mb=r["mb"], worktrees=len(r["worktrees"]),
+             fallos=len(r["fallos"]))
+    return r
+
+
+def dias_para_adelgazar(cfg: dict, pct: int) -> float:
+    """Con el disco holgado, los dias de box.env; pasado GC_DISCO_PCT alcanza con uno."""
+    dias = float(cfg.get("GC_CACHE_DIAS", 3))
+    return min(dias, 1) if pct >= int(cfg.get("GC_DISCO_PCT", 80)) else dias
+
+
 def op_gc(a) -> dict:
     cfg = leer_env(BOX_ENV)
     alc = a.alcance
@@ -614,8 +664,11 @@ def op_gc(a) -> dict:
                     continue
                 if os.path.realpath(c).startswith(raiz + os.sep):
                     shutil.rmtree(c, ignore_errors=True)
+        uso = shutil.disk_usage(cfg["WORKSPACE"])
+        res["adelgazados"] = op_adelgazar(argparse.Namespace(
+            raiz=None, aplicar=a.aplicar, dias=dias_para_adelgazar(cfg, round(uso.used * 100 / uso.total))))
         lim = op_limpiar(argparse.Namespace(aplicar=a.aplicar))
-        res["worktrees"] = {"podables": lim["podables"], "podados": lim["podados"], "salteados": lim["salteados"]}
+        res["worktrees"] = {k: lim[k] for k in ("podables", "podados", "salteados", "fallos")}
         bitacora("gc-disco", "ok" if a.aplicar else "dry-run", tmp=len(viejos), caches=len(caches),
                  podados=len(lim["podados"]))
     return res
@@ -880,7 +933,56 @@ def partir_sesiones(filas: list[dict]) -> tuple[list[dict], list[dict]]:
     return ([f for f in vivas if f["terminales"] > 0], [f for f in vivas if f["terminales"] == 0])
 
 
-def armar_panel(estado: Path | None = None, remotos: "NodosDeFondo | None" = None, con_metricas: bool = False) -> dict:
+def sesion_de(path: str, sesiones: list[dict]) -> dict | None:
+    """La sesion de Orca que contiene ese worktree: el mismo path o uno padre (la mas especifica)."""
+    if not path:
+        return None
+    rp = os.path.realpath(path)
+    cand = [s for s in sesiones if s.get("path") and (rp == os.path.realpath(s["path"])
+            or rp.startswith(os.path.realpath(s["path"]).rstrip("/") + "/"))]
+    return max(cand, key=lambda s: len(s["path"]), default=None)
+
+
+ARCHIVO_PANEL = Path.home() / ".local" / "share" / "agent-box" / "panel-archivo.json"
+
+
+def leer_archivadas() -> dict:
+    try:
+        return json.loads(ARCHIVO_PANEL.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def archivar(clave: str, si: bool = True) -> dict:
+    """Archivar es solo del panel: no toca la caja ni el WI."""
+    d = leer_archivadas()
+    if si:
+        d[clave] = ahora()
+    else:
+        d.pop(clave, None)
+    ARCHIVO_PANEL.parent.mkdir(parents=True, exist_ok=True)
+    ARCHIVO_PANEL.write_text(json.dumps(d, indent=1))
+    return d
+
+
+def ciclo(c: dict) -> str:
+    """En que columna va: caja (trabajando), aprobar (listo con PR), deploy (mergeado), archivo."""
+    if c.get("medicion"):
+        return "medicion"
+    if c.get("archivada"):
+        return "archivo"
+    if c.get("fase") not in ("listo", "cerrado"):
+        return "caja"
+    d = c.get("deploy") or {}
+    if d.get("etapa") in ("en-prod", "abandonada"):
+        return "archivo"
+    if d.get("etapa") in ("por-aprobar", "sin-pr", None):
+        return "aprobar"
+    return "deploy"
+
+
+def armar_panel(estado: Path | None = None, remotos: "NodosDeFondo | None" = None, con_metricas: bool = False,
+                prs_fondo: "PrsDeFondo | None" = None, seg: "shipeo.Seguimiento | None" = None) -> dict:
     avisos: list[str] = []
     sesiones: list[dict] = []
     try:
@@ -907,9 +1009,25 @@ def armar_panel(estado: Path | None = None, remotos: "NodosDeFondo | None" = Non
         if remotos:
             cr, nr = remotos.foto()
             cajas, nodos = cajas + cr, nodos + nr
-        nombres = {os.path.realpath(s["path"]): s["nombre"] for s in sesiones + abiertos if s["path"]}
         for c in cajas:
-            c["sesion"] = nombres.get(os.path.realpath(c.get("worktree") or "")) if c["nodo"] == "mac" else None
+            s = sesion_de(c.get("worktree") or "", sesiones + abiertos) if c["nodo"] == "mac" else None
+            c["sesion"] = s["nombre"] if s else None
+            c["sesionAgente"] = (s.get("agentes") or [""])[0] if s else ""
+    prs: list[dict] = []
+    if prs_fondo:
+        prs_fondo.pedir(repos_de_cajas(cajas))
+        prs = prs_fondo.foto()
+        asociar_prs(cajas, prs)
+    extra_seg: dict = {}
+    if seg:
+        seg.pedir(cajas)
+        extra_seg = seg.enriquecer(cajas)
+    avisos.extend(sugerencias_de_nodos(nodos, cajas))
+    arch = leer_archivadas()
+    for c in cajas:
+        c["clave"] = f"{c.get('nodo')}/{c.get('id')}"
+        c["archivada"] = c["clave"] in arch
+        c["ciclo"] = ciclo(c)
     return {
         "ts": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "sesiones": sesiones,
@@ -917,6 +1035,8 @@ def armar_panel(estado: Path | None = None, remotos: "NodosDeFondo | None" = Non
         "reloj": reloj,
         "cajas": cajas,
         "nodos": nodos,
+        "prs": prs,
+        "deploy": extra_seg,
         "avisos": avisos,
     }
 
@@ -971,6 +1091,40 @@ def cajas_de_nodo(n: dict) -> tuple[list[dict], dict]:
     return cajas, info
 
 
+def _gb(mb) -> str:
+    return f"{(mb or 0) / 1024:.1f}".replace(".", ",") + " GB"
+
+
+def sugerencias_de_nodos(nodos: list[dict], cajas: list[dict]) -> list[str]:
+    """Una caja en cola en un nodo saturado mientras otro nodo de la flota tiene lugar.
+
+    boxd no mueve una caja de nodo: el worktree, la imagen y la sesion del agente viven en el
+    suyo. Lo que se puede hacer es mandar el trabajo NUEVO al nodo con lugar (worker alta
+    --nodo X); el aviso lo dice con los numeros de datos.capacidad de cada nodo."""
+    libres = {}
+    for n in nodos:
+        cap = (n or {}).get("capacidad") or {}
+        if n.get("alcanzable") and "libresMb" in cap:
+            libres[n.get("nombre")] = cap["libresMb"]
+    out = []
+    for c in cajas:
+        cola = c.get("cola") or {}
+        if not cola.get("posicion"):
+            continue
+        propio = c.get("nodo")
+        otros = [(mb, nombre) for nombre, mb in libres.items() if nombre != propio]
+        if not otros:
+            out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}): {cola.get('motivo', '')}")
+            continue
+        mb, nombre = max(otros)
+        if mb > libres.get(propio, 0) + 1024:
+            out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}); {nombre} tiene "
+                       f"{_gb(mb)} libres: el trabajo nuevo puede ir ahi (worker alta --nodo {nombre})")
+        else:
+            out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}): {cola.get('motivo', '')}")
+    return out
+
+
 class NodosDeFondo:
     """Los nodos se consultan por ssh en un hilo aparte: el panel no espera a ningun nodo."""
 
@@ -1005,12 +1159,232 @@ class NodosDeFondo:
             return list(self.cajas), list(self.nodos)
 
 
-def panel_httpd(armar, puerto: int):
+# ---------------------------------------------------------------- PR abiertos
+
+def clave_repo(tracker: dict) -> tuple:
+    t = tracker or {}
+    return (t.get("provider") or "", t.get("orgUrl") or "", t.get("project") or "", t.get("repo") or "")
+
+
+def repos_de_cajas(cajas: list[dict]) -> list[tuple]:
+    """Cada repo distinto que aparece en los trackers de las cajas (con provider y repo)."""
+    vistos: list[tuple] = []
+    for c in cajas:
+        k = clave_repo(c.get("tracker") or {})
+        if k[0] in ("azure", "github") and k[3] and k not in vistos:
+            vistos.append(k)
+    return vistos
+
+
+def _sin_refs(ref: str) -> str:
+    return ref[len("refs/heads/"):] if (ref or "").startswith("refs/heads/") else (ref or "")
+
+
+def estado_revision(borrador: bool, aprobaciones: int, piden_cambios: bool) -> str:
+    if borrador:
+        return "borrador"
+    if piden_cambios:
+        return "cambios"
+    return "aprobado" if aprobaciones > 0 else "esperando"
+
+
+def prs_de_azure(salida: str, org: str, project: str, repo: str) -> list[dict]:
+    """Normaliza la salida de `az repos pr list`. Votos: 10 aprobado, 5 con sugerencias, -5 espera al autor, -10 rechazado."""
+    datos = json.loads(salida or "[]")
+    res = []
+    for p in datos if isinstance(datos, list) else []:
+        votos = [r.get("vote", 0) for r in (p.get("reviewers") or []) if not r.get("isContainer")]
+        aprob = sum(1 for v in votos if v >= 5)
+        cambios = any(v <= -5 for v in votos)
+        borrador = bool(p.get("isDraft"))
+        res.append({
+            "id": p.get("pullRequestId"), "titulo": p.get("title") or "",
+            "url": f"{org.rstrip('/')}/{urllib.parse.quote(project)}/_git/{urllib.parse.quote(repo)}/pullrequest/{p.get('pullRequestId')}",
+            "origen": _sin_refs(p.get("sourceRefName")), "destino": _sin_refs(p.get("targetRefName")),
+            "borrador": borrador, "aprobaciones": aprob, "pidenCambios": cambios,
+            "estado": estado_revision(borrador, aprob, cambios),
+            "head": (p.get("lastMergeSourceCommit") or {}).get("commitId") or "",
+        })
+    return res
+
+
+def prs_de_github(salida: str) -> list[dict]:
+    datos = json.loads(salida or "[]")
+    res = []
+    for p in datos if isinstance(datos, list) else []:
+        dec = p.get("reviewDecision") or ""
+        borrador = bool(p.get("isDraft"))
+        cambios, aprob = dec == "CHANGES_REQUESTED", 1 if dec == "APPROVED" else 0
+        res.append({
+            "id": p.get("number"), "titulo": p.get("title") or "", "url": p.get("url") or "",
+            "origen": p.get("headRefName") or "", "destino": p.get("baseRefName") or "",
+            "borrador": borrador, "aprobaciones": aprob, "pidenCambios": cambios,
+            "estado": estado_revision(borrador, aprob, cambios),
+        })
+    return res
+
+
+def _motivo_corto(texto: str) -> str:
+    """Ultima linea util del error, sin saltos y acotada; nunca un token."""
+    lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
+    m = re.sub(r"(?i)(bearer|token|pat|password)[=: ]+\S+", r"\1 ***", lineas[-1] if lineas else "sin detalle")
+    if re.search(r"az login|az devops login|not logged|AADSTS|TF400813|authentication|gh auth login", m, re.I):
+        return "sin sesion (az login)"
+    return m[:100]
+
+
+def leer_prs_repo(k: tuple, timeout: int = 40) -> dict:
+    """Lista los PR abiertos de un repo. Nunca levanta: el error queda en `error`, en palabras."""
+    prov, org, proyecto, repo = k
+    fila = {"provider": prov, "orgUrl": org, "project": proyecto, "repo": repo, "ok": False, "error": "", "prs": []}
+    try:
+        if prov == "azure":
+            r = sh(["az", "repos", "pr", "list", "--org", org, "--project", proyecto, "--repository", repo,
+                    "--status", "active", "--top", "500", "-o", "json"], timeout=timeout)
+        else:
+            r = sh(["gh", "pr", "list", "--repo", repo, "--state", "open", "--limit", "100", "--json",
+                    "number,title,url,headRefName,baseRefName,isDraft,reviewDecision"], timeout=timeout)
+        if r.returncode != 0:
+            fila["error"] = _motivo_corto(r.stderr or r.stdout)
+            return fila
+        fila["prs"] = prs_de_azure(r.stdout, org, proyecto, repo) if prov == "azure" else prs_de_github(r.stdout)
+        fila["ok"] = True
+    except BoxError as e:
+        fila["error"] = ("no esta instalado " + ("az" if prov == "azure" else "gh")
+                         if e.codigo == "dependencia_faltante" else e.mensaje[:100])
+    except (ValueError, TypeError, AttributeError):
+        fila["error"] = "respuesta ilegible"
+    return fila
+
+
+class PrsDeFondo:
+    """Los PR abiertos se leen con az/gh en un hilo aparte, con cache de `cada` segundos."""
+
+    def __init__(self, cada: float = 60.0, leer=leer_prs_repo):
+        import threading
+        self.cada, self.leer, self.traba = cada, leer, threading.Lock()
+        self.pedidos: list[tuple] = []
+        self.filas: dict[tuple, dict] = {}
+        self.t: dict[tuple, float] = {}
+        self.hilo = threading.Thread(target=self._girar, daemon=True)
+
+    def arrancar(self):
+        self.hilo.start()
+        return self
+
+    def pedir(self, repos: list[tuple]) -> None:
+        with self.traba:
+            self.pedidos = list(repos)
+
+    def refrescar(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        with self.traba:
+            vencidos = [k for k in self.pedidos if time.monotonic() - self.t.get(k, -1e9) >= self.cada]
+        if not vencidos:
+            return
+        with ThreadPoolExecutor(max_workers=min(4, len(vencidos))) as ex:
+            res = list(ex.map(self.leer, vencidos))
+        with self.traba:
+            for k, f in zip(vencidos, res):
+                self.filas[k], self.t[k] = f, time.monotonic()
+
+    def _girar(self):
+        while True:
+            try:
+                self.refrescar()
+            except Exception:  # el panel no se cae por esto
+                pass
+            time.sleep(2)
+
+    def vencer(self) -> None:
+        """Despues de votar, el proximo refresco relee los PR (el chip pasa a aprobado)."""
+        with self.traba:
+            self.t = {}
+
+    def foto(self) -> list[dict]:
+        with self.traba:
+            return [{**self.filas[k], "prs": [dict(p) for p in self.filas[k]["prs"]]} if k in self.filas else
+                    {"provider": k[0], "orgUrl": k[1], "project": k[2], "repo": k[3], "ok": None, "error": "", "prs": []}
+                    for k in self.pedidos]
+
+
+def asociar_prs(cajas: list[dict], repos: list[dict]) -> None:
+    """Cada caja con rama se junta con su PR abierto (rama == rama origen). `prEstado`: abierto, cerrado o desconocido."""
+    por_repo = {clave_repo(r): r for r in repos}
+    for r in repos:
+        for p in r.get("prs") or []:
+            p["wi"] = []
+    for c in cajas:
+        c["pr"], c["prEstado"] = None, "desconocido"
+        fila = por_repo.get(clave_repo(c.get("tracker") or {}))
+        if not c.get("rama") or not fila or not fila.get("ok"):
+            continue
+        pr = next((p for p in fila["prs"] if p["origen"] == c["rama"]), None)
+        c["prEstado"] = "abierto" if pr else "cerrado"
+        if pr:
+            c["pr"] = {"id": pr["id"], "url": pr["url"], "estado": pr["estado"],
+                       "head": pr.get("head") or "", "borrador": pr.get("borrador", False)}
+            pr["wi"].append(c["id"])
+
+
+def panel_httpd(armar, puerto: int, detalle=None, al_archivar=None, galeria=None, al_aprobar=None):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     class Handler(BaseHTTPRequestHandler):
+        def _json(self, datos, codigo: int = 200):
+            body = json.dumps(datos, ensure_ascii=False).encode()
+            self.send_response(codigo)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):  # noqa: N802
+            # Solo desde el propio panel (mismo origen): evita que otra pagina archive o apruebe.
+            if (self.headers.get("Origin") or "").split("//")[-1] not in ("", f"127.0.0.1:{puerto}", f"localhost:{puerto}"):
+                self.send_error(403)
+                return
+            ap = re.fullmatch(r"/api/aprobar/([\w.-]+)/([\w.-]+)", self.path.split("?", 1)[0])
+            if ap and al_aprobar:
+                # Aprobar exige el encabezado que solo manda el boton del panel (un form ajeno no puede).
+                if self.headers.get("X-Consentimiento") != "aprobar":
+                    self.send_error(403)
+                    return
+                r = al_aprobar(ap.group(1), ap.group(2))
+                self._json(r, 200 if r.get("ok") else 409)
+                return
+            m = re.fullmatch(r"/api/archivar/([\w.-]+)/([\w.-]+)", self.path.split("?", 1)[0])
+            if not m or not al_archivar:
+                self.send_error(404)
+                return
+            si = "deshacer" not in self.path
+            al_archivar(f"{m.group(1)}/{m.group(2)}", si)
+            self._json({"ok": True})
+
         def do_GET(self):  # noqa: N802 - firma de http.server
-            if self.path.split("?", 1)[0] == "/api/panel":
+            ruta = self.path.split("?", 1)[0]
+            m = re.fullmatch(r"/api/caja/([\w.-]+)/([\w.-]+)", ruta)
+            if m and detalle:
+                d = detalle(m.group(1), m.group(2))
+                self._json(d or {"error": "no existe"}, 200 if d else 404)
+                return
+            m = re.fullmatch(r"/api/evidencia/([\w.-]+)/([\w.-]+)/(.+)", ruta)
+            if m and galeria:
+                r = galeria(m.group(1), m.group(2), urllib.parse.unquote(m.group(3)))
+                if not r:
+                    self.send_error(404)
+                    return
+                body, tipo = r
+                self.send_response(200)
+                self.send_header("Content-Type", tipo)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "private, max-age=600")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if ruta == "/api/panel":
                 body = json.dumps(armar(), ensure_ascii=False).encode()
                 tipo = "application/json; charset=utf-8"
             elif self.path.split("?", 1)[0] in ("/", "/index.html"):
@@ -1045,8 +1419,8 @@ def con_cache(armar, segundos: float = 3.0):
     return leer
 
 
-def servir_panel(armar, puerto: int) -> None:
-    httpd = panel_httpd(con_cache(armar), puerto)
+def servir_panel(armar, puerto: int, detalle=None, al_archivar=None, galeria=None, al_aprobar=None) -> None:
+    httpd = panel_httpd(con_cache(armar), puerto, detalle, al_archivar, galeria, al_aprobar)
     host, port = httpd.server_address
     print(f"panel en http://{host}:{port}", flush=True)
     try:
@@ -1058,9 +1432,196 @@ def servir_panel(armar, puerto: int) -> None:
 def op_panel(a) -> dict:
     estado = dir_reloj(a.estado_dir)
     if a.servir:
-        remotos = NodosDeFondo().arrancar()
-        servir_panel(lambda: armar_panel(estado, remotos, con_metricas=True), a.puerto)
+        remotos, prs = NodosDeFondo().arrancar(), PrsDeFondo().arrancar()
+        seg = shipeo.Seguimiento(ssh_de_nodo=ssh_de_nodo, archivo_merges=MERGES_VISTOS).arrancar()
+        ultimo: dict = {}
+
+        def armar():
+            ultimo["d"] = armar_panel(estado, remotos, con_metricas=True, prs_fondo=prs, seg=seg)
+            return ultimo["d"]
+
+        def detalle(nodo_: str, wid: str):
+            return seg.detalle(nodo_, wid, (ultimo.get("d") or armar())["cajas"])
+
+        def al_archivar(clave: str, si: bool):
+            archivar(clave, si)
+            ultimo.clear()
+
+        def galeria(nodo_: str, wid: str, nombre: str):
+            return seg.archivo_galeria(nodo_, wid, nombre, (ultimo.get("d") or armar())["cajas"])
+
+        def al_aprobar(nodo_: str, wid: str):
+            d = ultimo.get("d") or armar()
+            c = next((x for x in d["cajas"] if str(x.get("id")) == wid and x.get("nodo") == nodo_), None)
+            if not c:
+                return {"ok": False, "error": "no existe"}
+            r = aprobar_caja(c, "panel", aplicar=True)
+            if r.get("aplicado"):
+                prs.vencer()
+                ultimo.clear()
+            return r
+
+        servir_panel(armar, a.puerto, detalle, al_archivar, galeria, al_aprobar)
     return armar_panel(estado, con_metricas=True)
+
+
+def ssh_de_nodo(nombre: str | None) -> str | None:
+    if not nombre or nombre == "mac":
+        return None
+    try:
+        return next((n["ssh"] for n in leer_nodos() if n["nombre"] == nombre), None)
+    except (BoxError, OSError, ValueError, KeyError):
+        return None
+
+
+APROBACIONES = Path.home() / ".local" / "share" / "agent-box" / "aprobaciones.jsonl"
+APROBABLES = ("shipear", "mirar")
+
+
+def aprobar_caja(c: dict, quien: str, aplicar: bool = False) -> dict:
+    """Vota 'aprobado' en el PR de una caja lista, con la sesion de az/gh de esta maquina.
+
+    Es el consentimiento de la persona: lo dispara su click en el panel o su OK al agente
+    (`boxctl aprobar --aplicar`). No mergea. Solo PR de cajas con veredicto shipear o mirar;
+    cada voto queda en aprobaciones.jsonl con el veredicto y los motivos que se vieron.
+    """
+    pr = c.get("pr") or {}
+    v = (c.get("shipeo") or {}).get("veredicto")
+    if not pr.get("id"):
+        return {"ok": False, "error": "la caja no tiene PR abierto"}
+    if v not in APROBABLES:
+        return {"ok": False, "error": f"veredicto {v or 'sin calcular'}: no se aprueba desde aca"}
+    t = c.get("tracker") or {}
+    if t.get("provider") == "azure":
+        cmd = ["az", "repos", "pr", "set-vote", "--org", t.get("orgUrl") or "", "--id", str(pr["id"]),
+               "--vote", "approve", "-o", "none"]
+    elif t.get("provider") == "github":
+        cmd = ["gh", "pr", "review", str(pr["id"]), "--repo", t.get("repo") or "", "--approve"]
+    else:
+        return {"ok": False, "error": "tracker sin PR"}
+    if not aplicar:
+        return {"ok": True, "aplicado": False, "comando": " ".join(shlex.quote(x) for x in cmd)}
+    r = sh(cmd, timeout=60)
+    if r.returncode != 0:
+        return {"ok": False, "aplicado": False, "error": shipeo._motivo(r.stderr or r.stdout)}
+    registro = {"ts": ahora(), "wi": c.get("id"), "nodo": c.get("nodo"), "pr": pr.get("id"), "url": pr.get("url"),
+                "veredicto": v, "motivos": (c.get("shipeo") or {}).get("motivos") or [], "quien": quien}
+    try:
+        APROBACIONES.parent.mkdir(parents=True, exist_ok=True)
+        with APROBACIONES.open("a") as f:
+            f.write(json.dumps(registro, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+    return {"ok": True, "aplicado": True, "pr": pr.get("id")}
+
+
+def op_aprobar(a) -> dict:
+    estado = dir_reloj(a.estado_dir)
+    prs = PrsDeFondo()
+    seg = shipeo.Seguimiento(ssh_de_nodo=ssh_de_nodo, archivo_merges=MERGES_VISTOS)
+    remotos = NodosDeFondo()
+    try:
+        res = [cajas_de_nodo(n) for n in leer_nodos() if n.get("habilitado", True)]
+        remotos.cajas = [c for cs, _ in res for c in cs]
+    except (BoxError, OSError, ValueError):
+        pass
+    armar_panel(estado, remotos, con_metricas=True, prs_fondo=prs, seg=seg)
+    prs.refrescar()
+    seg.refrescar()
+    d = armar_panel(estado, remotos, con_metricas=True, prs_fondo=prs, seg=seg)
+    objetivo = [c for c in d["cajas"] if c.get("ciclo") == "aprobar"
+                and (str(c.get("id")) in a.wi or (a.shipeables and (c.get("shipeo") or {}).get("veredicto") == "shipear"))]
+    if not objetivo:
+        raise BoxError("operacion_invalida", "ninguna caja por aprobar coincide (--wi ID o --shipeables)")
+    return {"aplicar": a.aplicar, "resultado": [{"wi": c["id"], "titulo": (c.get("titulo") or "")[:70],
+             "veredicto": (c.get("shipeo") or {}).get("veredicto"), **aprobar_caja(c, "cli", a.aplicar)} for c in objetivo]}
+
+
+MERGES_VISTOS = Path.home() / ".local" / "share" / "agent-box" / "merges-vistos.json"
+
+
+def _vuelta_deploy(estado: Path, prs: "PrsDeFondo", seg: "shipeo.Seguimiento", aplicar: bool) -> dict:
+    remotos = NodosDeFondo()
+    try:  # una vuelta sincronica a los nodos
+        nodos = [n for n in leer_nodos() if n.get("habilitado", True)]
+        res = [cajas_de_nodo(n) for n in nodos]
+        remotos.cajas, remotos.nodos = [c for cs, _ in res for c in cs], [i for _, i in res]
+    except (BoxError, OSError, ValueError):
+        pass
+    armar_panel(estado, remotos, con_metricas=True, prs_fondo=prs, seg=seg)
+    prs.refrescar()
+    seg.refrescar()
+    d = armar_panel(estado, remotos, con_metricas=True, prs_fondo=prs, seg=seg)
+    filas, movidas = [], []
+    for c in d["cajas"]:
+        if c.get("fase") not in ("listo", "cerrado") or c.get("medicion"):
+            continue
+        dep = c.get("deploy") or {}
+        prop = dep.get("propuesta")
+        fila = {"wi": c["id"], "titulo": (c.get("titulo") or "")[:70], "etapa": dep.get("etapa"),
+                "tono": dep.get("tono"), "texto": dep.get("texto"), "tarjeta": (dep.get("tarjeta") or {}),
+                "propuesta": prop, "shipeo": (c.get("shipeo") or {}).get("veredicto")}
+        if prop:
+            org = (c.get("tracker") or {}).get("orgUrl") or ""
+            r = shipeo.mover_env_tarjeta(org, c["id"], prop["campo"], prop["a"], aplicar=aplicar)
+            fila["mover"] = r
+            if r.get("aplicado"):
+                movidas.append(c["id"])
+        filas.append(fila)
+    return {"aplicar": aplicar, "cajas": filas, "movidas": movidas, "argo": (d.get("deploy") or {}).get("argo")}
+
+
+def _avisar(titulo: str, texto: str) -> None:
+    """Notificacion del sistema en la Mac; en otro lado, nada (la linea ya salio por stdout)."""
+    if shutil.which("osascript"):
+        guion = f"display notification {json.dumps(texto[:200])} with title {json.dumps(titulo[:60])}"
+        subprocess.run(["osascript", "-e", guion], capture_output=True, timeout=10)
+
+
+def op_deploy(a) -> dict:
+    """El seguidor de despliegue: por cada caja publicada, donde llego (PR, imagen, Argo) y si la
+    tarjeta dice el ambiente correcto. Solo lectura; con --aplicar adelanta el Ambiente de la
+    tarjeta cuando el cambio esta sano (con certeza) en un ambiente posterior al que dice.
+    Con --seguir queda corriendo y avisa solo los cambios."""
+    estado = dir_reloj(a.estado_dir)
+    prs = PrsDeFondo()
+    seg = shipeo.Seguimiento(ssh_de_nodo=ssh_de_nodo, archivo_merges=MERGES_VISTOS)
+    if not a.seguir:
+        return _vuelta_deploy(estado, prs, seg, a.aplicar)
+    antes: dict = {}
+    while True:
+        try:
+            r = _vuelta_deploy(estado, prs, seg, a.aplicar)
+        except Exception as e:  # el seguidor no se cae por una vuelta mala
+            print(f"{ahora()[11:19]}  error en la vuelta: {str(e)[:160]}", flush=True)
+            time.sleep(a.cada)
+            continue
+        for f in r["cajas"]:
+            firma = (f["etapa"], f["texto"], (f.get("tarjeta") or {}).get("aviso"))
+            if antes.get(f["wi"]) == firma:
+                continue
+            nuevo = f["wi"] not in antes
+            antes[f["wi"]] = firma
+            linea = f"WI {f['wi']} {f['etapa']}: {f['texto']}"
+            aviso = (f.get("tarjeta") or {}).get("aviso")
+            if aviso:
+                linea += f" | tarjeta: {aviso}"
+            if (f.get("mover") or {}).get("aplicado"):
+                linea += f" | tarjeta movida a {f['propuesta']['a']}"
+            print(f"{ahora()[11:19]}  {linea}", flush=True)
+            if not nuevo and a.notificar and (f["tono"] in ("atencion", "listo") or aviso):
+                _avisar(f"WI {f['wi']}", f"{f['etapa']}: {f['texto']}")
+        for app in r.get("argo") or []:
+            for nombre, rec in (app.get("recursos") or {}).items():
+                firma = (rec.get("health"), rec.get("mensaje"))
+                k = f"argo:{app['app']}:{nombre}"
+                if antes.get(k) != firma:
+                    if k in antes or rec.get("health") != "Healthy":
+                        print(f"{ahora()[11:19]}  {app['app']} {nombre}: {rec.get('health')} {rec.get('mensaje') or ''}".rstrip(), flush=True)
+                        if k in antes and a.notificar:
+                            _avisar(f"Argo {nombre}", f"{rec.get('health')} {rec.get('mensaje') or ''}")
+                    antes[k] = firma
+        time.sleep(a.cada)
 
 
 def op_worker(a) -> dict:
@@ -1150,7 +1711,7 @@ def limpiar_desde_mac(a) -> dict:
 
 VERBOS_NODO = {"estado": op_estado, "suites": op_suites, "limpiar": op_limpiar, "podar": op_podar,
                "caja-reiniciar": op_caja_reiniciar, "mantenimiento": op_mantenimiento, "logs": op_logs,
-               "firewall": op_firewall, "gc": op_gc, "salvar": op_salvar}
+               "firewall": op_firewall, "gc": op_gc, "adelgazar": op_adelgazar, "salvar": op_salvar}
 
 
 def parser() -> argparse.ArgumentParser:
@@ -1167,6 +1728,9 @@ def parser() -> argparse.ArgumentParser:
     sub.add_parser("mantenimiento")
     sp = sub.add_parser("gc"); sp.add_argument("--aplicar", action="store_true")
     sp.add_argument("--alcance", choices=["memoria", "procesos", "disco", "todo"], default="todo")
+    sp = sub.add_parser("adelgazar", help="borra node_modules y compilados de worktrees quietos; el codigo no se toca")
+    sp.add_argument("--aplicar", action="store_true"); sp.add_argument("--dias", type=float, default=3)
+    sp.add_argument("--raiz", action="append", help="carpeta de esta maquina (repetible); sin esto, el workspace del nodo")
     sp = sub.add_parser("salvar"); sp.add_argument("--aplicar", action="store_true")
     sp = sub.add_parser("logs"); sp.add_argument("-n", type=int, default=30)
     sp = sub.add_parser("firewall")
@@ -1177,6 +1741,17 @@ def parser() -> argparse.ArgumentParser:
     sp.add_argument("--servir", action="store_true", help="abre el panel en 127.0.0.1")
     sp.add_argument("--puerto", type=int, default=4319)
     sp.add_argument("--estado-dir", default="", help="directorio de WI de boxd")
+    sp = sub.add_parser("deploy", help="sigue el despliegue de las cajas publicadas (Argo + tarjeta)")
+    sp.add_argument("--estado-dir", default="", help="directorio de WI de boxd")
+    sp.add_argument("--aplicar", action="store_true", help="adelanta el Ambiente de la tarjeta si corresponde")
+    sp.add_argument("--seguir", action="store_true", help="queda corriendo y avisa solo los cambios")
+    sp.add_argument("--cada", type=int, default=90, help="segundos entre vueltas con --seguir")
+    sp.add_argument("--notificar", action="store_true", help="con --seguir, notificacion del sistema en cada cambio")
+    sp = sub.add_parser("aprobar", help="vota aprobado en el PR de cajas listas (tu consentimiento; no mergea)")
+    sp.add_argument("--wi", action="append", default=[], help="WI a aprobar (repetible)")
+    sp.add_argument("--shipeables", action="store_true", help="todas las de veredicto shipear")
+    sp.add_argument("--estado-dir", default="", help="directorio de WI de boxd")
+    sp.add_argument("--aplicar", action="store_true", help="sin esto solo muestra que votaria")
     sp = sub.add_parser("worker"); ws = sp.add_subparsers(dest="accion", required=True)
     ws.add_parser("lista")
     al = ws.add_parser("alta")
@@ -1207,8 +1782,14 @@ def despachar(a, argv: list[str]) -> dict:
         return op_nodos(a)
     if a.verbo == "panel":
         return op_panel(a)
+    if a.verbo == "aprobar":
+        return op_aprobar(a)
+    if a.verbo == "deploy":
+        return op_deploy(a)
     if a.verbo == "worker":
         return op_worker(a)
+    if a.verbo == "adelgazar" and a.raiz:
+        return op_adelgazar(a)
     # verbo de nodo
     if es_nodo_local(a.nodo):
         if os.geteuid() != 0:

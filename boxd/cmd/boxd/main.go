@@ -1,5 +1,7 @@
-// Command boxd es el reloj del host. Sin --aplicar no corre gates ni arma el PR.
-// Este corte no ejecuta az: --salida registro anota los argv en el estado.
+// Command boxd es el reloj del host: crea la caja de un work item, corre sus gates desde afuera
+// y publica el PR solo con evidencia. Sin --aplicar no corre gates ni arma el PR; con
+// --salida registro (el default) anota los comandos del tracker sin ejecutarlos, y con
+// --salida ejecutar los corre con la CLI del proveedor (az o gh).
 package main
 
 import (
@@ -20,6 +22,9 @@ import (
 // version se pisa al compilar: go build -ldflags "-X main.version=v0.1.0".
 var version = "dev"
 
+// ejecutorPreflight corre los comandos del preflight. Los tests lo cambian por uno falso.
+var ejecutorPreflight reloj.Ejecutor = reloj.EjecutorReal
+
 const ayuda = `boxd: el reloj de agent-box. Una caja por work item; el PR sale solo si los
 gates dan cero cuando los corre boxd, no el agente.
 
@@ -27,13 +32,21 @@ gates dan cero cuando los corre boxd, no el agente.
 
 Verbos
   caja alta --wi ID --worktree DIR --config harness.json [--titulo T]
-                    admite el work item y, con --docker --aplicar, crea su caja
+            [--ticket N|ninguno] [--urgente] [--sin-preflight]
+                    admite el work item y, con --docker --aplicar, crea su caja. Con
+                    --aplicar corre antes el preflight de credenciales
+  preflight (--wi ID | --worktree DIR --config harness.json)
+                    chequea que las credenciales de clon, push y tracker sirven hoy
+                    (solo lecturas, 15 s por chequeo). Falla con credencial_vencida,
+                    credencial_ausente, red_caida o preflight_error
   caja baja --wi ID borra la caja (el worktree queda)
-  preparar --wi ID  corre el setup del harness adentro de la caja (npm ci, etc.)
+  preparar --wi ID [--sin-preflight]
+                    corre el preflight y el setup del harness adentro de la caja (npm ci, etc.)
   paso --wi ID --gate NOMBRE
                     corre un gate para ver el avance; no publica
-  publicar --wi ID [--descripcion ARCHIVO]
-                    corre todos los gates duros y, si dan cero, comenta el work
+  publicar --wi ID [--urgente] [--descripcion ARCHIVO]
+                    con --urgente: solo los gates del carril urgente y PR en borrador.
+                    Sin él corre todos los gates duros y, si dan cero, comenta el work
                     item y abre el PR. Sin --salida ejecutar es un ensayo: no escribe nada
   estado --wi ID    el estado guardado de un work item
   lista [--observar] [--metricas]
@@ -41,14 +54,35 @@ Verbos
   latido [--wi ID]  recalcula la etapa mirando los archivos de la rama
   veredicto --wi ID --aprueba|--rechaza --quien NOMBRE [--nota TEXTO]
                     anota la revisión del commit actual, hecha por alguien que no es el autor
+  refinar --wi ID --acs ARCHIVO         criterios de la US (y umbrales de carga) que pasa el host
+  plan validar --wi ID                  valida .caja/e2e-plan.json contra los criterios
+  plan veredicto --wi ID --aprueba|--rechaza --quien NOMBRE [--nota TEXTO]
+                    anota la revisión del plan, hecha por alguien que no es su autor
   destrabar --wi ID vuelve a habilitar publicar tras 3 fallos seguidos
   reabrir --wi ID   saca un work item de listo
+  cerrar --wi ID    pasa a cerrado un WI (listo o no) cuyo PR se mergeo (lo verifica en el tracker).
+                    Con --docker --aplicar, al confirmar el merge quema la caja
+  quemar (--wi ID | --cerradas)
+                    borra todo lo de una caja cerrada en el nodo: contenedor, worktree, rama
+                    local y restos por WI; el estado queda como lápida. Sin --aplicar lista
+                    lo que borraría. Se niega si hay algo sin publicar
+  enfriar [--wi ID] para las cajas sin actividad real hace --enfriar-min minutos (el worktree
+                    queda). Sin --aplicar dice cuáles. Lo corre el timer del nodo
+  retomar --wi ID   arranca una caja fría. paso, preparar y publicar lo hacen solos
+  olvidar --wi ID   saca un WI del estado (a olvidados/) y quema la caja; se niega si hay
+                    trabajo sin publicar
+  conciliar --wi ID deja listo un WI con gates verdes que freno al salir y cuyo PR ya existe
   comentar --wi ID --informe JSON
                     vuelve a dejar el comentario de un publicar
   version
 
-Los verbos que crean, borran o publican (caja alta, caja baja, preparar, publicar) no
-hacen nada sin --aplicar: muestran lo que harían. paso y los de lectura corren siempre.
+Los verbos que crean, borran o publican (caja alta, caja baja, preparar, publicar, quemar,
+enfriar) no hacen nada sin --aplicar: muestran lo que harían. paso y los de lectura corren siempre.
+--sin-preflight es solo para tests u offline: queda anotado en los eventos del WI.
+Con --docker, cada gate pide su memoria (memMb del harness, o el pico aprendido + 30 %, o
+--burst-mb) y entra si la memoria REAL disponible del host menos --margen-mb alcanza; si no,
+espera en la cola del nodo (boxd avisa "en cola, posición N"). Memoria, red y timeout se
+reintentan una vez; el fallo queda legible en el estado (boxd estado / latido).
 Las opciones generales pueden ir antes o después del verbo. Con --json sale el objeto completo.
 El estado vive en --estado-dir (por defecto $AGENT_BOX_ESTADO o ~/.local/share/agent-box/wi).
 Las opciones se pueden fijar en un archivo, una por línea (imagen=node:22, runtime=runc, docker=true):
@@ -134,7 +168,13 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	aplicar := fs.Bool("aplicar", false, "correr gates y registrar la salida")
 	dir := fs.String("estado-dir", "", "directorio del estado de los work items")
 	nodo := fs.String("nodo", "", "nombre de esta máquina, solo para mostrar")
-	presupuestoMB := fs.Int("presupuesto-mb", 12288, "RAM total que pueden tomar las cajas de esta máquina")
+	presupuestoMB := fs.Int("presupuesto-mb", 0, "RAM total para las cajas. 0 (default): la RAM física menos --margen-mb, leída de /proc/meminfo (sin ese archivo, 12288)")
+	margenMB := fs.Int("margen-mb", reloj.MargenPorDefectoMB, "memoria que la admisión de gates deja siempre libre en el host")
+	gatesParalelos := fs.Int("gates-paralelos", 0, "gates a la vez en este nodo. 0: la mitad de los núcleos")
+	pesadoMB := fs.Int("pesado-mb", reloj.PesadoPorDefectoMB, "un gate que pide esto o más espera su turno en la cola del nodo")
+	colaMaxMin := fs.Int("cola-max-min", int(reloj.ColaMaxPorDefecto/time.Minute), "minutos máximos de espera en la cola antes de dar el gate por rojo (causa memoria)")
+	enfriarMin := fs.Int("enfriar-min", int(reloj.EnfriarPorDefecto/time.Minute), "minutos sin actividad real para que boxd enfriar pare una caja")
+	raizWT := fs.String("raiz-worktrees", "", "directorio de los worktrees de las cajas; quemar solo borra hijos directos. Vacío: WORKSPACE/wt de /etc/agent-box/box.env")
 	burstMB := fs.Int("burst-mb", 5120, "techo de RAM de una caja mientras corre gates")
 	edicionMB := fs.Int("edicion-mb", 1200, "techo de RAM de una caja mientras se edita")
 	vivas := fs.String("vivas", "", "cajas vivas id:mb,id:mb para el presupuesto (con --docker se leen solas)")
@@ -142,10 +182,13 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	imagen := fs.String("imagen", "", "imagen de la caja")
 	runtime := fs.String("runtime", "", "runtime de docker: runsc para gVisor, runc para el común. Vacío usa el que tenga docker por defecto")
 	red := fs.String("red", "", "red de docker de la caja")
+	dns := fs.String("dns", "", "servidores DNS de la caja, IPs separadas por comas (1.1.1.1,9.9.9.9). boxd escribe el resolv.conf de la caja; hace falta con gVisor en una red propia, donde el resolvedor de docker no responde")
 	usuario := fs.String("usuario", "", "usuario que corre los gates adentro de la caja")
 	salida := fs.String("salida", "registro", "registro: ensayo, solo anota los comandos. ejecutar: los corre con la CLI del proveedor (az o gh)")
 	herramientas := fs.String("herramientas", "", "directorio del host que la caja ve en /opt/caja, solo lectura")
 	supEnv := fs.String("supervisor-env", "/etc/agent-box/supervisor.env", "credenciales de escritura, fuera de la caja")
+	contClon := fs.String("contenedor-clon", "", "contenedor donde los agentes clonan y hacen fetch: el preflight chequea ahi la credencial del clon, con --usuario. Vacio: en el host, como el dueño del worktree")
+	pushComo := fs.String("push-como", "", "usuario que corre git push en publicar (vacio = quien corrio sudo, o el dueño del worktree; actual = el que corre boxd)")
 	fs.Bool("version", false, "igual que el verbo version")
 	if err := cargarConf(fs); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -169,10 +212,13 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if rest[0] == "version" {
-		return escribir(stdout, *jsonOut, "version", true, map[string]any{"version": version, "contrato": 1}, nil)
+		return escribir(stdout, *jsonOut, "version", true, map[string]any{"version": version, "contrato": 1, "capacidades": capacidades}, nil)
 	}
 	if *dir == "" {
 		*dir = dirEstadoPorDefecto()
+	}
+	if *presupuestoMB == 0 {
+		*presupuestoMB = presupuestoAuto(*margenMB)
 	}
 	perfil := reloj.PerfilDe(*edicionMB, *burstMB, *presupuestoMB)
 	lista, err := parseVivas(*vivas)
@@ -183,6 +229,36 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	ctx := context.Background()
 	ahora := time.Now()
 	dk := reloj.Docker{}
+	nodoCap := &reloj.Nodo{Dir: capDir(*dir), MargenMB: *margenMB, Slots: *gatesParalelos, PesadoMB: *pesadoMB,
+		MaxEspera: time.Duration(*colaMaxMin) * time.Minute, PresupuestoMB: perfil.PresupuestoMB}
+	// Robustez solo con docker: admisión por memoria real, techo por gate, pico y reintento.
+	var rob *reloj.Robustez
+	if *conDocker {
+		nodoCap.Sensor = dk
+		rob = &reloj.Robustez{Nodo: nodoCap, Sensor: dk, Picos: reloj.Picos{Dir: aprendidoDir(*dir)},
+			BurstMB: perfil.BurstMB, PisoMB: perfil.EdicionMaxMB, TopeMB: perfil.PresupuestoMB, Reintentar: true,
+			Avisar: func(c *reloj.EnCola) {
+				if c != nil {
+					fmt.Fprintf(stderr, "boxd: en cola, posición %d (%s)\n", c.Posicion, c.Motivo)
+				}
+			}}
+	}
+	dnsLista := partirDNS(*dns)
+	calentar := func(id string) error {
+		if !*conDocker {
+			return nil
+		}
+		_, err := reloj.Calentar(ctx, st, dk, id, dnsLista, time.Now())
+		return err
+	}
+	quemador := reloj.Quemador{Raiz: raizWorktrees(*raizWT), Workspace: reloj.WorkspaceDeBoxEnv(rutaBoxEnv), Docker: dk,
+		Remoto: reloj.LsRemote(*contClon, *usuario, ejecutorPreflight)}
+	correrPreflight := func(w reloj.WI) reloj.ResultadoPreflight {
+		r := reloj.Preflight{Exec: ejecutorPreflight, EnvFile: *supEnv, PushComo: *pushComo,
+			ContenedorClon: *contClon, UsuarioClon: *usuario}.Correr(ctx, w)
+		_ = reloj.GuardarPreflight(*dir, r)
+		return r
+	}
 	if *salida == "az" || *salida == "gh" { // nombres viejos
 		*salida = "ejecutar"
 	}
@@ -217,8 +293,19 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		cfg := sub.String("config", "", "")
 		base := sub.String("baseline", "", "")
 		titulo := sub.String("titulo", "", "título del work item, para el PR")
+		urgente := sub.Bool("urgente", false, "carril urgente: el PR sale en borrador con los gates cortos (el harness declara urgente)")
+		ticket := sub.String("ticket", "", "número del work item, o ninguno; vacío: el número con el que empieza --wi")
+		sinPre := sub.Bool("sin-preflight", false, "no chequear credenciales (solo tests u offline; queda en los eventos del WI)")
 		if err := sub.Parse(rest[2:]); err != nil {
 			return 2
+		}
+		if err := reloj.ValidarTicket(*ticket); err != nil {
+			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+		}
+		if *urgente {
+			if _, _, err := reloj.LeerUrgente(*cfg); err != nil {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+			}
 		}
 		if !*aplicar {
 			spec, err := reloj.PlanCaja(*wi, *wt, perfil)
@@ -227,16 +314,51 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 			return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"codigo": "seco", "spec": spec}, nil)
 		}
+		// Antes de admitir el WI: si el clon no se puede montar, no queda nada a medias.
+		comun, err := (reloj.GitCLI{}).DirComun(ctx, *wt)
+		if err != nil {
+			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+		}
+		// Preflight antes de admitir: una credencial rota tiene que frenar acá, no en publicar.
+		// Un config roto se informa primero, como lo haría el alta.
+		var pre *reloj.ResultadoPreflight
+		if !*sinPre {
+			if _, err := reloj.PlanCaja(*wi, *wt, perfil); err != nil {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+			}
+			pin, err := reloj.LeerConfig(*cfg)
+			if err != nil {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+			}
+			pin.ID, pin.Worktree = *wi, *wt
+			r := correrPreflight(pin)
+			if !r.OK {
+				return escribir(stdout, *jsonOut, "caja-alta", false, map[string]any{"preflight": r}, r.Error())
+			}
+			pre = &r
+		}
 		spec, err := reloj.Alta(st, *wi, *wt, *cfg, *base, perfil, ahora, *titulo)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
 		}
+		if err := reloj.FijarTicket(st, *wi, *ticket); err != nil {
+			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+		}
+		if *urgente {
+			if err := reloj.HacerUrgente(st, *wi, *cfg); err != nil {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+			}
+		}
+		if err := reloj.AnotarPreflight(st, *wi, pre, ahora); err != nil {
+			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+		}
 		spec.Imagen, spec.Runtime, spec.Red = *imagen, *runtime, *red
+		spec.DNS = dnsLista
 		// Un `git worktree` tiene su .git en el clon: sin ese montaje git no anda adentro.
 		if *herramientas != "" {
 			spec.Montajes = append(spec.Montajes, *herramientas+":/opt/caja:ro")
 		}
-		if comun := (reloj.GitCLI{}).DirComun(ctx, *wt); comun != "" {
+		if comun != "" {
 			spec.Montajes = append(spec.Montajes, comun+":"+comun)
 		}
 		creada := false
@@ -252,6 +374,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		descArchivo := sub.String("descripcion", "", "archivo con la descripción del PR")
+		urgente := sub.Bool("urgente", false, "solo los gates del carril urgente; el PR sale en borrador")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
@@ -278,8 +401,12 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 
 			Descripcion: desc,
 			Ensayo:      *salida == "registro",
+			Urgente:     *urgente,
 		}
 		if *conDocker && *aplicar {
+			if err := calentar(*wi); err != nil {
+				return escribir(stdout, *jsonOut, "publicar", false, nil, err)
+			}
 			if lista == nil {
 				if opt.Vivas, err = dk.Vivas(ctx); err != nil {
 					return escribir(stdout, *jsonOut, "publicar", false, nil, err)
@@ -287,40 +414,52 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 			opt.Mem, opt.Sonda = dk, dk
 			opt.Runner = reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario}
+			opt.Robustez = rob
 		}
 		if *salida == "ejecutar" {
-			opt.Salida = reloj.SalidaAz{EnvFile: *supEnv}
+			opt.Salida = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
 		inf, err := reloj.Publicar(ctx, st, *wi, opt)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "publicar", false, nil, err)
 		}
-		ok := inf.Publico || inf.Codigo == "seco" || inf.Codigo == "ensayo_verde"
+		ok := inf.Publico || inf.Codigo == "seco" || inf.Codigo == "ensayo_verde" || inf.Codigo == "borrador_abierto"
 		datos := map[string]any{"informe": inf, "argv": reg.Llamadas}
 		if !ok && inf.Codigo != "" {
-			return escribir(stdout, *jsonOut, "publicar", false, datos, &reloj.Error{Codigo: inf.Codigo})
+			return escribir(stdout, *jsonOut, "publicar", false, datos, &reloj.Error{Codigo: inf.Codigo, Mensaje: inf.Detalle})
 		}
 		return escribir(stdout, *jsonOut, "publicar", true, datos, nil)
 	case "preparar":
 		sub := flag.NewFlagSet("preparar", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
+		sinPre := sub.Bool("sin-preflight", false, "no chequear credenciales (solo tests u offline; queda en los eventos del WI)")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
 		if !*conDocker || !*aplicar {
 			return escribir(stdout, *jsonOut, "preparar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "preparar exige --docker --aplicar"})
 		}
+		if err := calentar(*wi); err != nil {
+			return escribir(stdout, *jsonOut, "preparar", false, nil, err)
+		}
 		vv := lista
 		if vv == nil {
 			vv, _ = dk.Vivas(ctx)
 		}
+		var pre reloj.ResultadoPreflight
 		inf, err := reloj.Preparar(ctx, st, *wi, reloj.Opciones{
 			Perfil: perfil, Vivas: vv, Mem: dk, Git: reloj.GitCLI{}, Ahora: time.Now,
-			Runner: reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario},
+			Runner:       reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario},
+			SinPreflight: *sinPre,
+			Robustez:     rob,
+			Preflight:    func(_ context.Context, w reloj.WI) reloj.ResultadoPreflight { pre = correrPreflight(w); return pre },
 		})
 		if err != nil {
 			return escribir(stdout, *jsonOut, "preparar", false, nil, err)
+		}
+		if reloj.EsCodigoPreflight(inf.Codigo) {
+			return escribir(stdout, *jsonOut, "preparar", false, map[string]any{"preflight": pre}, &reloj.Error{Codigo: inf.Codigo, Mensaje: inf.Detalle})
 		}
 		if inf.Codigo != "" {
 			return escribir(stdout, *jsonOut, "preparar", false, inf, &reloj.Error{Codigo: inf.Codigo})
@@ -335,22 +474,18 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		var corre reloj.Runner = reloj.Bash{}
+		var mem reloj.Memoria
 		if *conDocker {
-			corre = reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario}
-			// Una suite no entra en el techo de edición: el paso también pide el burst.
-			vv := lista
-			if vv == nil {
-				vv, _ = dk.Vivas(ctx)
-			}
-			if !reloj.CabeBurst(perfil, vv, *wi) {
-				return escribir(stdout, *jsonOut, "paso", false, nil, &reloj.Error{Codigo: "presupuesto", Mensaje: "no hay RAM para el burst; esperar a que termine otra suite"})
-			}
-			if _, err := dk.Aplicar(*wi, perfil.BurstMB, 0); err != nil {
+			// La caja fría se arranca sola. La RAM la pide el gate a la admisión del nodo
+			// (memoria real, cola si no entra) y la caja vuelve al techo de edición al final.
+			if err := calentar(*wi); err != nil {
 				return escribir(stdout, *jsonOut, "paso", false, nil, err)
 			}
+			corre = reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario}
+			mem = dk
 			defer func() { _, _ = dk.Aplicar(*wi, perfil.EdicionMaxMB, 0) }()
 		}
-		inf, err := reloj.Paso(ctx, st, *wi, *gate, corre, reloj.GitCLI{}, ahora)
+		inf, err := reloj.PasoCon(ctx, st, *wi, *gate, corre, reloj.GitCLI{}, ahora, rob, mem)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "paso", false, nil, err)
 		}
@@ -359,7 +494,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			inf.Codigo = "gate_rojo"
 		}
 		if inf.Codigo != "" {
-			return escribir(stdout, *jsonOut, "paso", false, inf, &reloj.Error{Codigo: inf.Codigo})
+			return escribir(stdout, *jsonOut, "paso", false, inf, &reloj.Error{Codigo: inf.Codigo, Mensaje: inf.Detalle})
 		}
 		return escribir(stdout, *jsonOut, "paso", true, inf, nil)
 	case "destrabar":
@@ -396,7 +531,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		desc, _ := os.ReadFile(*descArchivo)
 		var sal reloj.Salida = &reloj.Registro{}
 		if *salida == "ejecutar" {
-			sal = reloj.SalidaAz{EnvFile: *supEnv}
+			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
 		htmlTxt, err := reloj.Comentar(ctx, st, *wi, previo.Datos.Informe, reloj.Opciones{Git: reloj.GitCLI{}, Descripcion: string(desc), Salida: sal})
 		if err != nil {
@@ -423,6 +558,121 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "veredicto", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "veredicto", true, w, nil)
+	case "refinar":
+		sub := flag.NewFlagSet("refinar", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		wi := sub.String("wi", "", "")
+		acs := sub.String("acs", "", `archivo {"acs": ["AC1: ..."], "carga": {...}}`)
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		w, err := reloj.Refinar(st, *wi, *acs, ahora)
+		if err != nil {
+			return escribir(stdout, *jsonOut, "refinar", false, nil, err)
+		}
+		return escribir(stdout, *jsonOut, "refinar", true, w, nil)
+	case "plan":
+		if len(rest) < 2 || (rest[1] != "validar" && rest[1] != "veredicto") {
+			return escribir(stdout, *jsonOut, "plan", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "plan validar | plan veredicto"})
+		}
+		sub := flag.NewFlagSet("plan "+rest[1], flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		wi := sub.String("wi", "", "")
+		aprueba := sub.Bool("aprueba", false, "")
+		rechaza := sub.Bool("rechaza", false, "")
+		quien := sub.String("quien", "", "quién revisó")
+		nota := sub.String("nota", "", "")
+		if err := sub.Parse(rest[2:]); err != nil {
+			return 2
+		}
+		if rest[1] == "validar" {
+			w, problemas, err := reloj.ValidarPlan(st, *wi, ahora)
+			if err != nil {
+				return escribir(stdout, *jsonOut, "plan-validar", false, map[string]any{"problemas": problemas}, err)
+			}
+			return escribir(stdout, *jsonOut, "plan-validar", true, w, nil)
+		}
+		if *aprueba == *rechaza {
+			return escribir(stdout, *jsonOut, "plan-veredicto", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--aprueba o --rechaza"})
+		}
+		w, err := reloj.AnotarPlanVeredicto(st, *wi, *aprueba, *quien, *nota, ahora)
+		if err != nil {
+			return escribir(stdout, *jsonOut, "plan-veredicto", false, nil, err)
+		}
+		return escribir(stdout, *jsonOut, "plan-veredicto", true, w, nil)
+	case "cerrar":
+		sub := flag.NewFlagSet("cerrar", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		wi := sub.String("wi", "", "")
+		ramaDada := sub.String("rama", "", "rama del PR, si el estado no la tiene")
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		var sal reloj.Salida = &reloj.Registro{}
+		if *salida == "ejecutar" {
+			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
+		}
+		w, url, err := reloj.Cerrar(ctx, st, *wi, sal, reloj.GitCLI{}, *aplicar, ahora, *ramaDada)
+		if err != nil {
+			return escribir(stdout, *jsonOut, "cerrar", false, nil, err)
+		}
+		datos := map[string]any{"fase": w.Fase, "pr": url, "rama": w.Rama, "aplicado": *aplicar}
+		// Confirmado el merge, la caja se quema: en el nodo no queda nada del trabajo.
+		if *aplicar && *conDocker && w.Fase == reloj.Cerrado {
+			plan, err := quemador.Quemar(ctx, st, *wi, true, false)
+			datos["quema"] = plan
+			if err != nil {
+				datos["quemaError"] = map[string]string{"codigo": codigoDe(err), "mensaje": err.Error()}
+			}
+		}
+		return escribir(stdout, *jsonOut, "cerrar", true, datos, nil)
+	case "olvidar":
+		sub := flag.NewFlagSet("olvidar", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		wi := sub.String("wi", "", "")
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		viva := false
+		// Olvidar también quema: si hay trabajo sin publicar, se niega y no mueve nada.
+		var plan *reloj.PlanQuema
+		if *conDocker && quemador.Raiz != "" {
+			p, err := quemador.Quemar(ctx, st, *wi, *aplicar, true)
+			if err != nil && codigoDe(err) != "ya_quemada" {
+				return escribir(stdout, *jsonOut, "olvidar", false, map[string]any{"quema": p}, err)
+			}
+			plan = &p
+		}
+		if *conDocker {
+			vv, err := dk.Vivas(ctx)
+			if err != nil {
+				return escribir(stdout, *jsonOut, "olvidar", false, nil, &reloj.Error{Codigo: "docker", Mensaje: "no pude listar las cajas vivas"})
+			}
+			for _, v := range vv {
+				viva = viva || v.ID == *wi
+			}
+		}
+		dest, err := reloj.Olvidar(st, *wi, viva, *aplicar)
+		if err != nil {
+			return escribir(stdout, *jsonOut, "olvidar", false, nil, err)
+		}
+		return escribir(stdout, *jsonOut, "olvidar", true, map[string]any{"movidoA": dest, "aplicado": *aplicar, "quema": plan}, nil)
+	case "conciliar":
+		sub := flag.NewFlagSet("conciliar", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		wi := sub.String("wi", "", "")
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		var sal reloj.Salida = &reloj.Registro{}
+		if *salida == "ejecutar" {
+			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
+		}
+		w, url, err := reloj.Conciliar(ctx, st, *wi, sal, reloj.GitCLI{}, *aplicar, ahora)
+		if err != nil {
+			return escribir(stdout, *jsonOut, "conciliar", false, nil, err)
+		}
+		return escribir(stdout, *jsonOut, "conciliar", true, map[string]any{"fase": w.Fase, "pr": url, "aplicado": *aplicar}, nil)
 	case "reabrir":
 		sub := flag.NewFlagSet("reabrir", flag.ContinueOnError)
 		sub.SetOutput(stderr)
@@ -460,9 +710,42 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			if err != nil {
 				return escribir(stdout, *jsonOut, "latido", false, nil, err)
 			}
+			w.Cola = nodoCap.PosicionEnCola(w.ID)
 			return escribir(stdout, *jsonOut, "latido", true, w, nil)
 		}
-		return escribir(stdout, *jsonOut, "latido", true, map[string]any{"cajas": listar(ctx, st, true, ahora)}, nil)
+		cajas := conCola(nodoCap, listar(ctx, st, true, ahora))
+		return escribir(stdout, *jsonOut, "latido", true, map[string]any{"cajas": cajas, "preflight": reloj.UltimoPreflight(*dir),
+			"capacidad": nodoCap.Foto(ctx)}, nil)
+	case "preflight":
+		sub := flag.NewFlagSet("preflight", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		wi := sub.String("wi", "", "work item ya admitido")
+		wt := sub.String("worktree", "", "worktree, para chequear antes del alta")
+		cfg := sub.String("config", "", "harness, con --worktree")
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		var w reloj.WI
+		switch {
+		case *wt != "" && *cfg != "":
+			pin, err := reloj.LeerConfig(*cfg)
+			if err != nil {
+				return escribir(stdout, *jsonOut, "preflight", false, nil, err)
+			}
+			w = pin
+			w.ID, w.Worktree = *wi, *wt
+		case *wi != "":
+			if w, err = st.Load(*wi); err != nil {
+				return escribir(stdout, *jsonOut, "preflight", false, nil, err)
+			}
+		default:
+			return escribir(stdout, *jsonOut, "preflight", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "preflight --wi ID, o --worktree DIR --config harness.json"})
+		}
+		r := correrPreflight(w)
+		if !r.OK {
+			return escribir(stdout, *jsonOut, "preflight", false, r, r.Error())
+		}
+		return escribir(stdout, *jsonOut, "preflight", true, r, nil)
 	case "lista":
 		// Una sola llamada para el panel. Con --observar refresca la etapa antes.
 		sub := flag.NewFlagSet("lista", flag.ContinueOnError)
@@ -472,7 +755,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
-		cajas := listar(ctx, st, *observar, ahora)
+		cajas := conCola(nodoCap, listar(ctx, st, *observar, ahora))
 		if !*metricas {
 			return escribir(stdout, *jsonOut, "lista", true, map[string]any{"cajas": cajas}, nil)
 		}
@@ -495,8 +778,14 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		host, _ := os.Hostname()
 		return escribir(stdout, *jsonOut, "lista", true, map[string]any{"cajas": filas, "nodo": map[string]any{
 			"host": host, "perfil": *nodo, "presupuestoMb": perfil.PresupuestoMB, "burstMb": perfil.BurstMB,
-			"vivas": len(m), "techosMb": techos,
+			"vivas": len(m), "techosMb": techos, "capacidad": nodoCap.Foto(ctx),
 		}}, nil)
+	case "retomar":
+		return verboRetomar(ctx, st, dk, *conDocker, dnsLista, rest[1:], stdout, stderr, *jsonOut)
+	case "enfriar":
+		return verboEnfriar(ctx, st, dk, nodoCap, *conDocker, *aplicar, *enfriarMin, *contClon, rest[1:], stdout, stderr, *jsonOut)
+	case "quemar":
+		return verboQuemar(ctx, st, quemador, *conDocker, *aplicar, rest[1:], stdout, stderr, *jsonOut)
 	default:
 		return escribir(stdout, *jsonOut, rest[0], false, nil, &reloj.Error{Codigo: "uso", Mensaje: rest[0]})
 	}

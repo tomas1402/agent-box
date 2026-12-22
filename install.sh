@@ -95,6 +95,7 @@ instalar() {  # instalar <origen-en-repo> <destino> <modo>
   hacer "instalar $dst" install -D -m "$modo" "$src" "$dst"
 }
 instalar boxctl/boxctl                      /usr/local/bin/boxctl 755
+for m in "$REPO"/boxctl/*.py; do instalar "boxctl/$(basename "$m")" "/usr/local/bin/$(basename "$m")" 644; done
 instalar host/orca-agent-shell              /usr/local/bin/orca-agent-shell 755
 instalar host/orca-secret-set               /usr/local/bin/orca-secret-set 755
 instalar host/firewall/agent-box-egress.sh  /usr/local/sbin/agent-box-egress 750
@@ -133,7 +134,7 @@ fi
 
 paso "6. Timers"
 # Los del GC arrancan en dry-run (GC_APLICAR vacio en box.env): solo leen ps y escriben la bitacora.
-TIMERS="agent-box-mantenimiento.timer agent-box-egress-refresh.timer agent-box-gc.timer agent-box-gc-disco.timer agent-box-vigia.timer"
+TIMERS="agent-box-mantenimiento.timer agent-box-egress-refresh.timer agent-box-gc.timer agent-box-gc-disco.timer agent-box-vigia.timer agent-box-enfriar.timer"
 recargar() { systemctl daemon-reload; # shellcheck disable=SC2086
   systemctl enable --now $TIMERS; }
 todos=1; for t in $TIMERS; do systemctl is-enabled "$t" >/dev/null 2>&1 || todos=0; done

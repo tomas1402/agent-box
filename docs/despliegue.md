@@ -54,6 +54,19 @@ un nodo nuevo, copiar uno de los dos con el nombre elegido y ajustar los limites
    Cada paso se saltea si ya esta igual. Con `--recrear-caja` ademas recrea la caja, y solo si
    no hay agentes vivos (si los hay, `boxctl caja-reiniciar` rechaza con exit 6 y no toca nada).
 
+   `install.sh` no instala `boxd`. Se compila para el nodo (acá, x86-64) y se copia dejando el anterior al lado:
+
+   ```
+   (cd boxd && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \
+     -ldflags "-X main.version=$(git describe --tags --always)" -o /tmp/boxd-linux ./cmd/boxd)
+   scp /tmp/boxd-linux nodo-a-admin:/tmp/boxd
+   ssh nodo-a-admin 'sudo cp -a /usr/local/bin/boxd /usr/local/bin/boxd.bak; sudo install -m 755 /tmp/boxd /usr/local/bin/boxd; boxd version'
+   ```
+
+   `boxd` y `boxctl` se actualizan juntos: `boxctl` borra dependencias de worktrees quietos y es
+   `boxd` el que avisa que hay que correr `preparar` (`sin_dependencias`). Sus opciones en el nodo van
+   en `/etc/agent-box/boxd.conf`.
+
 5. **Secretos.** El valor entra por stdin, nunca por argumento. La caja los toma al proximo
    `boxctl caja-reiniciar`. Antes, crear el directorio:
    `sudo install -d -m 750 -o root -g agent /etc/orca-agent`. Despues:
@@ -91,7 +104,7 @@ un nodo nuevo, copiar uno de los dos con el nombre elegido y ajustar los limites
 | Que | Donde |
 |---|---|
 | Limites del nodo (no se pisa si existe) | `/etc/agent-box/box.env` |
-| CLI y shell de agentes | `/usr/local/bin/boxctl`, `orca-agent-shell`, `orca-secret-set` |
+| CLI y shell de agentes | `/usr/local/bin/boxctl` y sus módulos (`disco.py`, `shipeo.py`), `orca-agent-shell`, `orca-secret-set` |
 | Firewall de egress y su allowlist | `/usr/local/sbin/agent-box-egress`, `/etc/agent-box/egress-allowlist.txt` |
 | Unidades systemd | `/etc/systemd/system/agent-box-*.service` y `.timer` |
 | Bitacora de operaciones (JSON, una por linea) | `/var/log/agent-box.jsonl` |
@@ -103,7 +116,9 @@ un nodo nuevo, copiar uno de los dos con el nombre elegido y ajustar los limites
 
 Timers habilitados: `agent-box-mantenimiento` (04:00, limpieza de imagenes y cache),
 `agent-box-egress-refresh` (re-resuelve la allowlist), `agent-box-gc` (procesos, cada 10 min),
-`agent-box-gc-disco` (04:30) y `agent-box-vigia` (memoria, cada 30 s).
+`agent-box-gc-disco` (04:30), `agent-box-vigia` (memoria, cada 30 s) y `agent-box-enfriar`
+(cada 5 min: `boxd enfriar --aplicar` para las cajas de WI sin actividad real hace
+`enfriar-min` minutos; el worktree queda y cualquier verbo de boxd la vuelve a arrancar).
 
 `install.sh` **no** aplica el firewall, no toca secretos, no buildea la imagen, no toca la red
 del host ni `INPUT`/`OUTPUT` de iptables, y no toca otras aplicaciones del host.
@@ -112,8 +127,8 @@ del host ni `INPUT`/`OUTPUT` de iptables, y no toca otras aplicaciones del host.
 
 Los timers del GC arrancan en **dry-run**: con `GC_APLICAR=` vacio en `box.env` solo leen `ps`
 y escriben en la bitacora. `boxctl gc` cubre procesos huerfanos sin padre `claude`, suites que
-pasan `SUITE_MAX_MIN` o `SUITE_MAX_GB`, `/tmp`, caches de worktrees inactivos y worktrees
-`seguro`. El vigia (`gc --alcance memoria`) alerta al `MEM_ALERTA_PCT` y corta la suite mas
+pasan `SUITE_MAX_MIN` o `SUITE_MAX_GB`, `/tmp`, dependencias y compilados de worktrees
+quietos (ver "Adelgazar" en `contrato.md`) y worktrees `seguro`. El vigia (`gc --alcance memoria`) alerta al `MEM_ALERTA_PCT` y corta la suite mas
 grande al `MEM_CORTE_PCT`, porque bajo gVisor el OOM del cgroup mata la caja entera.
 
 Para activarlo: leer la bitacora (`sudo boxctl logs -n 200`, entradas `gc-plan`) y, si lo que
@@ -144,7 +159,7 @@ resolver y alcanzar `api.github.com` y no alcanzar un host fuera de la allowlist
   para `/etc/systemd/system`) y `sudo systemctl daemon-reload`.
 - **Timers**: `sudo systemctl disable --now agent-box-mantenimiento.timer
   agent-box-egress-refresh.timer agent-box-gc.timer agent-box-gc-disco.timer
-  agent-box-vigia.timer`.
+  agent-box-vigia.timer agent-box-enfriar.timer`.
 - **Firewall**: `sudo boxctl firewall quitar` (o esperar el auto-rollback si no se confirmo) y
   `sudo rm /etc/agent-box/egress-habilitado`.
 - **Red de la caja**: `sudo docker network rm <RED>` (con la caja detenida).

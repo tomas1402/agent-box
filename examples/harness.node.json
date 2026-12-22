@@ -28,11 +28,23 @@
       "timeoutSec": 1200
     }
   ],
+  "urgente": {
+    "gates": [
+      "lint"
+    ],
+    "repro": {
+      "name": "repro",
+      "cmd": "T=$(git diff --name-only --diff-filter=AM origin/main -- '*.spec.*' '*.test.*'); [ -n \"$T\" ] || exit 125; npx jest --ci $T",
+      "timeoutSec": 300
+    }
+  },
   "e2e": {
     "artifact": "e2e/report.json"
   },
   "prTarget": "main",
   "branchPrefix": "feature/",
+  "feature": "nombre-de-la-entrega",
+  "orden": 1,
   "prTitlePrefix": "",
   "tracker": {
     "provider": "github",
@@ -40,6 +52,8 @@
   },
   "reglas": {
     "testsConCodigo": true,
-    "veredicto": false
+    "veredicto": true,
+    "planE2E": true,
+    "informe": true
   }
 }

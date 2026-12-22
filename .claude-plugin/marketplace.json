@@ -1,6 +1,6 @@
 {
   "name": "agent-box",
-  "owner": {"name": "Tomás Pichierri"},
+  "owner": {"name": "agent-box"},
   "plugins": [
     {"name": "agent-box", "source": "./plugin/agent-box", "description": "Operar la box de agentes via boxctl"}
   ]

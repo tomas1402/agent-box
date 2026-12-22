@@ -8,3 +8,4 @@ bin/
 .caja/
 *.test
 core
+.DS_Store

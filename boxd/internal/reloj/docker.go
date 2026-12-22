@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -95,15 +96,55 @@ func (d Docker) Crear(ctx context.Context, s Spec) error {
 	if s.Imagen == "" {
 		return &Error{Codigo: "imagen", Mensaje: "falta la imagen de la caja"}
 	}
+	if _, err := ArgsResolvConf(s.Nombre, s.DNS); err != nil {
+		return err
+	}
 	estado, _ := d.salida(ctx, "inspect", "-f", "{{.State.Status}}", s.Nombre)
 	switch estado {
 	case "running":
 		return nil
 	case "exited", "created", "paused":
-		_, err := d.salida(ctx, "start", s.Nombre)
+		if _, err := d.salida(ctx, "start", s.Nombre); err != nil {
+			return err
+		}
+		return d.aplicarDNS(ctx, s)
+	}
+	if _, err := d.salida(ctx, ArgsDockerRun(s)...); err != nil {
 		return err
 	}
-	_, err := d.salida(ctx, ArgsDockerRun(s)...)
+	return d.aplicarDNS(ctx, s)
+}
+
+// ArgsResolvConf arma el docker exec que escribe el /etc/resolv.conf de la caja con
+// esos servidores. Devuelve nil si no hay DNS pedido. Cada uno tiene que ser una IP.
+//
+// Por qué no alcanza con `docker run --dns`: en una red definida por el usuario docker
+// siempre deja `nameserver 127.0.0.11` (su resolvedor embebido) y los --dns pasan a ser
+// los servidores a los que ese resolvedor reenvía (docs de Docker, "Networking overview",
+// sección DNS services). Bajo gVisor (runsc) ese 127.0.0.11 no responde. Por eso se
+// reescribe el archivo, y se hace con `>` para conservar el montaje que docker pone.
+func ArgsResolvConf(nombre string, dns []string) ([]string, error) {
+	if len(dns) == 0 {
+		return nil, nil
+	}
+	var b strings.Builder
+	for _, ip := range dns {
+		if net.ParseIP(ip) == nil {
+			return nil, &Error{Codigo: "dns", Mensaje: "no es una IP: " + ip}
+		}
+		b.WriteString("nameserver " + ip + "\n")
+	}
+	return []string{"exec", "-u", "root", nombre, "sh", "-c", "printf '%s' '" + b.String() + "' > /etc/resolv.conf"}, nil
+}
+
+// aplicarDNS reescribe el resolv.conf de la caja. Docker lo regenera en cada arranque,
+// así que se reaplica cada vez que boxd crea o arranca la caja.
+func (d Docker) aplicarDNS(ctx context.Context, s Spec) error {
+	args, err := ArgsResolvConf(s.Nombre, s.DNS)
+	if err != nil || args == nil {
+		return err
+	}
+	_, err = d.salida(ctx, args...)
 	return err
 }
 
@@ -208,10 +249,7 @@ func (e EnCaja) Run(ctx context.Context, dir, _ string, cmd string) (int, string
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.WaitDelay = 5 * time.Second
 	out, err := c.CombinedOutput()
-	cola := string(out)
-	if len(cola) > 2048 {
-		cola = cola[len(cola)-2048:]
-	}
+	cola := colaBytes(string(out))
 	if err == nil {
 		return 0, cola, nil
 	}

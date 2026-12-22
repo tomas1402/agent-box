@@ -36,17 +36,18 @@ LIMITES=/etc/agent-box/limites.env
 
 decimas() { awk -v x="$1" 'BEGIN { printf "%d", x * 10 + 0.5 }'; }
 
-# imprime "techo disponible_en_decimas_de_GB" (-1 si no hay free)
+# imprime "techo disponible_en_decimas_de_GB pct_usado" (-1 y pct 0 si no hay free)
 medir() {
-  local mem_mb disp_mb agentes num s
-  if ! command -v free >/dev/null 2>&1; then echo "$SUITES_MAX -1"; return; fi
+  local mem_mb disp_mb agentes num s pct=0
+  if ! command -v free >/dev/null 2>&1; then echo "$SUITES_MAX -1 0"; return; fi
   read -r mem_mb disp_mb < <(free -m | awk '/^Mem:/{print $2, $7}')
   agentes=$(pgrep -c -x 'claude|codex' 2>/dev/null || true); agentes=${agentes:-0}
   num=$(( mem_mb * 10 / 1024 - agentes * $(decimas "$AGENTE_GB") - $(decimas "$RESERVA_GB") ))
   if [ "$num" -lt 0 ]; then s=0; else s=$(( num / $(decimas "$SUITE_GB") )); fi
   [ "$s" -lt "$SUITES_MIN" ] && s=$SUITES_MIN
   [ "$s" -gt "$SUITES_MAX" ] && s=$SUITES_MAX
-  echo "$s $(( ${disp_mb:-0} * 10 / 1024 ))"
+  if [ "${mem_mb:-0}" -gt 0 ]; then pct=$(( (mem_mb - ${disp_mb:-0}) * 100 / mem_mb )); fi
+  echo "$s $(( ${disp_mb:-0} * 10 / 1024 )) $pct"
 }
 
 # GATE_LOCK_SIN_FLOCK=1 fuerza el modo sin flock aunque exista (para probar los dos modos en Linux).
@@ -63,15 +64,19 @@ ocupado() {  # ocupado <i>: exit 0 si el slot i esta tomado
   [ -n "$p" ] && alive "$p"
 }
 
+# slots imprime "cantidad alerta pct". Va en una sustitucion: el aviso no puede
+# quedar en una variable de esa subshell.
 slots() {
-  local techo disp ocupados=0 i libres s
-  read -r techo disp < <(medir)
+  local techo disp pct ocupados=0 i libres s
+  read -r techo disp pct < <(medir)
   if [ "$TOPE" != auto ] && [ "$TOPE" -lt "$techo" ]; then techo=$TOPE; fi
-  if [ "$disp" -lt 0 ]; then echo "$techo"; return; fi     # sin free (Mac): solo techo
+  if [ "$disp" -lt 0 ]; then echo "$techo 0 0"; return; fi     # sin free (Mac): solo techo
   for i in $(seq 1 "$techo"); do ocupado "$i" && ocupados=$((ocupados+1)); done
+  # Al aviso, las que ya corren siguen. Ninguna suite nueva toma slot, ni la primera.
+  if [ "${pct:-0}" -ge "${MEM_ALERTA_PCT:-80}" ]; then echo "$ocupados 1 $pct"; return; fi
   libres=$(( (disp - $(decimas "$RESERVA_GB")) / $(decimas "$SUITE_GB") )); [ "$libres" -lt 0 ] && libres=0
   s=$(( ocupados + libres )); [ "$s" -lt 1 ] && s=1; [ "$s" -gt "$techo" ] && s=$techo
-  echo "$s"
+  echo "$s 0 ${pct:-0}"
 }
 
 # Slot huerfano (modo mkdir): rename atomico y despues borrar; si dos lo ven muerto, solo uno gana el mv.
@@ -88,9 +93,11 @@ correr() {
   if command -v choom >/dev/null 2>&1; then choom -n 1000 -- "$@"; else "$@"; fi
 }
 
-mine=""; S=1
+mine=""; S=1; ALERTA=0; PCT=0
 while :; do
-  S=$(slots)
+  read -r S ALERTA PCT < <(slots)
+  # macOS: `seq 1 0` imprime 1. Con cero slots no hay que entrar al bucle.
+  if [ "${S:-0}" -ge 1 ]; then
   for i in $(seq 1 "$S"); do
     d="$BASE/slot-$i"
     if [ "$TIENE_FLOCK" = 1 ]; then
@@ -102,8 +109,12 @@ while :; do
       recuperar "$d"
     fi
   done
+  fi
   [ -n "$mine" ] && break
   if [ $(( $(date +%s) - t0 )) -ge "$TIMEOUT" ]; then
+    if [ "$ALERTA" = 1 ]; then
+      echo "gate-lock: caja al ${PCT}% (aviso ${MEM_ALERTA_PCT:-80}%); ninguna suite nueva entra" >&2
+    fi
     echo "gate-lock: timeout esperando slot de '$GRUPO' ($S slots por RAM)" >&2; exit 75
   fi
   sleep "${GATE_LOCK_POLL:-5}"

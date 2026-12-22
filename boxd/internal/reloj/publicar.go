@@ -24,6 +24,10 @@ type Memoria interface {
 type Salida interface {
 	Comentar(ctx context.Context, argv []string) error
 	AbrirPR(ctx context.Context, argv []string) (url string, err error)
+	// BuscarPR corre el comando que lista los PR de la rama y devuelve su stdout.
+	BuscarPR(ctx context.Context, argv []string) (string, error)
+	// Empujar sube la rama al remoto, solo fast-forward (nunca force).
+	Empujar(ctx context.Context, worktree, rama string) error
 }
 
 type Opciones struct {
@@ -44,6 +48,16 @@ type Opciones struct {
 	// Descripcion es el texto del PR (qué cambió, cómo se valida). La escribe el
 	// orquestador en el host; el reloj le agrega al final el resultado de los gates.
 	Descripcion string
+	// Urgente: solo los gates del carril urgente, y el PR sale en borrador.
+	Urgente bool
+	// Preflight lo corre preparar antes de tocar la caja. SinPreflight lo saltea (solo
+	// tests u offline) y queda anotado en los eventos del WI. Sin ninguno de los dos no
+	// se chequea nada: es lo que usan los tests de la librería.
+	Preflight    func(context.Context, WI) ResultadoPreflight
+	SinPreflight bool
+	// Robustez: admisión por memoria real, techo por gate, pico y reintento de
+	// infraestructura. Nil: el presupuesto por reservas de siempre (CabeBurst).
+	Robustez *Robustez
 }
 
 type GateInforme struct {
@@ -94,7 +108,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		inf.Codigo = "escalado"
 		return inf, nil
 	}
-	if w.Fase == Listo {
+	if Terminado(w.Fase) {
 		inf.Codigo = "ya_listo"
 		return inf, nil
 	}
@@ -116,7 +130,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		inf.Codigo = "perfil"
 		return inf, nil
 	}
-	if !CabeBurst(opt.Perfil, opt.Vivas, id) {
+	if opt.Robustez == nil && !CabeBurst(opt.Perfil, opt.Vivas, id) {
 		inf.Codigo = "presupuesto"
 		return inf, nil
 	}
@@ -136,8 +150,24 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	if w, err = st.Load(id); err != nil {
 		return inf, err
 	}
+	if sinDependencias(w) {
+		inf.Codigo, inf.Detalle = "sin_dependencias", detalleSinDependencias(w)
+		return inf, nil
+	}
 	// Las reglas de proceso van antes que los gates: no gastan RAM y no cuentan como fallo.
-	if cod, det := chequearReglas(ctx, w, opt.Git, opt.ahora()); cod != "" {
+	reglas := w
+	if opt.Urgente {
+		if w.Urgente == nil {
+			inf.Codigo, inf.Detalle = "no_urgente", "la caja no se dio de alta con --urgente"
+			return inf, nil
+		}
+		if sinProveedor(w.Tracker) {
+			inf.Codigo, inf.Detalle = "tracker_incompleto", "el carril urgente termina en un PR en borrador y el harness no tiene tracker"
+			return inf, nil
+		}
+		reglas.Reglas.Veredicto = false // la revisión llega con el PR en borrador
+	}
+	if cod, det := chequearReglas(ctx, reglas, opt.Git, opt.ahora()); cod != "" {
 		inf.Codigo, inf.Detalle = cod, det
 		return inf, nil
 	}
@@ -155,7 +185,8 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		}
 	}
 
-	if opt.Mem != nil {
+	// Con Robustez el techo lo sube cada gate a lo que pide; acá solo se baja al final.
+	if opt.Mem != nil && opt.Robustez == nil {
 		highBurst := opt.Perfil.BurstMB * 8 / 10
 		highOK, e := opt.Mem.Aplicar(id, opt.Perfil.BurstMB, highBurst)
 		if e != nil {
@@ -165,6 +196,8 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		inf.Memoria.Subio = true
 		inf.Memoria.BurstMB = opt.Perfil.BurstMB
 		inf.Memoria.HighAplicado = highOK
+	}
+	if opt.Mem != nil {
 		defer func() {
 			if _, e := opt.Mem.Aplicar(id, opt.Perfil.EdicionMaxMB, opt.Perfil.EdicionHighMB); e == nil {
 				inf.Memoria.Bajo = true
@@ -175,14 +208,22 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	inicio := opt.ahora()
 	t0 := time.Now()
 	tiempos := map[string]int64{}
-	opt.Runner = &vivo{st: st, w: &w, dentro: opt.Runner, ahora: opt.ahora, tiempos: tiempos}
+	tipo, gates := "publicar", gatesDuros(w.Gates)
+	if opt.Urgente {
+		tipo, gates = "urgente", gatesUrgentes(w)
+	}
+	vv := &vivo{st: st, w: &w, dentro: opt.Runner, ahora: opt.ahora, tiempos: tiempos, rob: opt.Robustez, mem: opt.Mem, tipo: tipo}
+	opt.Runner = vv
 	defer func() {
-		cerrarCorrida(ctx, &w, &inf, "publicar", inicio, t0, tiempos, opt.Git, opt.ahora())
+		if vv.pedido > 0 {
+			inf.Memoria.Subio, inf.Memoria.BurstMB = true, vv.pedido
+		}
+		cerrarCorrida(ctx, &w, &inf, tipo, inicio, t0, tiempos, opt.Git, opt.ahora())
 		if e := st.Save(w); e != nil && err == nil {
 			err = e
 		}
 	}()
-	for _, g := range gatesDuros(w.Gates) {
+	for _, g := range gates {
 		exit, cola, e := opt.Runner.Run(ctx, w.Worktree, g.Nombre, g.Cmd)
 		if e != nil {
 			exit = -1
@@ -192,6 +233,10 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 			res.Preexisting = true
 		}
 		inf.Gates = append(inf.Gates, res)
+	}
+	if opt.Urgente {
+		publicarBorrador(ctx, &w, &inf, opt, prov)
+		return inf, nil
 	}
 	codigoViaje, err := aplicarViajes(ctx, &w, &inf, opt, inicio)
 	if err != nil {
@@ -213,6 +258,23 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		primero = "e2e"
 		inf.Codigo = e2eCodigo
 	}
+	if primero == "" && e2eCodigo == "" && w.Reglas.PlanE2E && w.Plan != nil {
+		if falta := acsSinVerde(w, ruta); len(falta) > 0 {
+			primero, inf.Codigo, inf.Detalle = "e2e", "ac_sin_verde", strings.Join(falta, ", ")+": sin test verde en el reporte e2e final"
+		}
+	}
+	if primero == "" && w.Reglas.PlanE2E {
+		if cod, det := chequearCarga(w, inicio); cod != "" {
+			primero, inf.Codigo, inf.Detalle = "carga", cod, det
+		}
+	}
+	if primero == "" && w.Reglas.Informe {
+		if cod, det := chequearEvidenciaInforme(w); cod != "" {
+			primero, inf.Codigo, inf.Detalle = "informe", cod, det
+		} else if _, e := escribirInformeHTML(st, w, inf); e != nil {
+			primero, inf.Codigo, inf.Detalle = "informe", "informe_escribir", e.Error()
+		}
+	}
 	// Browse no tapa un gate rojo ni un e2e viejo, y no suma fallos.
 	if codigoViaje == "esperando-persona" && primero == "" {
 		inf.Codigo = codigoViaje
@@ -225,7 +287,10 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		if inf.Codigo == "" {
 			inf.Codigo = "gates_rojos"
 		}
-		anotarFallo(&w, primero, ahora)
+		// El informe se completa en varios intentos. No es un gate rojo y no escala.
+		if !strings.HasPrefix(inf.Codigo, "informe_") {
+			anotarFallo(&w, primero, ahora)
+		}
 		inf.Fase = w.Fase
 		if err := st.Save(w); err != nil {
 			return inf, err
@@ -236,8 +301,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	if sinProveedor(w.Tracker) {
 		// Sin tracker: los gates deciden y no se escribe afuera.
 		if opt.Ensayo {
-			w.evento(ahora, "ensayo", "verde", "")
-			inf.Codigo, inf.Fase = "ensayo_verde", w.Fase
+			cerrarEnsayoVerde(&w, &inf, ahora)
 			return inf, nil
 		}
 		marcarListo(&w, ahora)
@@ -259,39 +323,103 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	}); ok {
 		w.Rama = r.Rama(ctx, w.Worktree)
 	}
-	w.ponerEtapa(EtapaPublicando, "comentario en el WI y PR", ahora)
+	w.ponerEtapa(EtapaPublicando, "push, PR y comentario en el WI", ahora)
 	_ = st.Save(w)
 	rama := o(w.Rama, w.BranchPrefix+w.ID)
+	head := ""
+	if h, ok := opt.Git.(interface {
+		Head(context.Context, string) string
+	}); ok {
+		head = h.Head(ctx, w.Worktree)
+	}
 	descripcion := "Reloj: gates duros en cero. Nada fue mergeado."
+	ticket := w.NumeroTicket()
 	if opt.Descripcion != "" {
 		descripcion = strings.TrimSpace(opt.Descripcion) + "\n\n" + resumenGates(inf.Gates)
+	} else if ticket == "" {
+		// Sin work item no hay comentario: el resultado de los gates queda en el PR.
+		descripcion = resumenGates(inf.Gates)
 	}
-	if err := opt.Salida.Comentar(ctx, prov.Comentario(w, armarDiscusion(ctx, w, inf, opt))); err != nil {
-		anotarFallo(&w, "wi", ahora)
-		inf.Codigo = "wi"
-		inf.Fase = w.Fase
-		if e := st.Save(w); e != nil {
-			return inf, e
+	// El orden importa: sin la rama arriba el PR no tiene esos commits, y el comentario
+	// va recien cuando hay PR, para que un reintento no lo duplique.
+	frenar := func(paso string, e error) (Informe, error) {
+		anotarFallo(&w, paso, ahora)
+		inf.Codigo, inf.Detalle, inf.Fase = paso, mensajeDe(e), w.Fase
+		w.evento(ahora, "salida", paso, inf.Detalle)
+		if err := st.Save(w); err != nil {
+			return inf, err
 		}
 		return inf, nil
 	}
-	url, err := opt.Salida.AbrirPR(ctx, prov.PR(w, rama, tituloPR(w), descripcion))
-	if u := prov.URL(url); u != "" {
-		url = u
-	}
-	if err != nil {
-		anotarFallo(&w, "pr", ahora)
-		inf.Codigo = "pr"
-		inf.Fase = w.Fase
-		if e := st.Save(w); e != nil {
-			return inf, e
+	if !opt.Ensayo {
+		if err := opt.Salida.Empujar(ctx, w.Worktree, rama); err != nil {
+			return frenar("push", err)
 		}
-		return inf, nil
 	}
+	url, yaMergeado, borrador := "", false, false
+	if salidaLista, err := opt.Salida.BuscarPR(ctx, prov.PRsDeRama(w, rama)); err != nil {
+		return frenar("pr", err)
+	} else {
+		for _, p := range prov.LeerPRs(salidaLista) {
+			if p.Estado == "abierto" {
+				url, borrador = p.URL, p.Borrador
+				break
+			}
+			if p.Estado == "mergeado" && head != "" && p.Head == head && url == "" {
+				url, yaMergeado = p.URL, true
+			}
+		}
+	}
+	if url != "" {
+		w.evento(ahora, "salida", "pr", map[bool]string{true: "ya mergeado: ", false: "reusa el PR abierto: "}[yaMergeado]+url)
+	} else {
+		salidaPR, err := opt.Salida.AbrirPR(ctx, prov.PR(w, rama, tituloPR(w), descripcion))
+		if err != nil {
+			return frenar("pr", err)
+		}
+		url = o(prov.URL(salidaPR), salidaPR)
+	}
+	// Un PR ya mergeado con este commit ya tuvo su comentario (antes se comentaba antes de
+	// abrir el PR): volver a comentar solo duplica.
+	// El reporte e2e se adjunta antes del comentario: si falla, el reintento no duplica
+	// el comentario (Comentado sigue vacío) y si sale, no se vuelve a subir (Adjuntado).
+	if ticket != "" && !yaMergeado && (head == "" || w.Adjuntado != head) {
+		nombre, err := adjuntarE2E(ctx, w, prov, opt.Salida, inf.E2ERuta, head)
+		if err != nil {
+			return frenar("adjunto", err)
+		}
+		if nombre != "" {
+			w.evento(ahora, "salida", "adjunto", nombre)
+			if !opt.Ensayo {
+				w.Adjuntado = head
+			}
+		}
+	}
+	if ticket != "" && !yaMergeado && (head == "" || w.Comentado != head) {
+		if err := opt.Salida.Comentar(ctx, prov.Comentario(w, armarDiscusion(ctx, w, inf, opt))); err != nil {
+			return frenar("wi", err)
+		}
+		if !opt.Ensayo {
+			w.Comentado = head
+		}
+	}
+	// Un borrador que no abrió el carril urgente lo puso una persona: se deja como está.
+	if borrador && w.Urgente != nil {
+		pb, ok := prov.(ProveedorBorrador)
+		ej, ok2 := opt.Salida.(EjecutorCLI)
+		if !ok || !ok2 {
+			return frenar("pr", &Error{Codigo: "sin_borrador", Mensaje: "no hay cómo sacar el PR de borrador: " + url})
+		}
+		for _, argv := range pb.SacarBorrador(w, url, descripcion) {
+			if _, err := ej.Correr(ctx, argv); err != nil {
+				return frenar("pr", err)
+			}
+		}
+		w.evento(ahora, "urgente", "completo", "el PR salió de borrador")
+	}
+	w.PR = url
 	if opt.Ensayo {
-		w.evento(ahora, "ensayo", "verde", "")
-		inf.Codigo = "ensayo_verde"
-		inf.Fase = w.Fase
+		cerrarEnsayoVerde(&w, &inf, ahora)
 		return inf, nil
 	}
 	marcarListo(&w, ahora)
@@ -303,6 +431,20 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	inf.Fase = Listo
 	inf.Codigo = ""
 	return inf, nil
+}
+
+// cerrarEnsayoVerde anota el ensayo. Si el WI estaba frenado por un intento
+// anterior, vuelve a trabajando y el contador de fallos queda en cero. No lo
+// deja listo: el ensayo no publica.
+func cerrarEnsayoVerde(w *WI, inf *Informe, ahora time.Time) {
+	w.evento(ahora, "ensayo", "verde", "")
+	if w.Fase == Frenado {
+		w.FallosSeguidos = 0
+		w.UltimoGate = ""
+		w.ponerFase(Trabajando, ahora, "")
+	}
+	inf.Codigo = "ensayo_verde"
+	inf.Fase = w.Fase
 }
 
 func sinEvidencia(gates []GateInforme, nombre string) bool {
@@ -389,6 +531,9 @@ func argsDestino(t Tracker, conProyecto bool) []string {
 // tituloPR usa el título del work item, con el prefijo del harness una sola vez.
 func tituloPR(w WI) string {
 	if w.Titulo == "" {
+		if w.NumeroTicket() == "" {
+			return w.PRTitlePrefix + w.ID
+		}
 		return w.PRTitlePrefix + "WI " + w.ID
 	}
 	if strings.HasPrefix(w.Titulo, strings.TrimSpace(w.PRTitlePrefix)) {
@@ -403,7 +548,7 @@ func Alta(st Store, id, worktree, configPath, baselinePath string, p Perfil, aho
 	if err != nil {
 		return Spec{}, err
 	}
-	if prev, err := st.Load(id); err == nil && prev.Fase == Listo {
+	if prev, err := st.Load(id); err == nil && Terminado(prev.Fase) {
 		return Spec{}, &Error{Codigo: "ya_listo", Mensaje: "el WI ya publicó"}
 	} else if err != nil {
 		if er, ok := err.(*Error); !ok || er.Codigo != "wi_no_admitido" {
@@ -425,6 +570,13 @@ func Alta(st Store, id, worktree, configPath, baselinePath string, p Perfil, aho
 	}
 	w.Worktree = worktree
 	w.Baseline = base
+	w.BaseSHA = (GitCLI{}).Head(context.Background(), worktree)
+	// Sin repo git (tests, demos) no hay nada que excluir.
+	if _, e := os.Stat(filepath.Join(worktree, ".git")); e == nil {
+		if err := ExcluirCaja(context.Background(), worktree); err != nil {
+			return Spec{}, err
+		}
+	}
 	w.ponerFase(Admitido, ahora, "")
 	if err := st.Save(w); err != nil {
 		return Spec{}, err
@@ -434,11 +586,16 @@ func Alta(st Store, id, worktree, configPath, baselinePath string, p Perfil, aho
 
 // Paso corre un gate para ver el avance. No publica y no cuenta como salida.
 func Paso(ctx context.Context, st Store, id, gate string, run Runner, g Git, ahora time.Time) (Informe, error) {
+	return PasoCon(ctx, st, id, gate, run, g, ahora, nil, nil)
+}
+
+// PasoCon es Paso con admisión y techo por gate (rob) sobre la caja (mem).
+func PasoCon(ctx context.Context, st Store, id, gate string, run Runner, g Git, ahora time.Time, rob *Robustez, mem Memoria) (Informe, error) {
 	w, err := st.Load(id)
 	if err != nil {
 		return Informe{}, err
 	}
-	if w.Fase == Escalado || w.Fase == Listo {
+	if w.Fase == Escalado || Terminado(w.Fase) {
 		return Informe{WI: id, Fase: w.Fase, Codigo: "paso_cerrado"}, nil
 	}
 	var elegido *Gate
@@ -451,6 +608,9 @@ func Paso(ctx context.Context, st Store, id, gate string, run Runner, g Git, aho
 	if elegido == nil {
 		return Informe{}, &Error{Codigo: "gate_desconocido", Mensaje: gate}
 	}
+	if cod, det := chequearPlan(w); cod != "" {
+		return Informe{WI: id, Fase: w.Fase, Codigo: cod, Detalle: det}, nil
+	}
 	if run == nil {
 		return Informe{}, &Error{Codigo: "runner_ausente"}
 	}
@@ -462,13 +622,16 @@ func Paso(ctx context.Context, st Store, id, gate string, run Runner, g Git, aho
 		return Informe{WI: id, Fase: w.Fase, Codigo: "en_curso"}, nil
 	}
 	defer soltar()
+	if sinDependencias(w) {
+		return Informe{WI: id, Fase: w.Fase, Codigo: "sin_dependencias", Detalle: detalleSinDependencias(w)}, nil
+	}
 	nombre, cmd := elegido.Nombre, elegido.Cmd
 	if w, err = st.Load(id); err != nil {
 		return Informe{}, err
 	}
 	t0 := time.Now()
 	tiempos := map[string]int64{}
-	v := &vivo{st: st, w: &w, dentro: run, ahora: func() time.Time { return ahora }, tiempos: tiempos}
+	v := &vivo{st: st, w: &w, dentro: run, ahora: func() time.Time { return ahora }, tiempos: tiempos, rob: rob, mem: mem, tipo: "paso"}
 	exit, cola, e := v.Run(ctx, w.Worktree, nombre, cmd)
 	if e != nil {
 		exit = -1
@@ -477,6 +640,8 @@ func Paso(ctx context.Context, st Store, id, gate string, run Runner, g Git, aho
 		w.ponerFase(Trabajando, ahora, "primer paso")
 	}
 	w.UltimoPaso = gate
+	anotarHistorial(&w, t0, ahora)
+	anotarRojoUrgente(ctx, &w, gate, exit, g, ahora)
 	w.Actualizado = ahora.Format(time.RFC3339)
 	inf := Informe{
 		WI: id, Fase: w.Fase,
@@ -509,20 +674,39 @@ func Preparar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		return inf, nil
 	}
 	defer soltar()
+	switch {
+	case opt.SinPreflight:
+		anotarPreflight(&w, nil, opt.ahora())
+		if err := st.Save(w); err != nil {
+			return inf, err
+		}
+	case opt.Preflight != nil:
+		r := opt.Preflight(ctx, w)
+		anotarPreflight(&w, &r, opt.ahora())
+		if err := st.Save(w); err != nil {
+			return inf, err
+		}
+		if !r.OK {
+			inf.Codigo, inf.Detalle = r.Codigo, r.Mensaje
+			return inf, nil
+		}
+	}
 	if opt.Runner == nil {
 		inf.Codigo = "runner_ausente"
 		return inf, nil
 	}
-	if !CabeBurst(opt.Perfil, opt.Vivas, id) {
+	if opt.Robustez == nil && !CabeBurst(opt.Perfil, opt.Vivas, id) {
 		inf.Codigo = "presupuesto"
 		return inf, nil
 	}
-	if opt.Mem != nil {
+	if opt.Mem != nil && opt.Robustez == nil {
 		if _, e := opt.Mem.Aplicar(id, opt.Perfil.BurstMB, opt.Perfil.BurstMB*8/10); e != nil {
 			inf.Codigo = "memoria_subir"
 			return inf, nil
 		}
 		inf.Memoria.Subio, inf.Memoria.BurstMB = true, opt.Perfil.BurstMB
+	}
+	if opt.Mem != nil {
 		defer func() {
 			if _, e := opt.Mem.Aplicar(id, opt.Perfil.EdicionMaxMB, opt.Perfil.EdicionHighMB); e == nil {
 				inf.Memoria.Bajo = true
@@ -531,7 +715,7 @@ func Preparar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	}
 	t0 := time.Now()
 	tiempos := map[string]int64{}
-	v := &vivo{st: st, w: &w, dentro: opt.Runner, ahora: opt.ahora, tiempos: tiempos}
+	v := &vivo{st: st, w: &w, dentro: opt.Runner, ahora: opt.ahora, tiempos: tiempos, rob: opt.Robustez, mem: opt.Mem, tipo: "preparar"}
 	for i, cmd := range w.Setup {
 		nombre := fmt.Sprintf("setup:%d", i+1)
 		exit, cola, e := v.Run(ctx, w.Worktree, nombre, cmd)
@@ -543,6 +727,9 @@ func Preparar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 			inf.Codigo = "setup_rojo"
 			break
 		}
+	}
+	if inf.Codigo == "" {
+		_ = os.Remove(marcaAdelgazado(w))
 	}
 	cerrarCorrida(ctx, &w, &inf, "preparar", opt.ahora(), t0, tiempos, opt.Git, opt.ahora())
 	return inf, st.Save(w)

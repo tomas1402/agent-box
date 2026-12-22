@@ -116,3 +116,132 @@ class PanelEtapa(unittest.TestCase):
         n = []
         leer = bx.con_cache(lambda: n.append(1) or {"x": len(n)}, segundos=60)
         self.assertEqual([leer()["x"], leer()["x"], leer()["x"]], [1, 1, 1])
+
+
+ORG = "https://dev.azure.com/org-demo"
+AZ = json.dumps([
+    {"pullRequestId": 11, "title": "Uno", "isDraft": False, "sourceRefName": "refs/heads/feature/1-a",
+     "targetRefName": "refs/heads/qa", "reviewers": [{"vote": 10}, {"vote": 0}]},
+    {"pullRequestId": 12, "title": "Dos", "isDraft": False, "sourceRefName": "refs/heads/feature/2-b",
+     "targetRefName": "refs/heads/qa", "reviewers": [{"vote": 0}, {"vote": -5}, {"vote": 10, "isContainer": True}]},
+    {"pullRequestId": 13, "title": "Tres", "isDraft": True, "sourceRefName": "refs/heads/feature/3-c",
+     "targetRefName": "refs/heads/qa", "reviewers": []},
+    {"pullRequestId": 14, "title": "Cuatro", "isDraft": False, "sourceRefName": "refs/heads/feature/4-d",
+     "targetRefName": "refs/heads/qa", "reviewers": [{"vote": 0}]},
+])
+GH = json.dumps([
+    {"number": 7, "title": "Gh uno", "url": "https://github.com/o/r/pull/7", "headRefName": "feature/7",
+     "baseRefName": "main", "isDraft": False, "reviewDecision": "APPROVED"},
+    {"number": 8, "title": "Gh dos", "url": "https://github.com/o/r/pull/8", "headRefName": "feature/8",
+     "baseRefName": "main", "isDraft": False, "reviewDecision": "CHANGES_REQUESTED"},
+])
+
+
+def cp(rc=0, out="", err=""):
+    return mock.Mock(returncode=rc, stdout=out, stderr=err)
+
+
+class PrsPorAprobar(unittest.TestCase):
+    def test_lista_de_azure_con_votos_y_url(self):
+        prs = bx.prs_de_azure(AZ, ORG, "Mi Proyecto", "repo-x")
+        self.assertEqual([p["estado"] for p in prs], ["aprobado", "cambios", "borrador", "esperando"])
+        self.assertEqual(prs[0]["origen"], "feature/1-a")
+        self.assertEqual(prs[0]["destino"], "qa")
+        self.assertEqual(prs[0]["aprobaciones"], 1)
+        self.assertEqual(prs[0]["url"], f"{ORG}/Mi%20Proyecto/_git/repo-x/pullrequest/11")
+        self.assertEqual(prs[1]["aprobaciones"], 0)  # el voto de un grupo no cuenta
+
+    def test_lista_de_github(self):
+        prs = bx.prs_de_github(GH)
+        self.assertEqual([(p["id"], p["estado"], p["origen"]) for p in prs],
+                         [(7, "aprobado", "feature/7"), (8, "cambios", "feature/8")])
+
+    def test_lee_el_repo_con_el_cli_simulado(self):
+        with mock.patch.object(bx, "sh", return_value=cp(out=AZ)) as sh:
+            fila = bx.leer_prs_repo(("azure", ORG, "P", "r"))
+        self.assertTrue(fila["ok"])
+        self.assertEqual(len(fila["prs"]), 4)
+        self.assertEqual(sh.call_args[0][0][:4], ["az", "repos", "pr", "list"])
+        with mock.patch.object(bx, "sh", return_value=cp(out=GH)) as sh:
+            fila = bx.leer_prs_repo(("github", "", "", "o/r"))
+        self.assertEqual(sh.call_args[0][0][:3], ["gh", "pr", "list"])
+        self.assertEqual(len(fila["prs"]), 2)
+
+    def test_cli_ausente_o_con_error_no_rompe(self):
+        falta = bx.BoxError("dependencia_faltante", "no esta instalado: az")
+        with mock.patch.object(bx, "sh", side_effect=falta):
+            f = bx.leer_prs_repo(("azure", ORG, "P", "r"))
+        self.assertEqual((f["ok"], f["error"], f["prs"]), (False, "no esta instalado az", []))
+        with mock.patch.object(bx, "sh", return_value=cp(rc=1, err="ERROR: Please run 'az login' to setup account.")):
+            f = bx.leer_prs_repo(("azure", ORG, "P", "r"))
+        self.assertFalse(f["ok"])
+        self.assertEqual(f["error"], "sin sesion (az login)")
+        with mock.patch.object(bx, "sh", return_value=cp(rc=1, err="boom token=abc123secret")):
+            f = bx.leer_prs_repo(("github", "", "", "o/r"))
+        self.assertNotIn("abc123secret", f["error"])
+        with mock.patch.object(bx, "sh", return_value=cp(out="no es json")):
+            self.assertEqual(bx.leer_prs_repo(("github", "", "", "o/r"))["error"], "respuesta ilegible")
+
+    def test_asocia_caja_y_pr_por_rama(self):
+        trk = {"provider": "azure", "repo": "repo-x", "orgUrl": ORG, "project": "P"}
+        cajas = [
+            {"id": "1", "fase": "listo", "rama": "feature/1-a", "tracker": trk},
+            {"id": "9", "fase": "listo", "rama": "feature/9-ya-mergeado", "tracker": trk},
+            {"id": "5", "fase": "listo", "rama": "feature/5", "tracker": {**trk, "repo": "otro"}},
+            {"id": "6", "fase": "trabajando", "tracker": trk},
+        ]
+        repos = [{
+            **{"provider": "azure", "orgUrl": ORG, "project": "P", "repo": "repo-x"}, "ok": True, "error": "",
+            "prs": bx.prs_de_azure(AZ, ORG, "P", "repo-x")}]
+        bx.asociar_prs(cajas, repos)
+        self.assertEqual(cajas[0]["prEstado"], "abierto")
+        self.assertEqual(cajas[0]["pr"]["id"], 11)
+        self.assertEqual(cajas[1]["prEstado"], "cerrado")
+        self.assertEqual(cajas[2]["prEstado"], "desconocido")  # repo sin lectura: no se afirma nada
+        self.assertEqual(cajas[3]["prEstado"], "desconocido")  # sin rama
+        self.assertEqual(repos[0]["prs"][0]["wi"], ["1"])
+        bx.asociar_prs(cajas, repos)  # el panel arma seguido: repetir no duplica el WI
+        self.assertEqual(repos[0]["prs"][0]["wi"], ["1"])
+
+    def test_repos_distintos_de_los_trackers(self):
+        t = {"provider": "azure", "repo": "a", "orgUrl": ORG, "project": "P"}
+        cajas = [{"tracker": t}, {"tracker": dict(t)}, {"tracker": {**t, "repo": "b"}}, {"tracker": {"repo": "x"}}, {}]
+        self.assertEqual(bx.repos_de_cajas(cajas), [("azure", ORG, "P", "a"), ("azure", ORG, "P", "b")])
+
+    def test_fondo_cachea_y_el_panel_expone_prs(self):
+        llamadas = []
+        k = ("github", "", "", "o/r")
+        fondo = bx.PrsDeFondo(cada=60, leer=lambda x: llamadas.append(x) or {
+            "provider": "github", "orgUrl": "", "project": "", "repo": "o/r", "ok": True, "error": "", "prs": bx.prs_de_github(GH)})
+        fondo.pedir([k])
+        self.assertIsNone(fondo.foto()[0]["ok"])  # todavia leyendo
+        fondo.refrescar(); fondo.refrescar()
+        self.assertEqual(len(llamadas), 1)
+        cajas = [{"id": "7", "fase": "listo", "rama": "feature/7", "nodo": "mac",
+                  "tracker": {"provider": "github", "repo": "o/r"}}]
+        with mock.patch.object(bx, "orca", side_effect=bx.BoxError("error_interno", "x")), \
+             mock.patch.object(bx, "cajas_locales", return_value=(cajas, {"nombre": "mac"})):
+            p = bx.armar_panel(Path("/no/existe-reloj"), con_metricas=True, prs_fondo=fondo)
+        self.assertEqual([x["id"] for x in p["prs"][0]["prs"]], [7, 8])
+        self.assertEqual(p["cajas"][0]["pr"]["id"], 7)
+
+
+class SugerenciasDeNodos(unittest.TestCase):
+    def test_caja_en_cola_y_otro_nodo_con_lugar(self):
+        nodos = [{"nombre": "nodo-a", "alcanzable": True, "capacidad": {"libresMb": 900}},
+                 {"nombre": "nodo-b", "alcanzable": True, "capacidad": {"libresMb": 8100}},
+                 {"nombre": "mac", "alcanzable": False}]
+        cajas = [{"id": "12399", "nodo": "nodo-a", "cola": {"posicion": 2, "motivo": "memoria: pide 4,9 GB"}},
+                 {"id": "12400", "nodo": "nodo-a"}]
+        av = bx.sugerencias_de_nodos(nodos, cajas)
+        self.assertEqual(av, ["box-12399 en cola en nodo-a (posicion 2); nodo-b tiene 7,9 GB libres: "
+                              "el trabajo nuevo puede ir ahi (worker alta --nodo nodo-b)"])
+
+    def test_sin_otro_nodo_mejor_solo_dice_la_cola(self):
+        nodos = [{"nombre": "nodo-a", "alcanzable": True, "capacidad": {"libresMb": 900}},
+                 {"nombre": "nodo-b", "alcanzable": True, "capacidad": {"libresMb": 1200}}]
+        av = bx.sugerencias_de_nodos(nodos, [{"id": "1", "nodo": "nodo-a", "cola": {"posicion": 1, "motivo": "cpu"}}])
+        self.assertEqual(av, ["box-1 en cola en nodo-a (posicion 1): cpu"])
+
+    def test_nodos_viejos_sin_capacidad_no_rompen(self):
+        self.assertEqual(bx.sugerencias_de_nodos([{"nombre": "nodo-b", "alcanzable": True}], []), [])

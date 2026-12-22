@@ -4,6 +4,9 @@
 No tiene logica propia: cada tool arma argv, llama a boxctl y devuelve el sobre JSON tal cual
 (structuredContent) y como texto. Los errores del contrato vuelven con isError=true y el codigo.
 
+El recorrido de un work item (alta, paso, veredicto, publicar) no está acá a propósito: lo
+impone `boxd` por CLI, con exit code. Un tool que reimplementara esas etapas podría saltearlas.
+
 A proposito NO expone verbos destructivos (caja-reiniciar, limpiar --aplicar, firewall aplicar/
 quitar, worker baja --aplicar): esos los corre un humano o un agente con OK explicito de quien opera,
 por la CLI. `worker_alta` crea solo con aplicar=true.
