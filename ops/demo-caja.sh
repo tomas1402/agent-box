@@ -1,7 +1,8 @@
 #!/bin/bash
 # Demo guiada: una caja real en Docker, de punta a punta, en un minuto.
 # No toca ningun repo tuyo ni escribe en ningun tracker: usa un directorio temporal
-# y el modo ensayo de boxd. Al final borra las cajas que creo.
+# y el modo ensayo de boxd (--sin-preflight: aca no hay credenciales que chequear). Al final
+# borra las cajas que creo.
 #   bash ops/demo-caja.sh [directorio-de-trabajo]
 set -euo pipefail
 export AGENT_BOX_CONF=/dev/null   # la demo no usa tu configuracion de boxd
@@ -25,13 +26,14 @@ cat > "$D/harness.json" <<'J'
  "e2e":{"artifact":"e2e/report.json"},"prTarget":"main","branchPrefix":"feature/","prTitlePrefix":"[demo] ",
  "tracker":{"provider":"azure","repo":"demo","orgUrl":"https://dev.azure.com/ejemplo","project":"Demo"}}
 J
-(cd "$REPO/boxd" && go build -o "$D/boxd" ./cmd/boxd)
-b() { "$D/boxd" --json --estado-dir "$D/estado" --docker --imagen "$IMG" --runtime "${RUNTIME:-runc}" "$@"; }
+make -s -C "$REPO" build   # el Makefile sabe como linkear en macOS
+BOXD="$REPO/bin/boxd"
+b() { "$BOXD" --json --estado-dir "$D/estado" --docker --imagen "$IMG" --runtime "${RUNTIME:-runc}" "$@"; }
 techo() { echo "$(( $(docker inspect -f '{{.HostConfig.Memory}}' "$1") / 1048576 )) MB"; }
 campo() { python3 -c "import json,sys; d=json.load(sys.stdin); print(eval(sys.argv[1]))" "$1"; }
 
 echo "1. Se admite el work item 9001 y se crea su caja (imagen $IMG)."
-b --aplicar caja alta --wi 9001 --worktree "$D/wt" --config "$D/harness.json" --titulo "Work item de demostracion" | campo "'   caja creada: %s' % d['datos']['creada']"
+b --aplicar caja alta --wi 9001 --worktree "$D/wt" --config "$D/harness.json" --sin-preflight --titulo "Work item de demostracion" | campo "'   caja creada: %s' % d['datos']['creada']"
 echo "   techo de RAM mientras se edita: $(techo box-9001)"
 echo "   variables con credenciales adentro de la caja: $(docker exec box-9001 env | grep -cE '_TOKEN=|_PAT=|SECRET' || true)"
 
@@ -42,13 +44,13 @@ import json,sys; d=json.load(open(sys.argv[1]+"/pub.json")); i=d["datos"]["infor
 print("   el gate vio:", i["gates"][0]["cola"].strip())
 print("   RAM subio: %s, y volvio a bajar: %s" % (i["memoria"]["subio"], i["memoria"]["bajo"]))
 print("   resultado:", i.get("codigo") or "publicado", "(ensayo: los gates dieron cero y no se escribio en ningun lado)")
-print("   lo que habria ejecutado con --salida az:", " ".join(d["datos"]["argv"][1][:4]), "...")
+print("   lo que habria corrido con --salida ejecutar:", " ".join(d["datos"]["argv"][1][:4]), "...")
 P
 echo "   techo de RAM despues de la corrida: $(techo box-9001)"
 
 echo "3. Una caja con un token en su entorno no publica: el reloj la revisa antes de correr nada."
 docker run -d --name box-9002 --label agent-box.wi=9002 -e GH_TOKEN=falso -v "$D/wt2:$D/wt2" --entrypoint sleep "$IMG" infinity >/dev/null
-"$D/boxd" --json --estado-dir "$D/estado" --aplicar caja alta --wi 9002 --worktree "$D/wt2" --config "$D/harness.json" >/dev/null
+"$BOXD" --json --estado-dir "$D/estado" --aplicar caja alta --wi 9002 --worktree "$D/wt2" --config "$D/harness.json" --sin-preflight >/dev/null
 (b --aplicar publicar --wi 9002 || true) | campo "'   resultado: %s, gates corridos: %d' % (d['error']['codigo'], len(d['datos']['informe']['gates'] or []))"
 
 echo "4. Se borran las cajas."

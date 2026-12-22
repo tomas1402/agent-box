@@ -18,9 +18,11 @@ type Spec struct {
 	// Lo que sigue lo pone el nodo (box.env). Vacío no se pasa a docker.
 	Imagen string
 	Red    string
-	CPUs   string
-	Shm    string
-	Pids   int
+	// DNS: servidores a los que la caja resuelve directo. Vacío deja lo que ponga docker.
+	DNS  []string
+	CPUs string
+	Shm  string
+	Pids int
 }
 
 var envProhibido = []string{

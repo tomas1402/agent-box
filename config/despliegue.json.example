@@ -1,0 +1,19 @@
+{
+  "_comentario": "Va en ~/.config/agent-box/despliegue.json. Por repo del tracker: que imagen sale (ultimo tramo del nombre, igual en qa y prod) (prefijo del titulo del PR si un repo produce varias), la app de Argo de cada ambiente y donde commitea el CI el bump de imagen ('Update <x> image to <ref>:<build>-<amb>').",
+  "ambienteWI": {
+    "_comentario": "Opcional. El campo del WI que dice a que ambiente llego el cambio, por tipo de WI ('*' vale para el resto). 'orden' va de menor a mayor; 'qa' y 'prod' son el valor que corresponde a cada ambiente. Sin esta clave el seguidor no compara ni mueve la tarjeta.",
+    "*":   {"campo": "Custom.Ambiente", "orden": ["", "Dev", "QA", "Prod"], "qa": "QA", "prod": "Prod"},
+    "Bug": {"campo": "Custom.AmbienteBug", "orden": ["", "Dev", "QA", "Prod"], "qa": "QA", "prod": "Prod"}
+  },
+  "repos": {
+    "repo-x": {
+      "servicios": [{"imagen": "api"}],
+      "qa":   {"argo": "argocd/equipo-qa",   "infra": {"org": "https://dev.azure.com/mi-org", "project": "Infra", "repo": "manifests", "path": "/kubernetes/qa"}},
+      "prod": {"argo": "argocd/equipo-prod", "infra": {"org": "https://dev.azure.com/mi-org", "project": "Infra", "repo": "manifests", "path": "/kubernetes/prod"}}
+    },
+    "monorepo-front": {
+      "servicios": [{"imagen": "web", "prefijo": "[WEB]"}, {"imagen": "admin", "prefijo": "[ADMIN]"}],
+      "qa": {"argo": "argocd/equipo-qa", "infra": {"org": "https://dev.azure.com/mi-org", "project": "Infra", "repo": "manifests", "path": "/kubernetes/qa"}}
+    }
+  }
+}

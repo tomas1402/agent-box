@@ -28,17 +28,25 @@ de la caja y no conoce los gates.
 
 | Verbo | Que hace |
 |---|---|
-| `caja alta --wi ID --worktree DIR --config harness.json [--titulo T]` | Admite el WI: lee el `harness.config.json` una vez y guarda en el estado los gates, el setup, las reglas, el artefacto e2e y el destino del PR. Con `--docker --aplicar` crea la caja `box-<id>` (etiqueta `agent-box.wi`, sin `--env-file`). |
+| `caja alta --wi ID --worktree DIR --config harness.json [--titulo T] [--ticket N\|ninguno] [--urgente]` | Admite el WI (ver "Con y sin work item" y "Carril urgente"): lee el `harness.config.json` una vez y guarda en el estado los gates, el setup, las reglas, el artefacto e2e y el destino del PR. Con `--docker --aplicar` crea la caja `box-<id>` (etiqueta `agent-box.wi`, sin `--env-file`). |
 | `caja baja --wi ID` | Borra la caja. El worktree queda en el host. |
 | `preparar --wi ID` | Corre el `setup` del harness adentro de la caja (`npm ci`, etc.). |
 | `paso --wi ID --gate NOMBRE` | Corre un gate para ver el avance. No publica y deja el log para el panel. |
-| `publicar --wi ID [--descripcion ARCHIVO]` | La unica salida (ver abajo). |
+| `publicar --wi ID [--urgente] [--descripcion ARCHIVO]` | La unica salida (ver abajo). Con `--urgente`, los gates cortos y un PR en borrador. |
 | `estado --wi ID` | El estado guardado de un WI. |
 | `lista [--observar] [--metricas]` | Todas las cajas: fase, etapa, RAM y CPU. Es lo que lee el panel. |
 | `latido [--wi ID]` | Recalcula la etapa mirando los archivos de la rama. |
 | `destrabar --wi ID` | Vuelve a habilitar `publicar` despues de un `escalado`. |
 | `reabrir --wi ID` | Saca un WI de `listo`. |
 | `comentar --wi ID --informe JSON` | Vuelve a dejar el comentario de un `publicar`. |
+| `refinar --wi ID --acs ARCHIVO` | Guarda los criterios de la US (y los umbrales de carga que traiga) tal como los pasa el host. Invalida un plan ya validado. |
+| `plan validar --wi ID` | Valida `.caja/e2e-plan.json` contra esos criterios y guarda la copia que vale, con su hash. Lista todos los problemas juntos. |
+| `plan veredicto --wi ID --aprueba\|--rechaza --quien NOMBRE [--nota T]` | La revisión automatica del plan contra los criterios. Vale para ese hash. |
+| `cerrar --wi ID` | Pasa a `cerrado` un WI (tambien uno `listo`) cuyo PR se mergeo: lo confirma en el tracker y anota el commit mergeado. Con `--docker --aplicar` quema la caja enseguida. |
+| `quemar (--wi ID \| --cerradas)` | Borra todo lo de una caja cerrada en el nodo (ver "Quemar"). Sin `--aplicar` lista lo que borraria. |
+| `enfriar [--wi ID]` | Para las cajas sin actividad real (ver "Enfriar"). Lo corre el timer `agent-box-enfriar`. |
+| `retomar --wi ID` | Arranca una caja fria. `paso`, `preparar` y `publicar` lo hacen solos. |
+| `olvidar --wi ID` | Saca el WI del estado (a `olvidados/`) y quema la caja; se niega si hay trabajo sin publicar. |
 
 Los verbos que crean, borran o publican (`caja alta`, `caja baja`, `preparar`, `publicar`) no
 hacen nada sin `--aplicar`: muestran lo que harian. `paso` y los de lectura corren siempre.
@@ -63,6 +71,57 @@ Ademas de la fase, cada caja expone en que esta (`latido` y `lista --observar`):
 archivo). La etapa sale de los archivos de la rama y del gate que se esta corriendo, no la
 declara el agente. El estado tambien guarda cuantos archivos toco la rama por clase y los
 ultimos eventos.
+
+## Con y sin work item
+
+`--wi` es el id de la caja, no el del work item. El PR, el comentario y el adjunto se cuelgan del
+**ticket**, que sale de:
+
+1. `--ticket N` en el alta, si se dio;
+2. si no, el numero con el que empieza el id: `123`, `123-api` y `123b` cuelgan del 123, asi un
+   mismo WI puede tener una caja por repo;
+3. si el id no empieza con un numero (`arreglo-login`), o con `--ticket ninguno`, no hay ticket.
+
+Sin ticket el PR sale igual, sin vincular; no se comenta ni se adjunta nada, y el resultado de los
+gates queda en la descripcion del PR. Conviene pasar `--titulo`: es el titulo del PR.
+
+## Carril urgente
+
+Para un bug que no puede esperar la suite completa. No saca controles: corre unos antes del PR y el
+resto con el PR ya abierto, en **borrador**. GitHub no deja mergear un borrador. Azure DevOps en
+borrador deshabilita los votos y no corre las validaciones, pero su documentacion no dice que
+completar este bloqueado: ahi el freno firme es una politica de aprobacion en la rama destino.
+
+| | Antes del borrador (`publicar --urgente`) | Antes de sacarlo de borrador (`publicar`) |
+|---|---|---|
+| Gates | `urgente.gates` y `urgente.repro` | Todos los duros y el e2e fresco |
+| Test que reproduce el bug | boxd lo tiene que haber visto fallar | Idem |
+| Revision de otro | No | Si, del commit que sale |
+| Plan de e2e e informe por criterio | No se piden | No se piden |
+
+El harness lo declara; sin esta seccion, `caja alta --urgente` se niega (`urgente_config`):
+
+```json
+"urgente": {
+  "gates": ["lint", "type-check"],
+  "repro": {"name": "repro", "cmd": "<corre solo los tests que toca la rama>"},
+  "excluir": ["facturador"]
+}
+```
+
+Orden: `caja alta --urgente`, `preparar`, escribir el test, `paso --gate repro` (tiene que dar rojo),
+arreglar, `publicar --urgente`, revision, `publicar`.
+
+- **Rojo.** Cuenta si el comando termino con exit 1 a 123 y la rama ya toca un test. No distingue un
+  test que falla de uno que no compila. `repro` no puede dar 1 cuando no hay tests que correr: que
+  salga con 125.
+- **Areas excluidas** (`urgente_excluido`). Por la ruta de lo que toca la rama: autenticacion, login,
+  guards, tenant, permisos, cifrado, secretos, pagos, cobranza, migraciones, esquemas y SQL, mas
+  `urgente.excluir`. Peca de mas. Lo que la ruta no dice (una query sin filtro en un servicio
+  comun) no lo ve: para eso esta la revision antes de sacar el borrador.
+- Si el PR de la rama ya no es un borrador, `publicar --urgente` se niega (`pr_abierto`): le meteria
+  commits sin la suite a algo que se puede mergear.
+- `borrador_abierto` no es `listo`: la caja sigue `trabajando` hasta el `publicar` completo.
 
 ## La unica salida: `publicar`
 
@@ -92,8 +151,18 @@ ultimos eventos.
      suite fallida.
    - journey propio: `ok` en true y todos los pasos en `ok`.
    Un parrafo en el chat no cuenta.
-6. Solo si todo da cero: comentario en el WI y PR contra `prTarget`, con las credenciales del
-   host. Nunca mergea ni deploya. El comentario incluye solo las lineas de la salida de los
+6. Solo si todo da cero, en este orden:
+   1. `git push` de la rama, solo fast-forward (nunca force). Corre como quien invoco `sudo boxd`
+      (`SUDO_USER`: la persona, o su agente con su sesion), si no como el dueño del worktree,
+      o como `--push-como USUARIO` (`actual` = el que corre boxd): ese usuario tiene que tener la
+      credencial de git del remoto.
+   2. Busca los PR de la rama hacia `prTarget`. Uno abierto se reusa (no se abre otro). Uno ya
+      mergeado con el mismo commit deja el WI `listo` sin abrir nada. Si no hay, abre el PR.
+   3. Recien con el PR, el comentario en el WI. Se guarda el commit comentado (`comentado`): un
+      reintento sobre el mismo commit no vuelve a comentar.
+   Si un paso falla, el WI queda `frenado` con `push`, `pr` o `wi`, y el motivo (stderr de la
+   CLI, sin URLs con credenciales ni tokens) sale en la respuesta y en los eventos. Nunca mergea
+   ni deploya. El comentario incluye solo las lineas de la salida de los
    gates que empiezan con prefijos conocidos (`jest: `, `lint: `, `ya estaba roto en `,
    `inestable `); el resto de la cola nunca se copia, porque ahi puede aparecer un secreto.
 7. Deja el WI `listo`, o `frenado`/`escalado` con el gate que fallo.
@@ -102,7 +171,7 @@ ultimos eventos.
 
 Por defecto (`--salida registro`) `publicar` es un **ensayo**: corre todo y arma los comandos
 de `az`, pero solo los anota en el resultado; no escribe nada en el tracker ni abre el PR, y un
-ensayo verde (`ensayo_verde`) no deja el WI en `listo`. Con `--salida ejecutar` corre la CLI
+ensayo verde (`ensayo_verde`) no deja el WI en `listo`. Si estaba `frenado`, vuelve a `trabajando` y el contador de fallos queda en cero. Un `informe_sin_evidencia` no suma a ese contador. Con `--salida ejecutar` corre la CLI
 del proveedor usando las credenciales de `--supervisor-env` (por defecto
 `/etc/agent-box/supervisor.env`). El proveedor sale de `tracker.provider` en el harness:
 `azure` (CLI `az`), `github` (CLI `gh`, con `tracker.repo` como `dueño/repo` y el work item
@@ -110,7 +179,8 @@ como issue) o `ninguno` (los gates deciden y no se escribe afuera). Sumar otro e
 la interfaz `Proveedor` en `boxd/internal/reloj/proveedor.go`. Sin `--aplicar`, `publicar` solo lista los gates duros que
 correria (`seco`).
 
-La salida real nunca se probo contra un Azure real: probala primero con un WI de prueba.
+El adjunto del reporte e2e por `az rest` todavia no se probo contra un Azure real: probalo primero
+con un WI de prueba.
 
 ### Viajes e2e en `publicar`
 
@@ -121,6 +191,60 @@ permitido, corrio en esta pasada y su artefacto es fresco y verde. Un viaje fija
 solo se perdona si una propuesta verde lo reemplaza y cubre los mismos criterios. Ojo: hoy el
 CLI no fija viajes (`caja alta` no lee el catalogo); el detalle esta en
 [libreria-e2e.md](libreria-e2e.md).
+
+## Evidencia e2e por criterio de aceptacion
+
+Todo esto se enciende con `reglas.planE2E: true` en el harness. Apagada (el default) los harness y
+los flujos existentes no cambian; lo unico que corre siempre es el adjunto y la tabla del
+comentario (la tabla solo aparece si hay plan).
+
+Fases de un WI con la regla prendida: `alta` -> `preparar` -> **refinar** -> e2e en rojo ->
+implementar -> `publicar`.
+
+1. **Refinar.** El host pasa los criterios con `boxd refinar` (el plan no declara los suyos: se
+   certificaria solo). La caja escribe `.caja/e2e-plan.json`: un journey por AC, titulado
+   `AC<n>: <texto>`, con `clase` (`funcional`, `compuesta`, `carga`), `stack`, `datos` (fixtures,
+   volumen, tenants), `umbrales` (carga) y `costo`; mas un `effort` opcional con la correccion que
+   propone (boxd no lo escribe en el board). `boxd plan validar` chequea sin juzgar: cada AC tiene
+   su journey y ninguno de otro criterio, ninguno vacio ni duplicado (un journey por AC), todos con
+   stack y datos, los compuestos con al menos dos servicios, el stack local y, si el harness
+   declara `stack.servicios`, solo esos. Un agente revisor (otro, como en `veredicto`) critica el
+   plan contra los AC y lo anota con `boxd plan veredicto`. No hay aprobacion humana.
+2. **Candado.** Sin plan validado y aprobado, `paso` y `publicar` frenan (`plan_sin_validar`,
+   `plan_sin_veredicto`, `plan_rechazado`). La aprobacion vale para el hash del archivo: si cambia
+   despues, `plan_cambiado`.
+3. **Rojo antes de verde.** `paso` lee el reporte e2e (el de `e2e.artifact`, si se reescribio en
+   ese paso) y anota por AC, en el estado del host, si algun test fallo o paso. `publicar` se niega
+   (`sin_rojo_inicial`) si algun AC nunca fallo en un paso de boxd, y (`ac_sin_verde`) si el reporte
+   final no tiene verde para un journey funcional o compuesto. El AC de un test sale del titulo
+   (`AC<n>:`); se leen reportes de jest y de Playwright. Limite: boxd ve que un test fallo, no
+   que fallara por el motivo correcto; eso lo mira el revisor.
+4. **Carga y stack, siempre locales.** El harness puede declarar
+   `"stack": {"compose": "...", "servicios": [...], "destinos": [...]}` y
+   `"carga": {"reporte": ".caja/carga.json", "defaults": {...}}`. boxd rechaza en el alta un stack,
+   un destino o un gate `carga`/`stack`/`e2e*` que pegue a algo que no sea local (localhost,
+   loopback, `host.docker.internal` o un servicio de compose sin punto): nunca QA ni un ambiente
+   compartido, con fixtures o datos generados. boxd **no** levanta docker ni corre k6: lo hace el
+   gate del harness; boxd valida el reporte resumen. Formato propio:
+   `{"p95Ms", "errorPct", "throughput", "tenants", "registros"}`; tambien acepta el
+   `--summary-export` de k6 con `tenants` y `registros` agregados en la raiz (la forma de k6 esta
+   leida de la documentacion, no probada contra una corrida real). `publicar` exige reporte fresco
+   y que cumpla los umbrales y el volumen del plan (`carga_umbral`, `carga_sin_reporte`,
+   `carga_vieja`, `carga_formato`, `carga_sin_gate`).
+5. **Umbrales de carga.** De menor a mayor prioridad: default de boxd (p95 < 1000 ms, 0% de errores,
+   3 tenants x 100.000 registros), `carga.defaults` del harness (por repo) y `carga` del archivo de
+   `boxd refinar` (por US). Los journeys de carga heredan lo que no declaran.
+6. **Adjunto y tabla en `publicar`.** Despues de abrir o reusar el PR y antes del comentario, sube
+   el reporte e2e al work item por REST (`POST _apis/wit/attachments?fileName=...` y `PATCH` del
+   work item con una relacion `AttachedFile`), con `az rest`: las mismas credenciales de
+   `--supervisor-env`. Requiere `tracker.orgUrl`; sin el o con GitHub se saltea. Se guarda el commit
+   adjuntado (`adjuntado`) para que un reintento no suba dos veces; si falla, el WI queda `frenado`
+   con `adjunto` y no se comenta. El comentario agrega la tabla `AC | Journey | Rojo inicial | Verde
+   final` y conserva las frases `Reloj ... gates en verde` y `E2E: N pasaron, ninguno salteado`, que
+   herramientas de afuera buscan en el comentario.
+
+No esta hecho: marcar `[x]` los AC en el campo `AcceptanceCriteria`, pasar el WI a Closed, el
+comentario `Plan de e2e` ni el estado por AC y los tokens por fase en el panel.
 
 ## Quien puede hacer que
 
@@ -140,25 +264,96 @@ caso `publicar` no corre ningun gate. Que la imagen de la caja no traiga `gh` lo
 es una condicion de diseño que cumple quien arma la imagen; boxd no lo comprueba. Sin ese corte
 el reloj seria un cartel.
 
-## RAM
+## RAM: admision por memoria real
 
-Cada nodo tiene un perfil (opcion `--nodo`): techo de edicion, techo de corrida (burst) y
-presupuesto total para cajas. Los valores de partida son hipotesis a medir con el RSS real de
-un agente en la caja:
+Hasta noviembre de 2026 boxd concedia el burst sumando los techos (`memory.max`) de las cajas
+vivas contra un presupuesto fijo (`presupuesto-mb=12288`). Con siete cajas quietas que reservaban
+1,2 GB cada una pero usaban 100 MB, un gate de 5 GB se rechazaba o moria por OOM con la mitad del
+nodo libre. Ahora, con `--docker`:
 
-| | Perfil mayor | Perfil menor |
+1. **Cuanto pide cada gate.** `memMb` del gate en el harness; si no hay, el pico de la ultima
+   corrida verde de ese gate en ese repo (`<estado>/aprendido/picos.json`) mas un 30 %; si no,
+   `--burst-mb`. Nunca menos que el techo de edicion.
+2. **Cuando entra.** Si `MemAvailable` del host (`/proc/meminfo`) menos `--margen-mb` (1 GB) menos
+   lo que los gates que ya corren pidieron y todavia no usan (pedido - `memory.current` de su
+   caja) alcanza, y hay menos de `--gates-paralelos` corriendo (default: la mitad de los nucleos).
+3. **Si no entra, espera.** Cola FIFO por nodo en `<estado>/capacidad/cola/`. Un gate de
+   `--pesado-mb` (3 GB) o mas siempre pasa por la cola: dos suites grandes no arrancan juntas
+   salvo que la memoria alcance para las dos. Uno liviano se cuela solo si deja lugar para el
+   primero de la cola. boxd avisa `en cola, posicion N (motivo)` por stderr y el latido lo
+   muestra en `cola`. Pasados `--cola-max-min` (60) el gate queda rojo con causa `memoria` y un
+   diagnostico. Un boxd que muere esperando no deja ticket: se limpia por pid.
+4. **La caja sube a lo pedido** con `docker update` antes del gate y vuelve al techo de edicion
+   al terminar. El pico se mide cada 2 s del cgroup v2 de la caja (existe tambien bajo gVisor) y
+   el OOM se lee de `memory.events` (`oom_kill`).
+
+`presupuesto-mb` en 0 (el default) es la RAM fisica menos el margen; un valor fijo sigue
+valiendo como override y solo se usa para validar el perfil y como total en una maquina sin
+`/proc/meminfo` (la Mac). Sin `--docker` (la Mac, los tests) sigue la cuenta vieja por reservas.
+
+La foto del nodo sale en `boxd latido --json` (`datos.capacidad`) y en `lista --metricas`
+(`nodo.capacidad`). Si una caja espera en un nodo y otro nodo de la flota tiene mas de 1 GB mas
+libre, el panel de `boxctl` lo avisa. boxd no mueve una caja de nodo (el worktree, la imagen y la
+sesion del agente viven en el suyo): el trabajo nuevo se manda con `worker alta --nodo X`.
+
+## Fallo legible y reintento
+
+Un gate rojo deja en el estado del WI `fallo`: las ultimas 60 lineas de su salida sin
+credenciales, exit, duracion, pico de memoria, causa y un diagnostico de una linea en castellano.
+
+| Causa | Como se reconoce | Que hace boxd |
 |---|---|---|
-| Presupuesto de cajas | 12 GiB | 11 GiB |
-| Caja editando: `memory.high` / `memory.max` | 800 MB / 1,2 GB | igual |
-| Burst de una corrida, una a la vez | 5 GiB | 5 GiB |
+| `memoria` | `oom_kill` del cgroup subio, exit 137, "out of memory", heap de node | reintenta una vez con 1,5x de memoria (esperando en la cola si hace falta) |
+| `timeout` | exit 124 o el corte por plazo de boxd | reintenta una vez |
+| `red` | DNS, ECONNRESET, ETIMEDOUT, registro de paquetes inalcanzable | reintenta una vez |
+| `codigo` | tests rojos (jest, vitest, dotnet test, playwright, go test: se extraen los nombres), errores de compilacion o de lint | no reintenta: "Fallaron 3 tests: X, Y, Z" |
+| `credencial` | 401/403 de npm o git, "Authentication failed" | no reintenta |
+| `desconocida` | nada de lo anterior | no reintenta |
 
-Pasarse de `memory.high` frena el proceso y le hace soltar memoria; pasarse de `max` lo mata.
-boxd concede el burst solo si la suma de los `max` de las cajas vivas, con la de este WI al
-valor del burst, entra en el presupuesto; si no entra, `publicar` responde `presupuesto` y
-no corre nada. El burst se aplica con `docker update` sobre la caja viva (el kernel aplica el
-cgroup aunque el runtime sea gVisor); con docker no se puede escribir `memory.high`, asi que el
-informe lo marca como no aplicado. No se usa swap como colchon. Las cajas vivas para el
-presupuesto se leen de docker.
+El primer fallo de infraestructura y su reintento no suman a `fallosSeguidos`: publicar ve un
+solo resultado. Codigo, credencial, desconocida o un segundo fallo de infraestructura dejan
+`fallo.escalado = true` (no cambia la fase: el agente sigue iterando con `paso`). Cuando el gate
+pasa, `fallo` se borra. Un rojo que ya estaba en la base (`baseline`) no es un fallo.
+
+## Enfriar
+
+`boxd enfriar --aplicar` (timer cada 5 min) para el contenedor de una caja cuando, a la vez:
+no hay un gate de boxd (lock del WI, ticket corriendo o en cola), no hay procesos de trabajo en
+la caja (solo init/sleep), no hay procesos en el contenedor de los agentes (`contenedor-clon`)
+que nombren su worktree, la regla `EnfriarPermitido` lo deja (con la etapa recien observada en el worktree, no la
+guardada) (ni gates ni publicando, ni
+claude/codex/orcad vivos) y la ultima actividad (archivo tocado de la rama, fin de la ultima
+corrida, ultimo evento) tiene mas de `enfriar-min` minutos (30; 0 lo apaga). Si el agente de ese
+worktree se mide por debajo de 1% de CPU y tampoco escribio en ese plazo, cuenta como quieto. Si
+no se puede medir la CPU, no se enfria. El worktree queda y
+la RAM se libera. El estado dice `enfriada` y `enfriadaDesde`. `paso`, `preparar`, `publicar` y
+`retomar` la arrancan solos (y le reescriben el DNS); si el contenedor no existe, lo dicen.
+
+## Quemar
+
+Cuando una caja termina de verdad, en el nodo no queda nada de ella: el trabajo es remoto.
+`cerrar --docker --aplicar` confirma el merge en el tracker y quema; `quemar --wi ID` y
+`quemar --cerradas` lo hacen a mano, y sin `--aplicar` solo listan. Nada detecta solo que el PR
+de una caja `listo` se mergeo: alguien (o un timer futuro) corre `cerrar --salida ejecutar
+--docker --aplicar`; sin `--salida ejecutar` no se lee el tracker y `cerrar` responde `sin_pr`.
+
+Se borra: el contenedor `box-<id>` con sus volumenes anonimos, el worktree (`git worktree remove
+--force` como el dueño y despues el directorio entero, con `node_modules` y `.caja/`), la rama
+local en el clon y `_capturas/<id>` del workspace. Esa es la lista cerrada de restos fuera del
+worktree (`restosConocidos` en `quemar.go`): boxd no crea nada mas por WI afuera (sus reportes y
+evidencia van a `<worktree>/.caja/`). Cualquier otra entrada de la raiz del workspace con el id
+como palabra en el nombre (`descripcion-<id>.md`, `e2e-<id>`, `<repo>-<id>.bundle`) **no se
+borra**: sale en `restosNoReconocidos` para que una persona decida. Sin `WORKSPACE` en `box.env`
+(o con una `raiz-worktrees` que no sea `WORKSPACE/wt`) no se mira nada fuera del worktree. Si el worktree
+ya no estaba, igual se borra la rama del WI en `<workspace>/<tracker.repo>`, con la misma
+verificacion de publicada (`cerrar` anota el commit que confirmo el tracker). El estado queda
+como lapida: `id`, `fase`, `pr`, `quemada`, `quemadaTs` y un evento.
+
+No se borra nada (y queda `quemaBloqueada` con el motivo) si: falta la raiz de los worktrees
+(`raiz-worktrees`, o `WORKSPACE/wt` de `/etc/agent-box/box.env`), el worktree no es hijo directo
+de esa raiz, otro WI vivo usa el mismo worktree, hay archivos sin commitear, o el HEAD no esta
+publicado (no es el commit mergeado que confirmo el tracker, no esta en ninguna rama remota
+conocida y `ls-remote` no lo ve).
 
 ## Panel
 
@@ -167,10 +362,63 @@ que abre las sesiones (repo, rama, estado, terminales, seguimiento) y el directo
 de boxd (fase, etapa, repo, ultimo gate, lo que falta). `boxctl nodos` muestra la capacidad de
 cada nodo. Formato en [contrato.md](contrato.md).
 
+El panel ordena cada caja en una de cuatro columnas, y de cada una sale sola:
+
+| Columna | Entra | Sale |
+|---|---|---|
+| En la caja | `admitido`, `trabajando`, `frenado`, `escalado` | `publicar` verde |
+| Listas para QA | `listo` con PR abierto | el PR se mergea o se abandona |
+| Deploy | PR mergeado | sano en prod, o "archivar" |
+| Archivo | sano en prod, PR abandonado, o archivada a mano (solo en el panel) | "restaurar" |
+
+**Que hace ahora** (actividad), de mas a menos urgente: escalada o frenada; espera tu respuesta
+en Orca; corriendo un gate; procesando (CPU de la caja >= 15 %); editando (archivos tocados hace
+menos de 10 min); quieta; estancada (45 min sin archivos ni CPU); caja apagada (sin contenedor).
+
+**Veredicto de shipeo** de una caja lista: `shipear` solo si los cinco chips estan en verde.
+- Gates: la corrida de `publicar`, todos verdes. Un gate verde con exit distinto de cero (fallos
+  que ya estaban en la base) se muestra ambar.
+- E2E: el reporte `.caja/e2e.json` leido del worktree (jest, Playwright o el resumen `pasos`):
+  al menos uno pasa, ninguno falla, y no es anterior a la corrida de salida.
+- AC: los criterios del campo `AcceptanceCriteria` del WI, uno por `<li>` (o por linea),
+  numerados AC1..ACn si el texto no trae su id. Cubierto = un test e2e que paso cita ese id en
+  su titulo. Lo verifica el programa contra el reporte; no lo declara el agente.
+- Revision: veredicto aprobado sobre el mismo commit que tiene el PR (`lastMergeSourceCommit`).
+- PR: abierto, no borrador, sin pedido de cambios.
+
+Algo sin leer nunca cuenta como verde: queda `incompleta`.
+
+**Galeria de evidencias**: lo que la caja deja en `.caja/evidencia/` del worktree (imagenes,
+videos, trazas, texto), hasta dos niveles de carpetas. El id del criterio en el nombre
+(`AC2-reintentar.png`) la asocia al AC. Se lee por ssh de solo lectura, a demanda.
+Con `reglas.informe`, `publicar` escribe `.caja/informe.html`: un tablero de una pantalla
+(PRs a la izquierda, captura al centro, nota y gates a la derecha). El mismo `feature` junta
+varios work items; cada uno conserva su evidencia. Sin ese HTML de esta corrida el veredicto no es
+`shipear` y `boxctl aprobar` no vota. El archivo no aprueba el PR.
+
+**Seguidor de deploy** (`boxctl deploy`, y la columna Deploy del panel): por cada caja publicada
+con PR mergeado, en cada ambiente de `~/.config/agent-box/despliegue.json`
+([ejemplo](../config/despliegue.json.example)):
+
+1. imagen: el primer commit del repo de infra `Update <x> image to <ref>:<build>` posterior al
+   merge (a `qa`; para prod, al primer PR `qa -> main` completado despues). Es inferido por
+   orden temporal: el build no lleva el SHA. Sin imagen a los 20 minutos del merge, alerta
+   (el CI o el registro de imagenes).
+2. Argo: la app corre ese build o uno posterior, y el Deployment del servicio esta
+   Synced/Healthy. Dos builds conviviendo o un Deployment Degraded es alerta.
+3. Tarjeta: si el cambio esta sano en un ambiente y el campo de ambiente del WI dice uno
+   anterior, lo propone; con `boxctl deploy --aplicar` lo adelanta. Si la tarjeta dice un ambiente
+   al que el cambio no llego sano, avisa. El campo, el orden de sus valores y el valor de qa y de
+   prod se configuran por tipo de WI en `ambienteWI` de `despliegue.json`; sin esa clave la
+   tarjeta no se compara (el panel dice "ambiente sin configurar"). Nunca sincroniza Argo ni toca
+   el repo de infra.
+
 ## Lo que falta o no esta implementado
 
-- Leer los criterios de aceptacion del WI desde el tracker en `caja alta`, y fijar los viajes
-  del catalogo (`PinCatalogo` existe como funcion, no esta expuesta en el CLI).
+- Que `publicar` frene por un criterio sin test cuando el harness no prende `reglas.planE2E`
+  (con la regla lo exige; sin ella el panel lo muestra y el reloj no),
+  y fijar los viajes del catalogo (`PinCatalogo` existe como funcion, no esta expuesta en el CLI).
+- Probar que el build que corre contiene el merge con el SHA (hoy es inferido por orden temporal).
 - Enrutar automaticamente las sesiones que traen un WI hacia su caja (`orca-agent-shell` no lo
   hace: la caja de un WI se agrega a mano como un host SSH mas).
 - Imagen de la caja sin `gh` logueado ni sudo, y token de solo contents adentro.

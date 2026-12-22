@@ -241,14 +241,14 @@ func TestE2EViejoNoPublicaYElFrescoSi(t *testing.T) {
 	if err != nil || !inf.Publico || inf.Fase != Listo {
 		t.Fatalf("fresco %+v %v", inf, err)
 	}
-	if len(reg2.Llamadas) != 2 {
+	if len(reg2.Llamadas) != 4 {
 		t.Fatalf("llamadas %v", reg2.Llamadas)
 	}
-	disc := strings.Join(reg2.Llamadas[0], " ")
+	disc := strings.Join(reg2.Llamadas[3], " ")
 	if !strings.Contains(disc, "az boards work-item update") || strings.Contains(disc, "secret") {
 		t.Fatalf("comentario %s", disc)
 	}
-	pr := strings.Join(reg2.Llamadas[1], " ")
+	pr := strings.Join(reg2.Llamadas[2], " ")
 	if !strings.Contains(pr, "az repos pr create") || !strings.Contains(pr, "--target-branch main") || !strings.Contains(pr, "--work-items 123") {
 		t.Fatalf("pr %s", pr)
 	}
@@ -393,8 +393,12 @@ func TestPRQueFallaNoDejaElWIListo(t *testing.T) {
 	if err != nil || inf.Publico || inf.Codigo != "pr" || inf.Fase == Listo {
 		t.Fatalf("%+v", inf)
 	}
-	if len(reg.Llamadas) != 2 {
-		t.Fatalf("tendría que haber comentado y fallado el PR: %d", len(reg.Llamadas))
+	// push, buscar, abrir (falla). El comentario no sale: un reintento no lo duplica.
+	if len(reg.Llamadas) != 3 || strings.Contains(strings.Join(reg.Llamadas[2], " "), "work-item update") {
+		t.Fatalf("llamadas %v", reg.Llamadas)
+	}
+	if !strings.Contains(inf.Detalle, "pr rechazado") {
+		t.Fatalf("el error del proveedor tiene que verse: %q", inf.Detalle)
 	}
 }
 

@@ -20,6 +20,9 @@ const (
 	Listo      Fase = "listo"
 	Frenado    Fase = "frenado"
 	Escalado   Fase = "escalado"
+	// Cerrado: el PR de la rama se mergeo por fuera del reloj (push o PR a mano). No dice
+	// nada de los gates; solo saca al WI del trabajo en curso.
+	Cerrado Fase = "cerrado"
 )
 
 // Tope de publicar seguidos que fallan en el mismo gate.
@@ -33,6 +36,9 @@ type Gate struct {
 	Hard   bool   `json:"hard"`
 	// TimeoutSec en cero usa GateTimeoutDefault.
 	TimeoutSec int `json:"timeoutSec,omitempty"`
+	// MemMB es la memoria que pide el gate (memMb del harness). Sin ella, lo aprendido del
+	// pico de la última corrida verde, o el burst del nodo.
+	MemMB int `json:"memMb,omitempty"`
 }
 
 type Tracker struct {
@@ -55,25 +61,68 @@ type WI struct {
 	// Reglas del harness y la revisión vigente, si la hay.
 	Reglas    Reglas     `json:"reglas,omitempty"`
 	Veredicto *Veredicto `json:"veredicto,omitempty"`
+	// CargaRepo y CargaUS pisan el default de carga de boxd (repo: del harness; US: de boxd refinar).
+	CargaRepo *CargaOverride `json:"cargaRepo,omitempty"`
+	// Stack local declarado por el harness y la ruta del reporte resumen del gate de carga.
+	Stack        *StackCfg      `json:"stack,omitempty"`
+	CargaReporte string         `json:"cargaReporte,omitempty"`
+	CargaUS      *CargaOverride `json:"cargaUS,omitempty"`
+	// Ticket es el work item dado en el alta (número o "ninguno"). Vacío: ver NumeroTicket.
+	Ticket string `json:"ticket,omitempty"`
+	// Urgente: la caja va por el carril urgente (ver urgente.go).
+	Urgente *Urgente `json:"urgente,omitempty"`
 	// Titulo es el del work item. Con él se titula el PR.
 	Titulo string `json:"titulo,omitempty"`
+	// Feature junta varios WI en un solo informe: un stack de PRs de la misma
+	// entrega. Orden desempata (1, 2, 3). Vacío: el informe es de este WI solo.
+	Feature string `json:"feature,omitempty"`
+	Orden   int    `json:"orden,omitempty"`
 	// Rama es la rama real del worktree, leída al publicar. El PR sale de ahí.
-	Rama           string         `json:"rama,omitempty"`
-	PRTarget       string         `json:"prTarget,omitempty"`
-	BranchPrefix   string         `json:"branchPrefix,omitempty"`
-	PRTitlePrefix  string         `json:"prTitlePrefix,omitempty"`
-	Tracker        Tracker        `json:"tracker"`
-	Baseline       map[string]int `json:"baseline,omitempty"`
-	Viajes         []ViajePin     `json:"viajes,omitempty"`
-	Huecos         []string       `json:"huecos,omitempty"`
-	Esperando      []string       `json:"esperando,omitempty"`
-	FallosSeguidos int            `json:"fallosSeguidos"`
-	UltimoGate     string         `json:"ultimoGate,omitempty"`
-	UltimoPaso     string         `json:"ultimoPaso,omitempty"`
-	Actividad      *Actividad     `json:"actividad,omitempty"`
-	Corrida        *Corrida       `json:"corrida,omitempty"`
-	Eventos        []Evento       `json:"eventos,omitempty"`
-	Actualizado    string         `json:"actualizado"`
+	Rama          string         `json:"rama,omitempty"`
+	PRTarget      string         `json:"prTarget,omitempty"`
+	BranchPrefix  string         `json:"branchPrefix,omitempty"`
+	PRTitlePrefix string         `json:"prTitlePrefix,omitempty"`
+	Tracker       Tracker        `json:"tracker"`
+	Baseline      map[string]int `json:"baseline,omitempty"`
+	// BaseSHA es el commit del worktree en el alta. testsConCodigo lo mira cuando
+	// el diff contra prTarget está vacío: el cambio se commiteó en la rama destino.
+	BaseSHA        string     `json:"baseSha,omitempty"`
+	Viajes         []ViajePin `json:"viajes,omitempty"`
+	Huecos         []string   `json:"huecos,omitempty"`
+	Esperando      []string   `json:"esperando,omitempty"`
+	FallosSeguidos int        `json:"fallosSeguidos"`
+	UltimoGate     string     `json:"ultimoGate,omitempty"`
+	UltimoPaso     string     `json:"ultimoPaso,omitempty"`
+	// PR es la URL del pull request que dejo publicar; Comentado, el commit que ya se
+	// comento en el WI (un reintento sobre el mismo commit no vuelve a comentar).
+	PR        string `json:"pr,omitempty"`
+	Comentado string `json:"comentado,omitempty"`
+	// Adjuntado es el commit cuyo reporte e2e ya se subió al WI.
+	Adjuntado string `json:"adjuntado,omitempty"`
+	// Plan es el plan de e2e (un journey por AC) y su revisión; Historial, por AC, lo
+	// que boxd vio correr en cada paso. Los dos viven en el host, no en el worktree.
+	Plan        *Plan              `json:"plan,omitempty"`
+	Historial   map[string]*HistAC `json:"historial,omitempty"`
+	Actividad   *Actividad         `json:"actividad,omitempty"`
+	Corrida     *Corrida           `json:"corrida,omitempty"`
+	Eventos     []Evento           `json:"eventos,omitempty"`
+	Actualizado string             `json:"actualizado"`
+
+	// Lo que sigue es el contrato del latido para el plugin de avisos (docs/contrato.md).
+	// Fallo: el último gate rojo, legible. Se borra cuando ese gate pasa.
+	Fallo *Fallo `json:"fallo,omitempty"`
+	// Enfriada: la caja se paró por inactividad; el worktree queda y cualquier verbo la
+	// vuelve a arrancar.
+	Enfriada      bool   `json:"enfriada,omitempty"`
+	EnfriadaDesde string `json:"enfriadaDesde,omitempty"`
+	// Cola: el gate espera lugar en el nodo.
+	Cola *EnCola `json:"cola,omitempty"`
+	// HeadMergeado: el commit del PR mergeado que confirmó el tracker (lo anota cerrar).
+	HeadMergeado string `json:"headMergeado,omitempty"`
+	// Quemada: boxd borró todo lo de la caja en el nodo; este archivo es la lápida.
+	Quemada        bool          `json:"quemada,omitempty"`
+	QuemadaTS      string        `json:"quemadaTs,omitempty"`
+	QuemaBloqueada *BloqueoQuema `json:"quemaBloqueada,omitempty"`
 }
 
 type Store struct {
@@ -183,8 +232,8 @@ func Reabrir(s Store, id string, ahora time.Time) (WI, error) {
 	if err != nil {
 		return WI{}, err
 	}
-	if w.Fase != Listo {
-		return WI{}, &Error{Codigo: "no_listo", Mensaje: "solo se reabre un WI listo"}
+	if !Terminado(w.Fase) {
+		return WI{}, &Error{Codigo: "no_listo", Mensaje: "solo se reabre un WI listo o cerrado"}
 	}
 	w.ponerFase(Trabajando, ahora, "reabierto")
 	if err := s.Save(w); err != nil {

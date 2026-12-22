@@ -3,6 +3,7 @@ package reloj
 import (
 	"encoding/json"
 	"os"
+	"strings"
 )
 
 // configArchivo es el harness.config.json del repo. Se lee una vez, en el alta.
@@ -13,15 +14,25 @@ type configArchivo struct {
 		Hard bool   `json:"hard"`
 		// timeoutSec es opcional. Sin él vale GateTimeoutDefault.
 		TimeoutSec int `json:"timeoutSec"`
+		// memMb es opcional: la memoria que pide el gate. Sin él, lo aprendido o el burst.
+		MemMB int `json:"memMb"`
 	} `json:"gates"`
 	Setup  []string `json:"setup"`
 	Reglas Reglas   `json:"reglas"`
-	E2E    *struct {
+	// Carga.Defaults pisa los defaults de boxd (p95 < 1 s, 0% errores, 3 tenants x 100.000).
+	Carga *struct {
+		Defaults *CargaOverride `json:"defaults"`
+		Reporte  string         `json:"reporte"`
+	} `json:"carga"`
+	Stack *StackCfg `json:"stack"`
+	E2E   *struct {
 		Artifact string `json:"artifact"`
 	} `json:"e2e"`
 	PRTarget      string  `json:"prTarget"`
 	BranchPrefix  string  `json:"branchPrefix"`
 	PRTitlePrefix string  `json:"prTitlePrefix"`
+	Feature       string  `json:"feature"`
+	Orden         int     `json:"orden"`
 	Tracker       Tracker `json:"tracker"`
 }
 
@@ -41,10 +52,16 @@ func LeerConfig(path string) (WI, error) {
 		PRTarget:      c.PRTarget,
 		BranchPrefix:  c.BranchPrefix,
 		PRTitlePrefix: c.PRTitlePrefix,
+		Feature:       strings.TrimSpace(c.Feature),
+		Orden:         c.Orden,
 		Tracker:       c.Tracker,
 		Setup:         c.Setup,
 		Reglas:        c.Reglas,
 	}
+	if c.Carga != nil {
+		w.CargaRepo, w.CargaReporte = c.Carga.Defaults, c.Carga.Reporte
+	}
+	w.Stack = c.Stack
 	if c.E2E != nil {
 		w.E2E = c.E2E.Artifact
 	}
@@ -52,7 +69,10 @@ func LeerConfig(path string) (WI, error) {
 		if g.Name == "" || g.Cmd == "" {
 			return WI{}, &Error{Codigo: "gate_incompleto", Mensaje: "cada gate necesita name y cmd"}
 		}
-		w.Gates = append(w.Gates, Gate{Nombre: g.Name, Cmd: g.Cmd, Hard: g.Hard, TimeoutSec: g.TimeoutSec})
+		w.Gates = append(w.Gates, Gate{Nombre: g.Name, Cmd: g.Cmd, Hard: g.Hard, TimeoutSec: g.TimeoutSec, MemMB: g.MemMB})
+	}
+	if err := validarStack(w.Stack, w.Gates); err != nil {
+		return WI{}, err
 	}
 	return w, nil
 }

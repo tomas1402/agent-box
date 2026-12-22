@@ -86,7 +86,7 @@ func TestHuecoFrenaYLaPropuestaEnElCatalogoPublica(t *testing.T) {
 	inf, err = Publicar(context.Background(), st, "123", Opciones{
 		Aplicar: true, Perfil: PerfilPorDefecto(), Runner: run, Sonda: SondaVacia{}, Salida: reg,
 	})
-	if err != nil || !inf.Publico || len(reg.Llamadas) != 2 {
+	if err != nil || !inf.Publico || len(reg.Llamadas) != 4 { // push, buscar PR, abrir PR, comentar
 		t.Fatalf("con catalogo: %+v %v llamadas %d", inf, err, len(reg.Llamadas))
 	}
 }

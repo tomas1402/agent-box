@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +15,9 @@ import (
 // archivo vive en el host (600, root) y nunca se monta en la caja.
 type SalidaAz struct {
 	EnvFile string
+	// PushComo es el usuario que corre `git push`: vacío = el dueño del worktree; "actual" =
+	// el que corre boxd. Es el que tiene que tener la credencial de git del remoto.
+	PushComo string
 	// Exec se reemplaza en los tests. Devuelve stdout.
 	Exec func(ctx context.Context, env []string, argv []string) (string, error)
 }
@@ -49,12 +53,85 @@ func (s SalidaAz) correr(ctx context.Context, argv []string) (string, error) {
 	defer cancel()
 	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	c.Env = append(os.Environ(), env...)
+	var errb strings.Builder
+	c.Stderr = &errb
 	out, err := c.Output()
 	if err != nil {
-		// stderr de az puede traer la URL con el token: no se propaga.
-		return "", &Error{Codigo: "cli", Mensaje: argv[0] + " " + argv[1] + " " + argv[2] + " falló"}
+		return "", &Error{Codigo: "cli", Mensaje: nombreCmd(argv) + " falló: " + Saneado(errb.String())}
 	}
 	return string(out), nil
+}
+
+func nombreCmd(argv []string) string {
+	n := 4
+	if len(argv) < n {
+		n = len(argv)
+	}
+	return strings.Join(argv[:n], " ")
+}
+
+var (
+	reCredURL = regexp.MustCompile(`(?i)(https?://)[^/\s@]+@`)
+	reSecreto = regexp.MustCompile(`(?i)(token|pat|password|authorization|bearer|secret)(["']?\s*[:=]\s*["']?|\s+)\S+`)
+	reLargo   = regexp.MustCompile(`[A-Za-z0-9+/_\-]{40,}={0,2}`)
+	reJWT     = regexp.MustCompile(`eyJ[A-Za-z0-9_\-]+(\.[A-Za-z0-9_\-]+){1,2}`)
+)
+
+// Saneado deja del stderr de una CLI las ultimas lineas utiles, sin credenciales:
+// lo que una persona necesita para saber por que fallo, nada que sirva para entrar.
+func Saneado(stderr string) string {
+	var lineas []string
+	for _, l := range strings.Split(stderr, "\n") {
+		if t := strings.TrimSpace(l); t != "" {
+			lineas = append(lineas, t)
+		}
+	}
+	if len(lineas) > 3 {
+		lineas = lineas[len(lineas)-3:]
+	}
+	s := strings.Join(lineas, " | ")
+	s = reCredURL.ReplaceAllString(s, "${1}***@")
+	s = reJWT.ReplaceAllString(s, "***")
+	s = reSecreto.ReplaceAllString(s, "${1}=***")
+	s = reLargo.ReplaceAllString(s, "***")
+	if len(s) > 400 {
+		s = s[:400] + "…"
+	}
+	if s == "" {
+		return "sin detalle en stderr"
+	}
+	return s
+}
+
+// BuscarPR corre el listado de PR de la rama con las credenciales del supervisor.
+func (s SalidaAz) BuscarPR(ctx context.Context, argv []string) (string, error) {
+	return s.correr(ctx, argv)
+}
+
+// Empujar sube HEAD a la rama remota sin force. Corre como el dueño del worktree (su
+// credencial de git es la que vale para ese clon, igual que un push a mano), no como root.
+func (s SalidaAz) Empujar(ctx context.Context, worktree, rama string) error {
+	if s.Exec != nil {
+		_, err := s.Exec(ctx, nil, []string{"git", "-C", worktree, "push", "origin", "HEAD:refs/heads/" + rama})
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	argv := []string{"env", "GIT_TERMINAL_PROMPT=0", "git", "-c", "safe.directory=" + worktree, "-C", worktree,
+		"push", "--porcelain", "origin", "HEAD:refs/heads/" + rama}
+	prefijo, _ := prefijoPush(worktree, s.PushComo)
+	argv = append(append([]string(nil), prefijo...), argv...)
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	var errb strings.Builder
+	c.Stderr = &errb
+	if out, err := c.Output(); err != nil {
+		msj := Saneado(errb.String() + "\n" + string(out))
+		if strings.Contains(msj, "could not read Username") || strings.Contains(msj, "Authentication failed") {
+			msj = "el usuario del push no tiene credencial de git para este remoto (ver --push-como): " + msj
+		}
+		return &Error{Codigo: "cli", Mensaje: "git push falló (solo fast-forward): " + msj}
+	}
+	return nil
 }
 
 func (s SalidaAz) Comentar(ctx context.Context, argv []string) error {
@@ -68,3 +145,16 @@ func (s SalidaAz) AbrirPR(ctx context.Context, argv []string) (string, error) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func mensajeDe(err error) string {
+	if e, ok := err.(*Error); ok {
+		return e.Mensaje
+	}
+	return err.Error()
+}
+
+// Correr ejecuta un comando de la CLI con las credenciales del supervisor y
+// devuelve su stdout. Lo usa el adjunto, que necesita la url que devuelve la subida.
+func (s SalidaAz) Correr(ctx context.Context, argv []string) (string, error) {
+	return s.correr(ctx, argv)
+}

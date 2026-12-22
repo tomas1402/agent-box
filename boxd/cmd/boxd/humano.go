@@ -17,7 +17,15 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 	if inf, si := d["informe"].(map[string]any); si {
 		d = inf
 	}
+	if pre, si := d["preflight"].(map[string]any); si && op != "latido" {
+		d = pre
+	}
 	switch {
+	case d["chequeos"] != nil:
+		chequeos(w, d["chequeos"].([]any))
+		if ok {
+			fmt.Fprintf(w, "%s: ok\n", op)
+		}
 	case d["wi"] != nil && d["memoria"] != nil: // un informe: publicar, paso, preparar
 		informe(w, op, d)
 	case d["cajas"] != nil:
@@ -108,7 +116,7 @@ func informe(w io.Writer, op string, d map[string]any) {
 			fmt.Fprintln(w, "\npublicado: los gates dieron cero y el work item quedó listo. El harness no tiene tracker, así que no se abrió PR ni se comentó nada.")
 		}
 	case codigo == "ensayo_verde":
-		fmt.Fprintln(w, "\nensayo_verde: los gates dieron cero. No se escribió nada; con --salida ejecutar se publica de verdad.")
+		fmt.Fprintln(w, "\nensayo_verde: los gates dieron cero. No se escribió en el tracker. Si la regla informe está prendida, el HTML quedó en .caja/informe.html. Con --salida ejecutar se publica de verdad.")
 	case codigo == "seco":
 		fmt.Fprintln(w, "\nsin --aplicar: estos son los gates que correría.")
 	case codigo != "":
@@ -167,5 +175,20 @@ func tabla(w io.Writer, cajas []any) {
 			ram = "-"
 		}
 		fmt.Fprintf(w, "%-10v %-11v %-12s %-12s %s\n", c["id"], c["fase"], etapa, ram, detalle)
+	}
+}
+
+func chequeos(w io.Writer, cs []any) {
+	for _, x := range cs {
+		c, _ := x.(map[string]any)
+		marca := "ok  "
+		if c["ok"] != true {
+			marca = "MAL "
+		}
+		fmt.Fprintf(w, "%s %-8v %v", marca, c["nombre"], c["como"])
+		if c["ok"] != true {
+			fmt.Fprintf(w, ": %v", c["codigo"])
+		}
+		fmt.Fprintln(w)
 	}
 }

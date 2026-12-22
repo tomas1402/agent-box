@@ -45,10 +45,14 @@
   },
   "reglas": {
     "testsConCodigo": true,
-    "veredicto": true
+    "veredicto": true,
+    "planE2E": true,
+    "informe": true
   },
   "prTarget": "main",
   "branchPrefix": "feature/",
+  "feature": "nombre-de-la-entrega",
+  "orden": 1,
   "prTitlePrefix": "",
   "tracker": {
     "provider": "github",

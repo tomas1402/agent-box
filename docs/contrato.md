@@ -47,11 +47,14 @@ Orca (`salteados[].motivo = gestionado-por-orca`) para no desincronizarlo.
 | `mantenimiento` | si | `discoPct, podables, cajasHuerfanas[{nombre, hace}]` | |
 | `logs [-n N]` | no | `lineas[]` (objetos de la bitacora) | |
 | `firewall estado\|aplicar\|confirmar\|quitar\|verificar\|refrescar [--deadman S]` | si (menos estado/verificar) | `accion, salida[]` | `dependencia_faltante`, `error_interno` (verificacion fallida) |
-| `gc [--alcance memoria\|procesos\|disco\|todo] [--aplicar]` | con `--aplicar` | `alcance, aplicado, procesos?{memPct, alerta, acciones[{tipo: huerfano\|suite-tiempo\|suite-ram\|memoria-alta, pid, pids[], comm, args, rssMb, edadMin, motivo}]}, tmp?[], caches?[], worktrees?{podables, podados, salteados}` | |
+| `gc [--alcance memoria\|procesos\|disco\|todo] [--aplicar]` | con `--aplicar` | `alcance, aplicado, procesos?{memPct, alerta, acciones[{tipo: huerfano\|suite-tiempo\|suite-ram\|memoria-alta, pid, pids[], comm, args, rssMb, edadMin, motivo}]}, tmp?[], caches?[], adelgazados?{dias, aplicado, mb, recientes, ocupados[], fallos[{path, motivo}], worktrees[{path, mb, quietoDias, dirs}]}, worktrees?{podables, podados, salteados, fallos}` | |
+| `adelgazar [--dias N] [--aplicar] [--raiz DIR ...]` | con `--aplicar` | lo mismo que `gc.adelgazados` | Con `--raiz` corre en esta maquina, sin ser nodo |
 | `salvar [--aplicar]` | con `--aplicar` | `aplicado, ts, salvados[{path, rama, ref, commit?, pusheado, errorPush?}], fallos[], limpios` | |
 | `nodos` | no | `nodos[{nombre, habilitado, orcaEnvironment, alcanzable, estado \| error}]` | `config_invalida` (falta nodos.json) |
 | `worker lista` | no | `workers[{nodo, id, path, rama, repo, nombre, estado, host, terminales, actividad, seguimiento, agentes[]}]` | `dependencia_faltante` (sin orca) |
-| `panel [--servir] [--puerto 4319] [--estado-dir DIR]` | no | `ts, sesiones[] (con terminal), abiertos[] (sin terminal), reloj[{id, fase, etapa, detalle, desde, ultimoCambio, archivos{codigo,tests,e2e,docs}, corrida{tipo, codigo, inicio, ms, gates[{nombre, verde, ms}]} \| null, fallosSeguidos, repo, ultimoGate, esperando[], huecos[], sesion?}], avisos[]`. Cada fila de sesión: `repo, nombre, rama, estado, host, terminales, actividad, seguimiento, caja{wi, fase, etapa} \| null` (se junta con el reloj por el path del worktree). `etapa` = `sin-cambios \| codigo \| tests \| e2e \| docs \| gates \| publicando \| inactiva`; la escribe boxd, no el agente. Además `cajas[]` (el estado completo de boxd por caja, de la Mac y de cada nodo, con `nodo`, `titulo`, `rama`, `eventos[]` y `metricas{viva, memMb, techoMb, cpuPct}`) y `nodos[{nombre, alcanzable, vivas, techosMb, presupuestoMb, error?}]`. Los nodos se leen por ssh en un hilo de fondo (cada 15 s): el panel no espera a ninguno | |
+| `panel [--servir] [--puerto 4319] [--estado-dir DIR]` | no | `ts, sesiones[] (con terminal), abiertos[] (sin terminal), reloj[{id, fase, etapa, detalle, desde, ultimoCambio, archivos{codigo,tests,e2e,docs}, corrida{tipo, codigo, inicio, ms, gates[{nombre, verde, ms}]} \| null, fallosSeguidos, repo, ultimoGate, esperando[], huecos[], sesion?}], avisos[]`. Cada fila de sesión: `repo, nombre, rama, estado, host, terminales, actividad, seguimiento, caja{wi, fase, etapa} \| null` (se junta con el reloj por el path del worktree). `etapa` = `sin-cambios \| codigo \| tests \| e2e \| docs \| gates \| publicando \| inactiva`; la escribe boxd, no el agente. Además `cajas[]` (el estado completo de boxd por caja, de la Mac y de cada nodo, con `nodo`, `titulo`, `rama`, `eventos[]` y `metricas{viva, memMb, techoMb, cpuPct}`) y `nodos[{nombre, alcanzable, vivas, techosMb, presupuestoMb, error?}]`. Los nodos se leen por ssh en un hilo de fondo (cada 15 s): el panel no espera a ninguno. Además `prs[{provider, orgUrl, project, repo, ok (true \| false \| null mientras lee), error, prs[{id, titulo, url, origen, destino, borrador, aprobaciones, pidenCambios, estado (esperando \| aprobado \| cambios \| borrador), wi[]}]}]`: los PR abiertos de cada repo que aparece en los trackers, leídos con `az repos pr list` / `gh pr list` en un hilo de fondo (cada 60 s, solo lectura). Cada caja suma `pr{id, url, estado} \| null` y `prEstado` (`abierto \| cerrado \| desconocido`), juntados por rama == rama origen | |
+| `aprobar --wi ID [--wi ID...] \| --shipeables [--aplicar]` | con `--aplicar` | `aplicar, resultado[{wi, titulo, veredicto, ok, aplicado, comando? \| pr? \| error?}]`. Vota aprobado en el PR (con `az` o `gh` de esta maquina) solo si el veredicto de shipeo lo permite; no mergea. Cada voto queda en `~/.local/share/agent-box/aprobaciones.jsonl` | `operacion_invalida` (ninguna caja por aprobar coincide) |
+| `deploy [--seguir [--cada S] [--notificar]] [--aplicar]` | con `--aplicar` | `aplicar, cajas[{wi, titulo, etapa, tono, texto, tarjeta{campo, valor, estado, aviso?, sinConfigurar?}, propuesta{campo, de, a} \| null, shipeo, mover?}], movidas[], argo[]`. Sigue cada caja publicada: PR, imagen en el repo de infra, app de Argo y el ambiente de la tarjeta (`despliegue.json`). Con `--aplicar` adelanta el ambiente de la tarjeta | |
 | `worker alta --repo R --rama B [--wi ID] [--base origin/main] [--aplicar]` (`--nodo auto\|X`) | con `--aplicar` | `nodo, environment, repo, rama, base, wi, capacidad, aplicado, worktree?{id, path, rama}` | `capacidad_insuficiente`, `repo_no_registrado`, `nodo_inalcanzable` |
 | `worker baja --worktree ID\|PATH --nodo X [--aplicar] [--forzar]` | con `--aplicar` | `nodo, worktree, balde, aplicado` | `worker_no_existe`, `worker_activo`, `worker_sucio` |
 
@@ -102,9 +105,82 @@ tope es invalido.
   su subarbol) si pasa `SUITE_MAX_MIN` o si el RSS del subarbol pasa `SUITE_MAX_GB`.
 - **Memoria**: al `MEM_ALERTA_PCT` de la caja, alerta (journal, bitacora, `ALERTA_CMD`); al `MEM_CORTE_PCT`,
   corta la suite viva mas grande (una por pasada del vigia, cada 30 s).
+- **Adelgazar**: en los worktrees quietos (nunca en el clon principal) borra lo que se regenera (`node_modules`, `bin`/`obj` al lado de un
+  proyecto .NET, `dist`, `build`, `.next`, caches de paquetes de `.caja/`). Un worktree quieto pesa ~1 GB y casi
+  todo es eso, asi que libera sin pedir que el trabajo este publicado. Exige que git lo ignore y que no haya
+  nada versionado adentro. Quieto = `GC_CACHE_DIAS` sin mover HEAD, tocar archivos ni instalar; con el disco en
+  `GC_DISCO_PCT` (80) o mas, un dia. No toca un worktree con un proceso adentro, montado en un contenedor que
+  corre, o que presta sus dependencias por symlink; si no puede saber que esta en uso, no borra. Deja
+  `.caja/adelgazado`: boxd pide `preparar` (`sin_dependencias`) antes del proximo gate.
+- Un worktree que no se puede podar queda en `fallos` y la limpieza sigue con el resto.
 - Matar = `kill -TERM` al subarbol, 5 s, `kill -KILL`. Cada kill queda en la bitacora; en dry-run, el plan.
 - **salvar**: por cada worktree sucio arma un commit con un index temporal (`read-tree HEAD` + `add -A` +
   `write-tree` + `commit-tree -p HEAD`), sin mover HEAD ni tocar el index o los archivos del agente, lo deja en
   `refs/wip/<rama>/<ts>` y lo pushea a ese mismo ref desde adentro de la caja (ahi estan las credenciales).
   El ref lleva timestamp para no necesitar nunca force. Con la caja caida queda el ref local, que vive en el
   bind-mount y sobrevive al reinicio. Recuperar: `git checkout -b rescate refs/wip/<rama>/<ts>`.
+
+## Contrato del latido de `boxd` (lo consume el plugin de avisos)
+
+`sudo boxd --json latido` en un nodo (sin `--wi`) devuelve el sobre de siempre
+(`{"contrato": 1, "ok": true, "operacion": "latido", "datos": {...}}`). Mismas reglas de
+estabilidad que arriba: los campos de esta seccion se **agregan**, ninguno existente cambia, y
+todos los nuevos son `omitempty` (si no estan, no hay nada que avisar). `boxd --json version`
+trae `capacidades` (`["preflight","fallo","capacidad","cola","enfriar","quemar"]`): un binario
+viejo no la tiene y el consumidor puede degradar sin adivinar.
+
+```json
+{"contrato": 1, "ok": true, "operacion": "latido", "datos": {
+  "preflight": { "...": "como antes (ultimo preflight del nodo)" },
+  "capacidad": {"memTotalMb": 15939, "memDisponibleMb": 9693, "reservadoMb": 1800,
+                "gatesCorriendo": 1, "cola": 1,
+                "libresMb": 6869, "margenMb": 1024, "slots": 6, "fuente": "meminfo"},
+  "cajas": [{
+    "id": "12399", "fase": "trabajando", "worktree": "...", "actividad": {"...": "como antes"},
+    "fallo": {"gate": "test", "corrida": "publicar", "causa": "memoria",
+              "diagnostico": "Se quedó sin memoria dos veces: el gate pide 7,5 GB y el nodo tiene 4,1 libres",
+              "salida": "<= 60 lineas, credenciales tapadas", "exit": 137, "duracionMs": 412000,
+              "picoMb": 5120, "ts": "2026-11-19T20:10:00-03:00", "reintentos": 1,
+              "pedidoMb": 7680, "tests": ["Suite › test"], "escalado": true},
+    "enfriada": true, "enfriadaDesde": "2026-11-19T19:40:00-03:00",
+    "cola": {"posicion": 2, "motivo": "memoria: pide 4,9 GB y hay 2,0 GB libres",
+             "desde": "2026-11-19T20:12:00-03:00", "gate": "test"},
+    "quemada": true, "quemadaTs": "2026-11-19T21:00:00-03:00",
+    "quemaBloqueada": {"codigo": "cambios_sin_publicar", "motivo": "hay 2 archivos sin commitear ...",
+                       "ts": "2026-11-19T21:00:00-03:00"}
+  }]
+}}
+```
+
+| Campo | Tipo | Significado |
+|---|---|---|
+| `datos.capacidad.memTotalMb` | int | RAM fisica del host (`MemTotal`). En una maquina sin `/proc/meminfo`, el `presupuesto-mb`. |
+| `datos.capacidad.memDisponibleMb` | int | `MemAvailable` del host ahora. |
+| `datos.capacidad.reservadoMb` | int | Lo que los gates que corren pidieron y todavia no usan. |
+| `datos.capacidad.gatesCorriendo` | int | Gates admitidos ahora en el nodo. |
+| `datos.capacidad.cola` | int | Gates esperando lugar en el nodo. |
+| `datos.capacidad.libresMb`, `margenMb`, `slots`, `fuente` | int, int, int, string | Lo que un gate nuevo puede pedir ya (`disponible - margen - reservado`), el margen, el tope de gates a la vez y de donde sale la memoria (`meminfo` o `presupuesto`). |
+| `cajas[].fallo` | objeto o ausente | El ultimo gate rojo de la caja. Se borra cuando ese gate pasa. |
+| `fallo.gate` | string | Nombre del gate (`setup:N` para el setup de `preparar`). |
+| `fallo.causa` | string | `memoria`, `red`, `timeout`, `credencial`, `codigo` o `desconocida`. |
+| `fallo.diagnostico` | string | Una linea en castellano para una persona. |
+| `fallo.salida` | string | Ultimas 60 lineas de la salida, con credenciales tapadas (URL con usuario, JWT, `clave=valor`, `Bearer`, cadenas largas sin `/`). |
+| `fallo.exit` | int | Exit del ultimo intento (-1 si no se pudo correr; 1 si no hubo memoria en la cola). |
+| `fallo.duracionMs`, `fallo.picoMb` | int | Duracion del ultimo intento y pico de memoria de la caja sin la cache de archivos inactiva (`picoMb` ausente si no se pudo medir). |
+| `fallo.corrida` | string | `paso`, `publicar` o `preparar`. Un rojo de `paso` puede ser buscado (rojo antes de verde por AC): para avisar, mirar sobre todo `publicar` y `preparar`, o un `paso` con causa de infraestructura. |
+| `fallo.ts` | string RFC 3339 | Cuando se cerro el fallo. |
+| `fallo.reintentos` | int | 0 o 1: cuantas veces boxd lo volvio a correr solo. |
+| `fallo.pedidoMb`, `fallo.tests` | int, string[] | Memoria que se le dio al gate; tests rojos si la salida es de jest, vitest, dotnet test, playwright o go test. |
+| `fallo.escalado` | bool | No se arregla solo: codigo, credencial, desconocida, o infraestructura dos veces. **Es la señal para avisar.** No cambia `fase`. |
+| `cajas[].enfriada`, `enfriadaDesde` | bool, string | La caja se paro por inactividad; el worktree sigue. Cualquier verbo la arranca. |
+| `cajas[].cola` | objeto o ausente | El gate de la caja espera lugar: `posicion` (1 = la proxima), `motivo` (`memoria: ...`, `cpu: ...`, `turno: ...`), `desde`, `gate`. Se lee de los tickets vivos, no del archivo. |
+| `cajas[].quemada`, `quemadaTs` | bool, string | La caja se quemo: este WI es una lapida (`id`, `fase`, `pr`, eventos) y en el nodo no queda nada de el. |
+| `cajas[].quemaBloqueada` | objeto o ausente | Una caja cerrada que no se quemo porque hay algo sin publicar: `codigo` (`cambios_sin_publicar`, `rama_sin_publicar`, `git`), `motivo`, `ts`. Hay que avisar: es trabajo que solo existe en el nodo. |
+
+`boxd --json quemar` (ensayo o `--aplicar`) devuelve el plan: `contenedor`, `worktree`, `clon`,
+`rama`, `restos` (lo que borra: hoy solo `_capturas/<id>`), `restosNoReconocidos` (entradas del
+workspace con el id en el nombre que boxd no creo: **nunca se borran**, se listan para que una
+persona decida), `verificado`, `bloqueo`, `aplicado`, `errores`.
+
+Lo mismo sale por caja en `boxd --json latido --wi ID` (el WI directo en `datos`) y en
+`lista` (`capacidad` en `datos.nodo` con `--metricas`).

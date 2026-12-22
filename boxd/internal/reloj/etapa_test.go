@@ -3,6 +3,7 @@ package reloj
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,6 +30,9 @@ func TestClasificarSeparaCodigoTestsE2EYDocs(t *testing.T) {
 		"docs/plan.md":                                EtapaDocs,
 		"README.md":                                   EtapaDocs,
 		"package.json":                                EtapaCodigo,
+		"test.js":                                     EtapaTests,
+		"e2e.js":                                      EtapaE2E,
+		"contest.js":                                  EtapaCodigo,
 	}
 	for ruta, quiero := range casos {
 		if got := Clasificar(ruta); got != quiero {
@@ -384,5 +388,127 @@ func TestReglasFrenanAntesDeLosGates(t *testing.T) {
 	}
 	if _, err := AnotarVeredicto(ctx, st, conTests, "123", true, "", "", time.Now()); err == nil {
 		t.Fatal("un veredicto sin autor no vale")
+	}
+}
+
+func TestDockerRunNoPasaDNSPorFlag(t *testing.T) {
+	s, _ := PlanCaja("77", "/w/us-77", PerfilPorDefecto())
+	s.Imagen, s.Red, s.DNS = "img:1", "agent-box-net", []string{"1.1.1.1"}
+	if args := strings.Join(ArgsDockerRun(s), " "); strings.Contains(args, "--dns") {
+		t.Fatalf("--dns no arregla nada bajo gVisor; se escribe el resolv.conf: %s", args)
+	}
+}
+
+func TestArgsResolvConfEscribeLosServidoresComoRoot(t *testing.T) {
+	got, err := ArgsResolvConf("box-77", []string{"1.1.1.1", "9.9.9.9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quiero := []string{"exec", "-u", "root", "box-77", "sh", "-c", "printf '%s' 'nameserver 1.1.1.1\nnameserver 9.9.9.9\n' > /etc/resolv.conf"}
+	if strings.Join(got, "|") != strings.Join(quiero, "|") {
+		t.Fatalf("%q", got)
+	}
+	if got, err := ArgsResolvConf("box-77", nil); got != nil || err != nil {
+		t.Fatalf("sin dns no se hace nada: %v %v", got, err)
+	}
+	if _, err := ArgsResolvConf("box-77", []string{"1.1.1.1'; rm -rf /; '"}); err == nil {
+		t.Fatal("algo que no es una IP tiene que rechazarse")
+	}
+}
+
+// dockerFalso es un script que anota sus argumentos y contesta a `inspect` con un estado.
+func dockerFalso(t *testing.T, estado string) (Docker, string) {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "log")
+	bin := filepath.Join(dir, "docker")
+	script := "#!/bin/sh\necho \"$*\" >> " + log + "\n[ \"$1\" = inspect ] && echo " + estado + "\nexit 0\n"
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return Docker{Bin: bin}, log
+}
+
+func TestCrearAplicaElDNSAlCrearYAlArrancarUnaExistente(t *testing.T) {
+	casos := map[string]struct {
+		verbo string
+		dns   bool
+	}{
+		"":        {"run", true},
+		"exited":  {"start", true},
+		"running": {"", false},
+	}
+	for estado, c := range casos {
+		d, log := dockerFalso(t, estado)
+		s, _ := PlanCaja("77", "/w/us-77", PerfilPorDefecto())
+		s.Imagen, s.Red, s.DNS = "img:1", "agent-box-net", []string{"1.1.1.1"}
+		if err := d.Crear(context.Background(), s); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := os.ReadFile(log)
+		txt := string(b)
+		if c.verbo != "" && !strings.Contains(txt, c.verbo+" ") {
+			t.Errorf("%q: falta %s en %s", estado, c.verbo, txt)
+		}
+		if got := strings.Contains(txt, "/etc/resolv.conf"); got != c.dns {
+			t.Errorf("%q: resolv.conf aplicado=%v, quería %v: %s", estado, got, c.dns, txt)
+		}
+	}
+	// Sin la opción, el comportamiento no cambia.
+	d, log := dockerFalso(t, "")
+	s, _ := PlanCaja("78", "/w/us-78", PerfilPorDefecto())
+	s.Imagen = "img:1"
+	if err := d.Crear(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(log); strings.Contains(string(b), "resolv.conf") {
+		t.Fatalf("sin dns no se escribe nada: %s", b)
+	}
+}
+
+func TestComandoGitFijaSafeDirectorySoloParaElWorktree(t *testing.T) {
+	args := comandoGit(context.Background(), "/home/agent/ws/x", "status").Args
+	got := strings.Join(args[1:], " ")
+	if got != "-c safe.directory=/home/agent/ws/x -C /home/agent/ws/x status" {
+		t.Fatal(got)
+	}
+}
+
+func git(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	c := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	c.Env = append(os.Environ(), "GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+	if out, err := c.CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+func TestDirComun(t *testing.T) {
+	raiz, _ := filepath.EvalSymlinks(t.TempDir())
+	clon := filepath.Join(raiz, "clon")
+	if err := os.Mkdir(clon, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	git(t, clon, "init", "-q")
+	git(t, clon, "commit", "-q", "--allow-empty", "-m", "x")
+	wt := filepath.Join(raiz, "wt")
+	git(t, clon, "worktree", "add", "-q", "-b", "rama", wt)
+	g := GitCLI{}
+	if d, err := g.DirComun(context.Background(), wt); err != nil || d != filepath.Join(clon, ".git") {
+		t.Fatalf("enlazado: %q %v", d, err)
+	}
+	if d, err := g.DirComun(context.Background(), clon); err != nil || d != "" {
+		t.Fatalf("clon normal no monta nada: %q %v", d, err)
+	}
+	// Enlazado con el clon roto: git no puede resolverlo y el alta tiene que fallar.
+	roto := filepath.Join(raiz, "roto")
+	_ = os.Mkdir(roto, 0o755)
+	_ = os.WriteFile(filepath.Join(roto, ".git"), []byte("gitdir: "+raiz+"/no-existe/.git/worktrees/x\n"), 0o644)
+	if d, err := g.DirComun(context.Background(), roto); err == nil || d != "" {
+		t.Fatalf("enlazado sin resolver tiene que fallar: %q %v", d, err)
+	}
+	// Directorio que no es un repo: no hay nada que montar ni de qué quejarse.
+	if d, err := g.DirComun(context.Background(), t.TempDir()); err != nil || d != "" {
+		t.Fatalf("%q %v", d, err)
 	}
 }

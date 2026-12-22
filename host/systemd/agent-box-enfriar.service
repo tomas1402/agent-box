@@ -1,0 +1,7 @@
+[Unit]
+Description=Enfria las cajas de WI sin actividad real (boxd enfriar): para el contenedor, el worktree queda
+
+[Service]
+Type=oneshot
+# Las opciones (docker, estado-dir, contenedor-clon, enfriar-min) salen de /etc/agent-box/boxd.conf.
+ExecStart=/usr/local/bin/boxd --json enfriar --aplicar

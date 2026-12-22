@@ -53,10 +53,18 @@ class GateLock(unittest.TestCase):
                 self.assertEqual(self.slots(mem, ag), esperado)
 
     def test_admision_por_ram_libre_real(self):
-        # techo 3 (64 GB), pero solo 9 GB libres: (9 - 1) / 4 = 2 suites
-        self.assertEqual(self.slots(64, 0, disponible_gb=9), 2)
-        # sin RAM libre igual entra una (la primera nunca se queda esperando)
-        self.assertEqual(self.slots(64, 0, disponible_gb=0.5), 1)
+        # 20 GB libres de 64 = 69% usado, bajo el aviso. (20 - 1) / 4 = 4, techo 3.
+        self.assertEqual(self.slots(64, 0, disponible_gb=20), 3)
+        # sin RAM libre pero bajo el 80% (12 GB, 3 libres = 75%): entra una, para no morir de hambre
+        self.assertEqual(self.slots(12, 0, disponible_gb=3), 1)
+
+    def test_al_ochenta_no_entra_ninguna_suite_nueva(self):
+        env = self.entorno(12, 0, disponible_gb=2)  # 10/12 = 83%
+        env["GATE_LOCK_TIMEOUT"] = "1"
+        r = subprocess.run([GL, self.grupo, "auto", "--", "true"], capture_output=True, text=True,
+                           env=env, timeout=15)
+        self.assertEqual(r.returncode, 75, r.stderr)
+        self.assertIn("ninguna suite nueva entra", r.stderr)
 
     def test_el_tope_numerico_acota(self):
         self.assertEqual(self.slots(64, 0, "1"), 1)

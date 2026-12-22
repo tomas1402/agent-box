@@ -148,6 +148,8 @@ func armarDiscusion(ctx context.Context, w WI, inf Informe, opt Opciones) string
 		}
 	}
 
+	b.WriteString(tablaPorAC(w, estadoPorAC(resultadosDe(inf.E2ERuta))))
+
 	b.WriteString("<p><b>Gates corridos por el reloj, fuera de la sesión del agente</b></p><ul>")
 	for _, g := range inf.Gates {
 		fmt.Fprintf(&b, "<li>%s: ", html.EscapeString(g.Nombre))
@@ -204,6 +206,9 @@ func Comentar(ctx context.Context, st Store, id string, inf Informe, opt Opcione
 	prov, ok := ProveedorDe(w.Tracker)
 	if !ok {
 		return txt, &Error{Codigo: "tracker_desconocido", Mensaje: w.Tracker.Provider}
+	}
+	if w.NumeroTicket() == "" {
+		return txt, &Error{Codigo: "sin_ticket", Mensaje: "la caja " + w.ID + " no tiene work item: no hay dónde comentar"}
 	}
 	return txt, opt.Salida.Comentar(ctx, prov.Comentario(w, txt))
 }
