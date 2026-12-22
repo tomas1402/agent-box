@@ -13,7 +13,7 @@ import (
 
 // capacidades dice qué entiende este binario, para que el plugin de avisos y los
 // scripts de deploy sepan si ya corre la versión con los campos nuevos del latido.
-var capacidades = []string{"preflight", "fallo", "capacidad", "cola", "enfriar", "quemar"}
+var capacidades = []string{"preflight", "fallo", "capacidad", "cola", "enfriar", "quemar", "harness", "quieta"}
 
 // rutaMeminfo y rutaBoxEnv se cambian en los tests.
 var (
@@ -65,6 +65,42 @@ func conCola(n *reloj.Nodo, cajas []reloj.WI) []reloj.WI {
 		cajas[i].Cola = n.PosicionEnCola(cajas[i].ID)
 	}
 	return cajas
+}
+
+// QuietaDiasPorDefecto: desde cuántos días sin actividad `lista` marca una caja como quieta.
+const QuietaDiasPorDefecto = 7
+
+// conQuietas marca las cajas sin actividad real hace dias días o más. Solo informa.
+func conQuietas(cajas []reloj.WI, dias int, ahora time.Time) []reloj.WI {
+	if dias <= 0 {
+		return cajas
+	}
+	for i := range cajas {
+		if d := reloj.DiasQuieta(cajas[i], ahora); d >= dias {
+			cajas[i].QuietaDias = d
+		}
+	}
+	return cajas
+}
+
+// verboHarness lleva a una caja viva un cambio de cmd o memMb del harness. Sin --aplicar
+// muestra la diferencia.
+func verboHarness(st reloj.Store, aplicar bool, args []string, stdout, stderr io.Writer, jsonOut bool) int {
+	sub := flag.NewFlagSet("harness", flag.ContinueOnError)
+	sub.SetOutput(stderr)
+	wi := sub.String("wi", "", "")
+	cfg := sub.String("config", "", "el harness nuevo, fuera del worktree")
+	if err := sub.Parse(args); err != nil {
+		return 2
+	}
+	if *wi == "" || *cfg == "" {
+		return escribir(stdout, jsonOut, "harness", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "harness --wi ID --config harness.json"})
+	}
+	r, err := reloj.AplicarHarness(st, *wi, *cfg, aplicar, time.Now())
+	if err != nil {
+		return escribir(stdout, jsonOut, "harness", false, nil, err)
+	}
+	return escribir(stdout, jsonOut, "harness", true, r, nil)
 }
 
 func verboRetomar(ctx context.Context, st reloj.Store, dk reloj.Docker, conDocker bool, dns []string, args []string, stdout, stderr io.Writer, jsonOut bool) int {

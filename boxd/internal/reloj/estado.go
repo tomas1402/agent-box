@@ -119,12 +119,17 @@ type WI struct {
 	Adjuntado string `json:"adjuntado,omitempty"`
 	// Plan es el plan de e2e (un journey por AC) y su revisión; Historial, por AC, lo
 	// que boxd vio correr en cada paso. Los dos viven en el host, no en el worktree.
-	Plan        *Plan              `json:"plan,omitempty"`
-	Historial   map[string]*HistAC `json:"historial,omitempty"`
-	Actividad   *Actividad         `json:"actividad,omitempty"`
-	Corrida     *Corrida           `json:"corrida,omitempty"`
-	Eventos     []Evento           `json:"eventos,omitempty"`
-	Actualizado string             `json:"actualizado"`
+	Plan      *Plan              `json:"plan,omitempty"`
+	Historial map[string]*HistAC `json:"historial,omitempty"`
+	Actividad *Actividad         `json:"actividad,omitempty"`
+	Corrida   *Corrida           `json:"corrida,omitempty"`
+	Eventos   []Evento           `json:"eventos,omitempty"`
+	// Abierta es la primera vez que el reloj tocó este WI. No se recorta con el anillo.
+	Abierta string `json:"abierta,omitempty"`
+	// Sesiones son los tramos de trabajo, partidos por un silencio de HuecoSesion.
+	// El anillo de eventos se recorta; esto no.
+	Sesiones    []Sesion `json:"sesiones,omitempty"`
+	Actualizado string   `json:"actualizado"`
 
 	// Lo que sigue es el contrato del latido para el plugin de avisos (docs/contrato.md).
 	// Fallo: el último gate rojo, legible. Se borra cuando ese gate pasa.
@@ -141,6 +146,9 @@ type WI struct {
 	Quemada        bool          `json:"quemada,omitempty"`
 	QuemadaTS      string        `json:"quemadaTs,omitempty"`
 	QuemaBloqueada *BloqueoQuema `json:"quemaBloqueada,omitempty"`
+	// QuietaDias: días sin actividad real. Lo calcula `lista` al mostrar (DiasQuieta) cuando
+	// pasa el umbral; no se guarda.
+	QuietaDias int `json:"quietaDias,omitempty"`
 }
 
 type Store struct {
@@ -199,6 +207,7 @@ func (s Store) Save(w WI) error {
 	if err != nil {
 		return err
 	}
+	w.QuietaDias = 0
 	b, err := json.MarshalIndent(w, "", "  ")
 	if err != nil {
 		return err

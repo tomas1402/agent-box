@@ -129,7 +129,7 @@ tope es invalido.
 (`{"contrato": 1, "ok": true, "operacion": "latido", "datos": {...}}`). Mismas reglas de
 estabilidad que arriba: los campos de esta seccion se **agregan**, ninguno existente cambia, y
 todos los nuevos son `omitempty` (si no estan, no hay nada que avisar). `boxd --json version`
-trae `capacidades` (`["preflight","fallo","capacidad","cola","enfriar","quemar"]`): un binario
+trae `capacidades` (`["preflight","fallo","capacidad","cola","enfriar","quemar","harness","quieta"]`): un binario
 viejo no la tiene y el consumidor puede degradar sin adivinar.
 
 ```json
@@ -166,15 +166,15 @@ viejo no la tiene y el consumidor puede degradar sin adivinar.
 | `cajas[].fallo` | objeto o ausente | El ultimo gate rojo de la caja. Se borra cuando ese gate pasa. |
 | `fallo.gate` | string | Nombre del gate (`setup:N` para el setup de `preparar`). |
 | `fallo.causa` | string | `memoria`, `red`, `timeout`, `credencial`, `codigo` o `desconocida`. |
-| `fallo.diagnostico` | string | Una linea en castellano para una persona. |
+| `fallo.diagnostico` | string | Una linea en castellano para una persona. Un gate que murio por memoria empieza con `oom (gate X, techo Y MB)`. |
 | `fallo.salida` | string | Ultimas 60 lineas de la salida, con credenciales tapadas (URL con usuario, JWT, `clave=valor`, `Bearer`, cadenas largas sin `/`). |
 | `fallo.exit` | int | Exit del ultimo intento (-1 si no se pudo correr; 1 si no hubo memoria en la cola). |
-| `fallo.duracionMs`, `fallo.picoMb` | int | Duracion del ultimo intento y pico de memoria de la caja sin la cache de archivos inactiva (`picoMb` ausente si no se pudo medir). |
+| `fallo.duracionMs`, `fallo.picoMb` | int | Duracion del ultimo intento y pico de memoria de la caja en ese intento: `memory.peak` del gate si se pudo aislar, si no el muestreo sin la cache de archivos inactiva (`picoMb` ausente si no se pudo medir). |
 | `fallo.corrida` | string | `paso`, `publicar` o `preparar`. Un rojo de `paso` puede ser buscado (rojo antes de verde por AC): para avisar, mirar sobre todo `publicar` y `preparar`, o un `paso` con causa de infraestructura. |
 | `fallo.ts` | string RFC 3339 | Cuando se cerro el fallo. |
-| `fallo.reintentos` | int | 0 o 1: cuantas veces boxd lo volvio a correr solo. |
+| `fallo.reintentos` | int | 0 o 1: cuantas veces boxd lo volvio a correr solo (solo `memoria` y `red`; `timeout` nunca). |
 | `fallo.pedidoMb`, `fallo.tests` | int, string[] | Memoria que se le dio al gate; tests rojos si la salida es de jest, vitest, dotnet test, playwright o go test. |
-| `fallo.escalado` | bool | No se arregla solo: codigo, credencial, desconocida, o infraestructura dos veces. **Es la señal para avisar.** No cambia `fase`. |
+| `fallo.escalado` | bool | No se arregla solo: codigo, credencial, desconocida, timeout, memoria o red dos veces, o memoria que no se pudo reintentar (el techo no puede subir, la caja no arranco, el gate no llego a correr). **Es la señal para avisar.** No cambia `fase`. |
 | `cajas[].enfriada`, `enfriadaDesde` | bool, string | La caja se paro por inactividad; el worktree sigue. Cualquier verbo la arranca. |
 | `cajas[].cola` | objeto o ausente | El gate de la caja espera lugar: `posicion` (1 = la proxima), `motivo` (`memoria: ...`, `cpu: ...`, `turno: ...`), `desde`, `gate`. Se lee de los tickets vivos, no del archivo. |
 | `cajas[].quemada`, `quemadaTs` | bool, string | La caja se quemo: este WI es una lapida (`id`, `fase`, `pr`, eventos) y en el nodo no queda nada de el. |
@@ -183,6 +183,7 @@ viejo no la tiene y el consumidor puede degradar sin adivinar.
 | `cajas[].migracionRota` | objeto o ausente | `migrar` falló y no pudo deshacer todo: `detalle`, `ts`. Hay que avisar: `publicar` se niega hasta `boxd migrar --resuelta`. |
 | `cajas[].corrida.sha` | string o ausente | El commit que `publicar` fijó en esa corrida; `conciliar` solo acepta un PR que lo muestre. |
 | `cajas[].clon` | string o ausente | Solo modelo viejo: el `.git` del clon del que cuelga el worktree, registrado por el operador. |
+| `cajas[].quietaDias` | int o ausente | Solo en `lista`: dias sin actividad real de una caja que no termino, cuando pasa `--quieta-dias` (7). Informa; boxd no borra nada por esto. |
 | `cajas[].quemaBloqueada` | objeto o ausente | Una caja cerrada que no se quemo porque hay algo sin publicar: `codigo` (`cambios_sin_publicar`, `rama_sin_publicar`, `git`), `motivo`, `ts`. Hay que avisar: es trabajo que solo existe en el nodo. |
 
 `boxd --json quemar` (ensayo o `--aplicar`) devuelve el plan: `contenedor`, `worktree`, `clon`,

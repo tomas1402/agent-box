@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func jsonDe(t *testing.T, b []byte) map[string]any {
@@ -22,7 +23,7 @@ func jsonDe(t *testing.T, b []byte) map[string]any {
 func TestVersionDiceSusCapacidades(t *testing.T) {
 	var out bytes.Buffer
 	Ejecutar([]string{"--json", "version"}, &out, &bytes.Buffer{})
-	if !strings.Contains(out.String(), `"capacidades":["preflight","fallo","capacidad","cola","enfriar","quemar"]`) {
+	if !strings.Contains(out.String(), `"capacidades":["preflight","fallo","capacidad","cola","enfriar","quemar","harness","quieta"]`) {
 		t.Fatal(out.String())
 	}
 }
@@ -115,5 +116,64 @@ func TestEnfriarYRetomarExigenDocker(t *testing.T) {
 		if c := Ejecutar([]string{"--json", "--estado-dir", t.TempDir(), v}, &out, &bytes.Buffer{}); c == 0 || !strings.Contains(out.String(), "exige --docker") {
 			t.Fatal(v, out.String())
 		}
+	}
+}
+
+func TestHarnessYListaQuietas(t *testing.T) {
+	raiz := t.TempDir()
+	wt := filepath.Join(raiz, "wt")
+	os.MkdirAll(wt, 0o755)
+	conf := filepath.Join(raiz, "harness.json")
+	cfg := func(mem string) {
+		os.WriteFile(conf, []byte(`{"gates": [{"name": "e2e", "cmd": "true", "hard": true`+mem+`}],
+		  "prTarget": "main", "tracker": {"provider": "ninguno", "repo": "api"}}`), 0o644)
+	}
+	cfg("")
+	estado := filepath.Join(raiz, "estado")
+	base := []string{"--json", "--estado-dir", estado}
+	var out bytes.Buffer
+	if c := Ejecutar(append(base, "--aplicar", "caja", "alta", "--wi", "77", "--worktree", wt, "--config", conf, "--sin-preflight"), &out, &bytes.Buffer{}); c != 0 {
+		t.Fatalf("alta %d %s", c, out.String())
+	}
+	// El harness cambia: sin --aplicar se ve la diferencia, con --aplicar llega a la caja viva.
+	cfg(`, "memMb": 4096`)
+	out.Reset()
+	if c := Ejecutar(append(base, "harness", "--wi", "77", "--config", conf), &out, &bytes.Buffer{}); c != 0 || !strings.Contains(out.String(), `"aplicado":false`) || !strings.Contains(out.String(), `"despues":"4096"`) {
+		t.Fatalf("%d %s", c, out.String())
+	}
+	out.Reset()
+	if c := Ejecutar(append(base, "--aplicar", "harness", "--wi", "77", "--config", conf), &out, &bytes.Buffer{}); c != 0 || !strings.Contains(out.String(), `"aplicado":true`) {
+		t.Fatalf("%d %s", c, out.String())
+	}
+	b, _ := os.ReadFile(filepath.Join(estado, "77.json"))
+	if !strings.Contains(string(b), `"memMb": 4096`) {
+		t.Fatalf("la caja no tomó el memMb: %s", b)
+	}
+	// lista marca las cajas quietas hace N días y no borra nada. El alta es de recién: con el
+	// umbral por defecto no está quieta.
+	out.Reset()
+	Ejecutar(append(base, "lista"), &out, &bytes.Buffer{})
+	if strings.Contains(out.String(), "quietaDias") {
+		t.Fatal(out.String())
+	}
+	viejo := strings.Replace(string(b), time.Now().Format("2006-01-02"), "2020-01-02", -1)
+	os.WriteFile(filepath.Join(estado, "77.json"), []byte(viejo), 0o644)
+	out.Reset()
+	Ejecutar(append(base, "lista"), &out, &bytes.Buffer{})
+	if !strings.Contains(out.String(), `"quietaDias":`) {
+		t.Fatal(out.String())
+	}
+	out.Reset()
+	Ejecutar(append(base, "lista", "--quieta-dias", "0"), &out, &bytes.Buffer{})
+	if strings.Contains(out.String(), "quietaDias") {
+		t.Fatal("con 0 no se marca:", out.String())
+	}
+	out.Reset()
+	Ejecutar([]string{"--estado-dir", estado, "lista"}, &out, &bytes.Buffer{})
+	if !strings.Contains(out.String(), "quieta hace") {
+		t.Fatal(out.String())
+	}
+	if _, err := os.Stat(filepath.Join(estado, "77.json")); err != nil {
+		t.Fatal("lista no borra nada")
 	}
 }

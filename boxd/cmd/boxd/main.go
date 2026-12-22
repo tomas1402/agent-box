@@ -50,8 +50,14 @@ Verbos
                     Sin él corre todos los gates duros y, si dan cero, comenta el work
                     item y abre el PR. Sin --salida ejecutar es un ensayo: no escribe nada
   estado --wi ID    el estado guardado de un work item
-  lista [--observar] [--metricas]
-                    todas las cajas: fase, etapa, RAM y CPU. Es lo que lee el panel
+  lista [--observar] [--metricas] [--quieta-dias N]
+                    todas las cajas: fase, etapa, RAM y CPU. Es lo que lee el panel. Marca las
+                    que no tienen actividad hace N días (7) como quietas; no borra nada
+  harness --wi ID --config ARCHIVO
+                    lleva a una caja viva un cambio de cmd o memMb de sus gates, sin baja y
+                    alta. Sin --aplicar muestra la diferencia. El archivo va fuera del worktree
+  tiempos           horas de caja (suma), hora reloj (unión) y paralelismo.
+                    Una sesión se corta con 30 min sin trabajo. inactiva no cuenta
   latido [--wi ID]  recalcula la etapa mirando los archivos de la rama
   veredicto --wi ID --aprueba|--rechaza --quien NOMBRE [--nota TEXTO]
                     anota la revisión del commit actual, hecha por alguien que no es el autor
@@ -241,6 +247,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		nodoCap.Sensor = dk
 		rob = &reloj.Robustez{Nodo: nodoCap, Sensor: dk, Picos: reloj.Picos{Dir: aprendidoDir(*dir)},
 			BurstMB: perfil.BurstMB, PisoMB: perfil.EdicionMaxMB, TopeMB: perfil.PresupuestoMB, Reintentar: true,
+			Rearrancar: func(ctx context.Context, id string) error { return dk.Arrancar(ctx, id, partirDNS(*dns)) },
 			Avisar: func(c *reloj.EnCola) {
 				if c != nil {
 					fmt.Fprintf(stderr, "boxd: en cola, posición %d (%s)\n", c.Posicion, c.Motivo)
@@ -525,13 +532,13 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		var mem reloj.Memoria
 		if *conDocker {
 			// La caja fría se arranca sola. La RAM la pide el gate a la admisión del nodo
-			// (memoria real, cola si no entra) y la caja vuelve al techo de edición al final.
+			// (memoria real, cola si no entra) y PasoCon la vuelve al techo de edición al
+			// final, bajo la traba del WI: un segundo paso que recibe en_curso no la toca.
 			if err := calentar(*wi); err != nil {
 				return escribir(stdout, *jsonOut, "paso", false, nil, err)
 			}
 			corre = reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario}
 			mem = dk
-			defer func() { _, _ = dk.Aplicar(*wi, perfil.EdicionMaxMB, 0) }()
 		}
 		inf, err := reloj.PasoCon(ctx, st, *wi, *gate, corre, obsCal, ahora, rob, mem)
 		if err != nil {
@@ -800,10 +807,11 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		sub.SetOutput(stderr)
 		observar := sub.Bool("observar", false, "recalcular la etapa de cada caja antes de listar")
 		metricas := sub.Bool("metricas", false, "sumar RAM y CPU de cada caja viva y el presupuesto del nodo")
+		quietaDias := sub.Int("quieta-dias", QuietaDiasPorDefecto, "marcar las cajas sin actividad hace N días o más (0: no marcar). No borra nada")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
-		cajas := conCola(nodoCap, listar(ctx, st, obs, *observar, ahora))
+		cajas := conQuietas(conCola(nodoCap, listar(ctx, st, obs, *observar, ahora)), *quietaDias, ahora)
 		if !*metricas {
 			return escribir(stdout, *jsonOut, "lista", true, map[string]any{"cajas": cajas}, nil)
 		}
@@ -864,6 +872,19 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "migrar", false, res, err)
 		}
 		return escribir(stdout, *jsonOut, "migrar", true, res, nil)
+	case "harness":
+		return verboHarness(st, *aplicar, rest[1:], stdout, stderr, *jsonOut)
+	case "tiempos":
+		sub := flag.NewFlagSet("tiempos", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		todos, err := st.Lista()
+		if err != nil {
+			return escribir(stdout, *jsonOut, "tiempos", false, nil, err)
+		}
+		return escribir(stdout, *jsonOut, "tiempos", true, reloj.Medir(todos), nil)
 	case "retomar":
 		return verboRetomar(ctx, st, dk, *conDocker, dnsLista, rest[1:], stdout, stderr, *jsonOut)
 	case "enfriar":

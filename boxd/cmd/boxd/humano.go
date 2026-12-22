@@ -28,8 +28,12 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 		}
 	case d["wi"] != nil && d["memoria"] != nil: // un informe: publicar, paso, preparar
 		informe(w, op, d)
+	case op == "tiempos":
+		tiempos(w, d)
 	case d["cajas"] != nil:
 		tabla(w, d["cajas"].([]any))
+	case d["cambios"] != nil && d["hash"] != nil:
+		harness(w, d)
 	case d["fase"] != nil && d["id"] != nil:
 		if v, si := d["veredicto"].(map[string]any); si && op == "veredicto" {
 			que := "rechazado"
@@ -81,6 +85,17 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 			fmt.Fprintf(w, " (%s)", mensaje)
 		}
 		fmt.Fprintln(w)
+	}
+}
+
+func tiempos(w io.Writer, d map[string]any) {
+	fmt.Fprintf(w, "caja %v h · reloj %v h · paralelo %v h · span %v h · %v cajas · %v terminados (mediana %v h) · %v recortadas\n",
+		d["cajaH"], d["relojH"], d["paraleloH"], d["spanH"], d["n"], d["nTerminados"], d["medianaTerminadosH"], d["recortados"])
+	repos, _ := d["porRepo"].([]any)
+	for _, x := range repos {
+		r, _ := x.(map[string]any)
+		fmt.Fprintf(w, "  %-20s n=%v  caja %v h  mediana %v h  terminados %v (mediana %v h)  reloj %v h\n",
+			r["repo"], r["n"], r["activoH"], r["medianaH"], r["nTerminados"], r["medianaTerminadosH"], r["relojH"])
 	}
 }
 
@@ -200,10 +215,33 @@ func tabla(w io.Writer, cajas []any) {
 			viejas++
 			detalle = strings.TrimSpace("[modelo viejo] " + detalle)
 		}
+		if q, _ := c["quietaDias"].(float64); q > 0 {
+			detalle = strings.TrimSpace(fmt.Sprintf("%s · quieta hace %.0f días", detalle, q))
+		}
 		fmt.Fprintf(w, "%-10v %-11v %-12s %-12s %s\n", c["id"], c["fase"], etapa, ram, detalle)
 	}
 	if viejas > 0 {
 		fmt.Fprintf(w, "%d en modelo viejo (la caja tiene montado el .git del clon): `boxd --docker --aplicar migrar --wi ID` las pasa a clon propio\n", viejas)
+	}
+}
+
+func harness(w io.Writer, d map[string]any) {
+	cambios, _ := d["cambios"].([]any)
+	for _, x := range cambios {
+		c, _ := x.(map[string]any)
+		fmt.Fprintf(w, "  %v.%v: %v -> %v\n", c["gate"], c["campo"], c["antes"], c["despues"])
+	}
+	nt, _ := d["noTocado"].([]any)
+	for _, x := range nt {
+		fmt.Fprintf(w, "  no se toca: %v\n", x)
+	}
+	switch {
+	case len(cambios) == 0:
+		fmt.Fprintf(w, "harness %v: la caja %v ya tiene ese cmd y memMb\n", d["hash"], d["wi"])
+	case d["aplicado"] == true:
+		fmt.Fprintf(w, "harness %v aplicado a la caja %v: vale desde el próximo gate\n", d["hash"], d["wi"])
+	default:
+		fmt.Fprintf(w, "sin --aplicar: esto es lo que cambiaría en la caja %v (harness %v)\n", d["wi"], d["hash"])
 	}
 }
 
