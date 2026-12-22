@@ -126,18 +126,35 @@ func (p Preflight) Correr(ctx context.Context, w WI) ResultadoPreflight {
 		return p.cerrar(res, []ChequeoPreflight{{Nombre: "tracker", Codigo: PreflightError, Detalle: "proveedor desconocido: " + w.Tracker.Provider}})
 	}
 
-	ls := []string{"git", "-c", "safe.directory=" + w.Worktree, "-C", w.Worktree, "ls-remote", "--exit-code", "origin", "HEAD"}
+	// El chequeo va por URL y desde /: el git que lleva la credencial no entra al repo que
+	// escribe el agente. La URL es la registrada en el alta; en un estado anterior se lee de
+	// origin con el git neutro. Sin URL no hay nada que chequear y no se inventa un camino.
+	exe := p.Exec
+	if exe == nil {
+		exe = EjecutorReal
+	}
+	url := RemotoDeWI(w)
+	if url == "" {
+		e := ValidarRemoto(RemotoDelTracker(w.Tracker), w.Tracker)
+		return p.cerrar(res, []ChequeoPreflight{{Nombre: "remoto", Codigo: PreflightError, Detalle: mensajeDe(e)}})
+	}
+	w.Remoto = url
+	ls := argvLsRemote(url, "--exit-code", "HEAD")
 	pc, clonQuien := prefijoDueño(w.Worktree)
 	pp, pushQuien := prefijoPush(w.Worktree, p.PushComo)
 	clonArgv, pushArgv := conPrefijo(pc, ls), conPrefijo(pp, ls)
 	cs := []chequeo{{nombre: "clon", como: "git ls-remote origin HEAD como " + clonQuien, argv: clonArgv}}
 	if p.ContenedorClon != "" {
-		cs[0] = p.clonEnContenedor(ctx, w.Worktree)
+		cs[0] = p.clonEnContenedor(ctx, w)
 	}
 	if strings.Join(pushArgv, "\x00") != strings.Join(cs[0].argv, "\x00") {
 		cs = append(cs, chequeo{nombre: "push", como: "git ls-remote origin HEAD como " + pushQuien, argv: pushArgv})
 	}
-	trk := chequeo{nombre: "tracker", argv: prov.PRsDeRama(w, w.BranchPrefix+w.ID)}
+	rama, err := RamaDestino(w)
+	if err != nil {
+		return p.cerrar(res, []ChequeoPreflight{{Nombre: "rama", Codigo: PreflightError, Detalle: mensajeDe(err)}})
+	}
+	trk := chequeo{nombre: "tracker", argv: prov.PRsDeRama(w, rama)}
 	trk.como = nombreCmd(trk.argv) + " con el env del supervisor"
 	if env, err := LeerEnvFile(p.EnvFile); err != nil {
 		e := &Error{Codigo: CredencialAusente, Mensaje: "no se pudo leer " + p.EnvFile}
@@ -166,7 +183,8 @@ func (p Preflight) Correr(ctx context.Context, w WI) ResultadoPreflight {
 
 // clonEnContenedor lee la URL de origin en el host y hace el ls-remote adentro del
 // contenedor de los agentes: no depende de que el worktree esté montado en el mismo path.
-func (p Preflight) clonEnContenedor(ctx context.Context, worktree string) chequeo {
+func (p Preflight) clonEnContenedor(ctx context.Context, w WI) chequeo {
+	worktree := w.Worktree
 	c := chequeo{nombre: "clon", como: "git ls-remote origin HEAD en el contenedor " + p.ContenedorClon}
 	ctx, cancel := context.WithTimeout(ctx, PreflightTimeout)
 	defer cancel()
@@ -174,10 +192,9 @@ func (p Preflight) clonEnContenedor(ctx context.Context, worktree string) cheque
 	if exe == nil {
 		exe = EjecutorReal
 	}
-	salida, err := exe(ctx, nil, []string{"git", "-c", "safe.directory=" + worktree, "-C", worktree, "remote", "get-url", "origin"})
-	url := strings.TrimSpace(salida)
-	if err != nil || url == "" {
-		c.errPrevio = &Error{Codigo: PreflightError, Mensaje: "no se pudo leer la URL de origin del worktree: " + Saneado(salida)}
+	url := urlRemoto(ctx, exe, w)
+	if url == "" {
+		c.errPrevio = &Error{Codigo: PreflightError, Mensaje: "no se pudo leer la URL de origin del worktree " + worktree}
 		return c
 	}
 	c.argv = []string{"docker", "exec"}
@@ -185,7 +202,7 @@ func (p Preflight) clonEnContenedor(ctx context.Context, worktree string) cheque
 		c.argv = append(c.argv, "-u", p.UsuarioClon)
 		c.como += " como " + p.UsuarioClon
 	}
-	c.argv = append(c.argv, p.ContenedorClon, "env", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "git", "ls-remote", "--exit-code", url, "HEAD")
+	c.argv = append(c.argv, p.ContenedorClon, "env", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "git", "ls-remote", "--exit-code", "--", url, "HEAD")
 	return c
 }
 

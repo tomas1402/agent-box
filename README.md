@@ -72,7 +72,7 @@ agent-box separa esas tres cosas del agente:
 | Palabra | Qué es |
 |---|---|
 | Work item | El ticket (bug, historia) que se está resolviendo. Su número identifica a la caja: `box-123` |
-| Worktree | El checkout del repo, en la rama de trabajo, que se monta en la caja |
+| Worktree | El clon del repo, propio de esa tarea y en su rama de trabajo, que se monta en la caja |
 | Gate | Un comando que tiene que salir con cero para que el cambio pueda salir: lint, tests, build, e2e |
 | Harness | El archivo JSON con los gates y las reglas de un repo |
 | Reloj | `boxd`: el programa que corre los gates desde afuera de la caja y decide la salida |
@@ -113,9 +113,12 @@ unos segundos, más la descarga de la imagen la primera vez. Deberías ver esto:
 
 ## Tu primer work item
 
-Necesitás un repo git con una rama de trabajo ya creada, una imagen de Docker que tenga lo que tus
-gates usan (para un proyecto Node, `node:22-bookworm`) y la CLI de tu tracker con sesión iniciada:
-`gh` para GitHub, `az` para Azure DevOps.
+Necesitás:
+
+- Un clon del repo para esta tarea (`git clone`), parado en su rama de trabajo. Un `git worktree` se
+  rechaza: obligaría a montarle a la caja el `.git` del clon principal.
+- Una imagen de Docker con lo que tus gates usan. Para un proyecto Node, `node:22-bookworm`.
+- La CLI de tu tracker con sesión iniciada: `gh` para GitHub, `az` para Azure DevOps.
 
 **1. Escribí el harness de tu repo** y guardalo fuera del repo, para que el agente no lo pueda editar:
 
@@ -154,7 +157,7 @@ más. Con gVisor en una red propia agregá `dns=1.1.1.1,9.9.9.9`, porque ahí el
 **3. Admití el work item y prepará su caja.**
 
 ```bash
-boxd --aplicar caja alta --wi 123 --worktree /ruta/al/worktree --config harness.json --titulo "Lo que pide el ticket"
+boxd --aplicar caja alta --wi 123 --worktree /ruta/al/clon --config harness.json --titulo "Lo que pide el ticket"
 boxd --aplicar preparar --wi 123      # corre el setup del harness adentro de la caja
 ```
 

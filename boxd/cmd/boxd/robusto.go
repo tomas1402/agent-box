@@ -123,7 +123,7 @@ func verboRetomar(ctx context.Context, st reloj.Store, dk reloj.Docker, conDocke
 	return escribir(stdout, jsonOut, "retomar", true, map[string]any{"wi": *wi, "arrancada": arrancada}, nil)
 }
 
-func verboEnfriar(ctx context.Context, st reloj.Store, dk reloj.Calefactor, n *reloj.Nodo, conDocker, aplicar bool, minutos int, contenedor string, args []string, stdout, stderr io.Writer, jsonOut bool) int {
+func verboEnfriar(ctx context.Context, st reloj.Store, obs reloj.GitCLI, dk reloj.Calefactor, n *reloj.Nodo, conDocker, aplicar bool, minutos int, contenedor string, args []string, stdout, stderr io.Writer, jsonOut bool) int {
 	sub := flag.NewFlagSet("enfriar", flag.ContinueOnError)
 	sub.SetOutput(stderr)
 	wi := sub.String("wi", "", "solo esta caja")
@@ -136,7 +136,7 @@ func verboEnfriar(ctx context.Context, st reloj.Store, dk reloj.Calefactor, n *r
 	if minutos <= 0 {
 		return escribir(stdout, jsonOut, "enfriar", true, map[string]any{"apagado": true, "cajas": []reloj.ResultadoEnfriar{}}, nil)
 	}
-	e := reloj.Enfriador{Git: reloj.GitCLI{}, Docker: dk, Nodo: n, Umbral: time.Duration(minutos) * time.Minute, ContenedorAgentes: contenedor}
+	e := reloj.Enfriador{Git: obs, Docker: dk, Nodo: n, Umbral: time.Duration(minutos) * time.Minute, ContenedorAgentes: contenedor}
 	rs, err := e.Barrer(ctx, st, aplicar, *wi)
 	if err != nil {
 		return escribir(stdout, jsonOut, "enfriar", false, nil, err)

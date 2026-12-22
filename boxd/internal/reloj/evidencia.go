@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"os"
 	"strings"
 )
 
@@ -78,10 +79,29 @@ func adjuntarE2E(ctx context.Context, w WI, prov Proveedor, sal Salida, ruta, he
 		return "", nil
 	}
 	nombre := nombreAdjunto(w, head)
-	subir := pa.AdjuntoSubir(w, nombre, ruta)
-	if subir == nil {
+	if pa.AdjuntoSubir(w, nombre, ruta) == nil {
 		return "", nil
 	}
+	// La CLI del tracker abre el archivo por su ruta. La del worktree no se le pasa: entre
+	// que boxd la validó y que la CLI la abre, la caja puede cambiarla por un enlace a un
+	// archivo del host. Se leen los bytes una vez, confinado, y se sube una copia de boxd.
+	datos, err := leerArtefacto(ruta)
+	if err != nil {
+		return "", &Error{Codigo: "adjunto", Mensaje: "el reporte e2e no se pudo leer como archivo del worktree: " + err.Error()}
+	}
+	tmp, err := os.CreateTemp("", "boxd-adjunto-*.json")
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(datos)
+	if e := tmp.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return "", err
+	}
+	subir := pa.AdjuntoSubir(w, nombre, tmp.Name())
 	url, err := ej.Correr(ctx, subir)
 	url = strings.TrimSpace(url)
 	if err != nil {

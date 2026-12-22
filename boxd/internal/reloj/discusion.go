@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -28,7 +27,7 @@ type archivoE2E struct {
 // leerE2E saca del reporte de jest qué archivos de e2e corrieron y cuántos tests
 // pasaron en cada uno. De otros formatos no saca títulos.
 func leerE2E(reporte, worktree string) []archivoE2E {
-	b, err := os.ReadFile(reporte)
+	b, err := leerArtefacto(reporte)
 	if err != nil {
 		return nil
 	}

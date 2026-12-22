@@ -145,20 +145,26 @@ func areaSensible(rel string, extra []string) string {
 
 // chequearUrgente vale para el borrador y para el publicar final: el carril relaja el plan
 // de e2e, y saltearse el borrador no puede ser la forma de esquivar las dos cosas.
-func chequearUrgente(ctx context.Context, w WI, g Git) (codigo, detalle string) {
+func chequearUrgente(ctx context.Context, w WI, g Git, fijo *commitFijo) (codigo, detalle string) {
 	if w.Urgente == nil {
 		return "", ""
 	}
-	if g == nil {
-		return "git", "el carril urgente necesita leer qué archivos toca la rama"
+	// Cuenta lo que trae el commit que sale; sin repo de boxd, lo que toca el worktree.
+	var tocados []string
+	var err error
+	if fijo != nil {
+		tocados, err = fijo.Cambios, fijo.ErrCambios
+	} else if g == nil {
+		return codReglasGit, "el carril urgente necesita leer qué archivos toca la rama"
+	} else {
+		base := ""
+		if w.PRTarget != "" {
+			base = "origin/" + w.PRTarget
+		}
+		tocados, err = g.Tocados(ctx, w.Worktree, base)
 	}
-	base := ""
-	if w.PRTarget != "" {
-		base = "origin/" + w.PRTarget
-	}
-	tocados, err := g.Tocados(ctx, w.Worktree, base)
 	if err != nil {
-		return "git", mensajeDe(err)
+		return codReglasGit, "el carril urgente no pudo leer qué toca la rama: " + mensajeDe(err)
 	}
 	for _, rel := range tocados {
 		if c := Clasificar(rel); c == EtapaTests || c == EtapaE2E || c == EtapaDocs {
@@ -181,8 +187,7 @@ func anotarRojoUrgente(ctx context.Context, w *WI, gate string, exit int, g Git,
 	if w.Urgente == nil || w.Urgente.Repro != gate || w.Urgente.RojoTS != "" || exit < 1 || exit >= 124 || g == nil {
 		return
 	}
-	a, err := Observar(ctx, g, *w, ahora)
-	if err != nil || a.Archivos[EtapaTests]+a.Archivos[EtapaE2E] == 0 {
+	if !tocaTests(ctx, *w, g, ahora) {
 		return
 	}
 	w.Urgente.RojoTS = ahora.Format(time.RFC3339)
@@ -203,7 +208,7 @@ func gatesUrgentes(w WI) []Gate {
 
 // publicarBorrador es la salida corta: con los gates urgentes en verde, sube la rama y abre el
 // PR en borrador. No comenta ni adjunta en el WI y no lo deja listo: eso es de publicar.
-func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, prov Proveedor) {
+func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, prov Proveedor, rama, sha string) {
 	ahora := opt.ahora()
 	frenar := func(paso, codigo, detalle string) {
 		anotarFallo(w, paso, ahora)
@@ -222,12 +227,7 @@ func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, pr
 		frenar("credencial", "credencial_ausente", "")
 		return
 	}
-	if r, ok := opt.Git.(interface {
-		Rama(context.Context, string) string
-	}); ok {
-		w.Rama = r.Rama(ctx, w.Worktree)
-	}
-	rama := o(w.Rama, w.BranchPrefix+w.ID)
+	w.Rama = rama
 	// Se mira antes de subir nada: si el PR ya no es borrador, un push le metería commits sin
 	// la suite a algo que se puede mergear.
 	lista, err := opt.Salida.BuscarPR(ctx, prov.PRsDeRama(*w, rama))
@@ -247,7 +247,7 @@ func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, pr
 		url = p.URL
 	}
 	if !opt.Ensayo {
-		if err := opt.Salida.Empujar(ctx, w.Worktree, rama); err != nil {
+		if err := opt.Salida.Empujar(ctx, empujeDe(*w, opt, rama, sha)); err != nil {
 			w.evento(ahora, "salida", "push", mensajeDe(err))
 			frenar("push", "push", mensajeDe(err))
 			return
@@ -278,4 +278,34 @@ func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, pr
 	}
 	inf.Codigo, inf.Fase = "borrador_abierto", w.Fase
 	inf.Detalle = "falta: revisión de otro (boxd veredicto) y boxd publicar --wi " + w.ID + ", que corre todo y saca el borrador"
+}
+
+// empujeDe arma el push de la rama de salida. Con repo de boxd sale el commit fijado.
+func empujeDe(w WI, opt Opciones, rama, sha string) Empuje {
+	emp := Empuje{URL: RemotoDeWI(w), Tracker: w.Tracker, SHA: sha, Rama: rama, Worktree: w.Worktree}
+	if opt.Entrega != nil {
+		emp.Repo = opt.Entrega.Repo(w.ID)
+	}
+	return emp
+}
+
+// tocaTests dice si la rama toca un test, sin commitear o ya commiteado desde el alta.
+func tocaTests(ctx context.Context, w WI, g Git, ahora time.Time) bool {
+	if a, err := Observar(ctx, g, w, ahora); err == nil && a.Archivos[EtapaTests]+a.Archivos[EtapaE2E] > 0 {
+		return true
+	}
+	c, ok := g.(conCommiteados)
+	if !ok {
+		return false
+	}
+	rutas, err := c.Commiteados(ctx, w)
+	if err != nil {
+		return false
+	}
+	for _, r := range rutas {
+		if e := Clasificar(r); e == EtapaTests || e == EtapaE2E {
+			return true
+		}
+	}
+	return false
 }

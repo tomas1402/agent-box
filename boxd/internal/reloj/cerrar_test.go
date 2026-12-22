@@ -63,8 +63,19 @@ func TestOlvidarMueveYNoBorra(t *testing.T) {
 	}
 }
 
+// sinRama deja el estado como el de un WI viejo publicado a mano: sin rama guardada.
+func sinRama(t *testing.T, st Store) {
+	t.Helper()
+	w, _ := st.Load("123")
+	w.Rama = ""
+	if err := st.Save(w); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestCerrarSinRamaBuscaPorID(t *testing.T) {
 	st, wt := preparar(t, cfgBueno)
+	sinRama(t, st)
 	os.RemoveAll(wt)
 	reg := &Registro{PRs: `[
 	  {"pullRequestId": 3, "status": "completed", "sourceRefName": "refs/heads/feature/1123-otra"},
@@ -77,6 +88,7 @@ func TestCerrarSinRamaBuscaPorID(t *testing.T) {
 		t.Fatalf("%v", reg.Llamadas)
 	}
 	st2, _ := preparar(t, cfgBueno)
+	sinRama(t, st2)
 	dos := &Registro{PRs: `[{"pullRequestId": 5, "status": "completed", "sourceRefName": "refs/heads/feature/123-a"},
 	  {"pullRequestId": 6, "status": "completed", "sourceRefName": "refs/heads/fix/123-b"}]`}
 	// Dos ramas mergeadas: cierra con el PR mas nuevo.
@@ -85,6 +97,7 @@ func TestCerrarSinRamaBuscaPorID(t *testing.T) {
 	}
 	// Dos ramas y una con PR abierto: no se cierra.
 	st3, _ := preparar(t, cfgBueno)
+	sinRama(t, st3)
 	unaAbierta := &Registro{PRs: `[{"pullRequestId": 7, "status": "active", "sourceRefName": "refs/heads/fix/123-b"},
 	  {"pullRequestId": 5, "status": "completed", "sourceRefName": "refs/heads/feature/123-a"}]`}
 	if _, _, err := Cerrar(context.Background(), st3, "123", unaAbierta, nil, true, ahoraFijo()); err == nil || !strings.Contains(err.Error(), "pr_abierto") {
@@ -106,5 +119,40 @@ func TestCerrarUnListoAnotaElCommitMergeado(t *testing.T) {
 	}
 	if _, _, err := Cerrar(context.Background(), st, "123", reg, GitCLI{}, true, ahoraFijo()); err == nil || !strings.Contains(err.Error(), "ya_terminado") {
 		t.Fatal(err)
+	}
+}
+
+// salidaPorConsulta contesta distinto según se pregunte por una rama o por todo el repo.
+type salidaPorConsulta struct {
+	*Registro
+	porRama, todos string
+}
+
+func (s salidaPorConsulta) BuscarPR(ctx context.Context, argv []string) (string, error) {
+	s.Registro.Llamadas = append(s.Registro.Llamadas, argv)
+	if strings.Contains(strings.Join(argv, " "), "--source-branch") {
+		return s.porRama, nil
+	}
+	return s.todos, nil
+}
+
+func TestCerrarBuscaPorIDSiLaRamaDelAltaNoTienePR(t *testing.T) {
+	// El alta registró feature/123, pero el trabajo salió a mano por feature/123-fix.
+	st, wt := preparar(t, cfgBueno)
+	os.RemoveAll(wt)
+	sal := salidaPorConsulta{Registro: &Registro{}, porRama: "[]",
+		todos: `[{"pullRequestId": 4, "status": "completed", "sourceRefName": "refs/heads/feature/123-fix", "repository": {"webUrl": "u"}}]`}
+	w, url, err := Cerrar(context.Background(), st, "123", sal, nil, true, ahoraFijo())
+	if err != nil || url != "u/pullrequest/4" || w.Rama != "feature/123-fix" || w.Fase != Cerrado {
+		t.Fatalf("%v %q rama=%q fase=%s", err, url, w.Rama, w.Fase)
+	}
+	// Si boxd ya publicó (hay PR en el estado), la rama del estado manda: no se busca por id.
+	st2, wt2 := preparar(t, cfgBueno)
+	os.RemoveAll(wt2)
+	w2, _ := st2.Load("123")
+	w2.PR = "https://pr/1"
+	st2.Save(w2)
+	if _, _, err := Cerrar(context.Background(), st2, "123", sal, nil, true, ahoraFijo()); err == nil || !strings.Contains(err.Error(), "sin_pr") {
+		t.Fatalf("%v", err)
 	}
 }

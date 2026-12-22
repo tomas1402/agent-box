@@ -2,7 +2,6 @@ package reloj
 
 import (
 	"encoding/json"
-	"os"
 	"regexp"
 	"sort"
 	"strings"
@@ -30,7 +29,7 @@ type ResultadoTest struct {
 // resultadosDe lee los tests de un reporte de jest o de Playwright. De otros
 // formatos devuelve nada: sin títulos no hay forma de atribuir nada a un AC.
 func resultadosDe(path string) []ResultadoTest {
-	b, err := os.ReadFile(path)
+	b, err := leerArtefacto(path)
 	if err != nil {
 		return nil
 	}

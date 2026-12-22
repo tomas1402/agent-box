@@ -86,6 +86,28 @@ class Adelgazar(unittest.TestCase):
         self.correr()
         self.assertTrue((clon / "node_modules").exists())
 
+    def test_el_clon_propio_de_una_caja_si(self):
+        caja = self.raiz / "wt/123"
+        caja.parent.mkdir()
+        self.git(self.raiz, "clone", "-q", str(self.raiz / "clones/a"), str(caja))
+        (caja / ".gitignore").write_text("node_modules\n")
+        (caja / "node_modules").mkdir()
+        self.correr()
+        self.assertTrue((caja / "node_modules").exists(), "sin decir donde viven las cajas, un clon no se toca")
+        disco.adelgazar([str(self.raiz)], 3, True, lambda: [], ahora=time.time() + 10 * DIA,
+                        de_cajas=str(self.raiz / "wt"))
+        self.assertFalse((caja / "node_modules").exists())
+        self.assertTrue((caja / ".gitignore").exists())
+
+    def test_en_un_nodo_git_corre_en_la_caja_y_borrar_en_el_host(self):
+        with mock.patch.object(bx, "leer_env", return_value={"WORKSPACE": "/ws"}), \
+                mock.patch.object(bx, "bitacora"), mock.patch.object(disco, "adelgazar") as ad:
+            ad.return_value = {"mb": 0, "worktrees": [], "fallos": []}
+            bx.op_adelgazar(argparse.Namespace(raiz=None, dias=3, aplicar=True))
+        self.assertEqual(ad.call_args.kwargs["git"][:3], ["docker", "exec", "-i"])
+        self.assertEqual(ad.call_args.kwargs["de_cajas"], "/ws/wt")
+        self.assertEqual(ad.call_args.args[4], ["sudo", "-u", "agent"])
+
     def test_si_no_se_sabe_que_esta_en_uso_no_borra(self):
         r = self.correr(uso=None)
         self.assertFalse(r["aplicado"])
@@ -130,6 +152,7 @@ class LimpiarSigue(unittest.TestCase):
             return {"path": p}
 
         with mock.patch.object(bx, "leer_env", return_value={"WORKSPACE": "/ws"}), \
+                mock.patch.object(bx, "caja_corriendo", return_value=True), \
                 mock.patch.object(bx, "listar_worktrees", return_value=["/ws/malo", "/ws/bueno"]), \
                 mock.patch.object(bx, "clasificar", side_effect=its), \
                 mock.patch.object(bx, "podar_uno", side_effect=podar), mock.patch.object(bx, "bitacora"):

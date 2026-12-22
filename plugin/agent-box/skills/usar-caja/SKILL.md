@@ -18,7 +18,8 @@ repo de agent-box. `boxd ayuda` lista todos los verbos.
 Necesitás cuatro cosas. Si falta alguna, preguntá; no la inventes.
 
 1. El número del work item y su título.
-2. El worktree: un checkout del repo en la rama de trabajo.
+2. El worktree: un clon propio del repo (`git clone URL DIR`), parado en la rama de trabajo. No un
+   `git worktree`: boxd lo rechaza en el alta (`worktree_enlazado`).
 3. El harness de ese repo: el JSON con sus gates. No lo escribas vos ni lo edites para que algo pase.
 4. Los criterios de aceptación de la US, uno por línea con su clave (`AC1: ...`), y los umbrales de
    carga si la US los trae. Son lo que se refina en el paso 3.
@@ -64,9 +65,12 @@ Necesitás cuatro cosas. Si falta alguna, preguntá; no la inventes.
    `boxd --aplicar --salida ejecutar publicar --wi ID --descripcion ARCHIVO`. `ejecutar` vale para
    cualquier proveedor. La descripción es opcional pero conviene: un Markdown, guardado fuera del
    repo, con una sección `## Qué cambia` y otra `## A tener en cuenta al revisar`; boxd las copia
-   al comentario del ticket junto con los e2e y los gates. boxd pushea la rama (fast-forward,
-   con la identidad de quien corrió `sudo`), reusa el PR si ya existe o lo abre, y comenta una
-   vez. Además adjunta el reporte e2e al work item y comenta la tabla AC, journey, rojo inicial y
+   al comentario del ticket junto con los e2e y los gates. Con `--salida ejecutar` hace falta
+   `--docker` (si no, `sin_docker`). boxd empuja el commit que fijó al empezar (el del veredicto),
+   desde su propio repo y a la rama que él calcula (la registrada en el alta o
+   `branchPrefix`+ID, nunca `main`/`qa`/el destino del PR), fast-forward y con la identidad de
+   quien corrió `sudo`; reusa el PR si ya existe y está en ese commit, o lo abre, y comenta una
+   vez. No commitees mientras corre `publicar`: si el HEAD cambia, no sale nada (`sha_cambio`). Además adjunta el reporte e2e al work item y comenta la tabla AC, journey, rojo inicial y
    verde final. Si frena, el motivo sale en la línea de error: leelo antes de reintentar.
 9. **Aprobar, con consentimiento.** Mostrale a la persona el veredicto de la caja
    (`boxctl aprobar --wi ID` sin `--aplicar` dice qué votaría y por qué) y preguntale si aprueba
@@ -188,9 +192,22 @@ cajas del mismo WI, `123-api` y `123-web` cuelgan las dos del 123.
 | `sin_rojo` | Carril urgente: boxd no vio fallar el test que reproduce el bug. Corré `boxd paso --gate repro` sin el arreglo |
 | `urgente_excluido` | El arreglo toca un área sensible: caja normal |
 | `pr_abierto` | El PR ya no es borrador: `publicar` sin `--urgente` |
-| `sin_tests` | La rama cambia código y no toca tests: escribí el test, no desactives la regla. También si el commit quedó en la rama destino: cuenta desde el alta |
+| `sin_tests` | El commit cambia código y no trae tests: escribí el test y **commitealo** (un test sin commitear no cuenta), no desactives la regla. Se mide desde el commit del alta |
 | `sin_veredicto`, `veredicto_viejo` | Falta la revisión de este commit (paso 6) |
 | `veredicto_autor` | `--quien` es el autor del commit. Tiene que firmar otro |
+| `reglas_git` | boxd no pudo leer la rama, el commit o su autor con git, y sin eso no evalúa las reglas. Mirá el detalle (repo roto, commit del alta que ya no existe); no hay forma de saltearlo |
+| `worktree_enlazado` (en `caja alta`) | El directorio es un `git worktree`. Hace falta un clon propio (`git clone`); si la caja ya existía, la persona corre `boxd --docker --aplicar migrar --wi ID` |
+| `rama_protegida`, `rama_invalida` | La rama de salida sería `main`, `qa`, el destino del PR o un nombre inválido. No la cambies vos: avisá |
+| `entrega` | boxd no pudo traer el commit de la caja a su repo (bundle o repo roto, clon shallow). Pasale el detalle a la persona |
+| `sha_cambio` | El HEAD cambió mientras corrían los gates. Repetí `publicar` (y el veredicto, si el harness lo pide) sin commitear en el medio |
+| `arbol_sucio` | Hay archivos versionados modificados sin commitear: lo que corren los gates no es lo que sale. Commiteá (y pedí veredicto de nuevo si el harness lo exige) o descartá el cambio |
+| `sin_remoto`, `remoto_no_permitido` | El harness no dice a qué repo se publica (falta `tracker.orgUrl`/`project` o `tracker.remote`), o la URL no es https al repo del tracker. Lo arregla quien mantiene el harness: avisá. El `origin` del clon no cuenta |
+| `clon_no_confiable`, `alternates` | boxd no puede ubicar el clon de una caja vieja, o el clon declara objetos en otro directorio. Avisá; no toques el `.git` |
+| `sin_datos` | La caja está apagada y boxd no tiene su último commit: `boxd retomar --wi ID` |
+| `migracion_rota` | Una migración falló y no pudo volver atrás. No publiques ni reintentes: pasale el detalle a la persona (`boxd estado --wi ID`) |
+| `sin_docker` | `--salida ejecutar` sin `--docker`. La salida real corre los gates en la caja |
+| `pr_otro_commit` | El PR abierto de la rama no está en el commit que boxd fijó. Repetí `publicar` una vez; si sigue, alguien empujó a la rama por fuera: avisá |
+| `caja_sucia` | La caja tiene un montaje prohibido (el socket de docker, o un `.git` que no es el de su worktree). No lo arregles vos: avisá |
 | `veredicto_sin_nota` | La regla informe exige una nota de qué se miró |
 | `informe_sin_plan`, `informe_sin_evidencia` | Falta el plan o un archivo por AC en `.caja/evidencia/` (png si el journey toca pantalla). Sin eso no hay `.caja/informe.html` y no se publica |
 | `e2e_ausente`, `e2e_viejo`, `e2e_rojo` | El gate de e2e no dejó su reporte en esta corrida, o tiene tests rojos o salteados |

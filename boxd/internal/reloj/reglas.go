@@ -32,15 +32,6 @@ type Veredicto struct {
 	TS       string `json:"ts"`
 }
 
-// Head devuelve el commit del worktree.
-func (GitCLI) Head(ctx context.Context, worktree string) string {
-	out, err := comandoGit(ctx, worktree, "rev-parse", "HEAD").Output()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
-}
-
 type conHead interface {
 	Head(context.Context, string) string
 }
@@ -81,48 +72,60 @@ func AnotarVeredicto(ctx context.Context, st Store, g Git, id string, aprobado b
 	return w, st.Save(w)
 }
 
-func cuentaTocados(ctx context.Context, g Git, worktree, base string) (codigo, tests, e2e int, ok bool) {
-	tocados, err := g.Tocados(ctx, worktree, base)
-	if err != nil {
-		return 0, 0, 0, false
-	}
-	for _, rel := range tocados {
-		switch Clasificar(rel) {
-		case EtapaCodigo:
-			codigo++
-		case EtapaTests:
-			tests++
-		case EtapaE2E:
-			e2e++
-		}
-	}
-	return codigo, tests, e2e, true
+// commitFijo es el commit que publicar importó al repo de boxd, con su autor leído de ahí.
+type commitFijo struct {
+	SHA, Autor, Mail string
+	AutorOK          bool
+	// Cambios: lo que el commit cambia desde el commit del alta (y el error, si no se pudo).
+	Cambios    []string
+	ErrCambios error
 }
 
+// conCommiteados lo cumple un Git que sabe listar lo commiteado desde el alta.
+type conCommiteados interface {
+	Commiteados(ctx context.Context, w WI) ([]string, error)
+}
+
+const codReglasGit = "reglas_git"
+
 // chequearReglas devuelve el código de la primera regla que no se cumple, o vacío.
-func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time) (codigo, detalle string) {
-	if w.Reglas.TestsConCodigo && g != nil {
-		cod, tests, e2e, ok := 0, 0, 0, false
-		if a, err := Observar(ctx, g, w, ahora); err == nil {
-			ok = true
-			cod = a.Archivos[EtapaCodigo]
-			tests = a.Archivos[EtapaTests]
-			e2e = a.Archivos[EtapaE2E]
+// Falla cerrado: si una regla necesita a git y git no contesta, la regla no se saltea;
+// publicar se niega con reglas_git.
+func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time, fijo *commitFijo) (codigo, detalle string) {
+	if w.Reglas.TestsConCodigo {
+		// Solo cuenta lo commiteado: el diff del commit que sale contra el commit del alta.
+		// Un test sin trackear en el worktree no llega al PR.
+		var cambios []string
+		var err error
+		switch {
+		case fijo != nil:
+			cambios, err = fijo.Cambios, fijo.ErrCambios
+		default:
+			c, ok := g.(conCommiteados)
+			if !ok || g == nil {
+				return codReglasGit, "la regla testsConCodigo necesita leer los commits de la rama y no hay git disponible"
+			}
+			cambios, err = c.Commiteados(ctx, w)
 		}
-		// origin/prTarget...HEAD es vacío si el commit está en esa rama.
-		// Desde el alta igual se ve el archivo.
-		if ok && w.BaseSHA != "" {
-			if c2, t2, e2, ok2 := cuentaTocados(ctx, g, w.Worktree, w.BaseSHA); ok2 {
-				cod += c2
-				tests += t2
-				e2e += e2
+		if err != nil {
+			return codReglasGit, "la regla testsConCodigo no pudo listar lo que cambia el commit: " + mensajeDe(err)
+		}
+		cod, tests, e2e := 0, 0, 0
+		for _, rel := range cambios {
+			switch Clasificar(rel) {
+			case EtapaCodigo:
+				cod++
+			case EtapaTests:
+				tests++
+			case EtapaE2E:
+				e2e++
 			}
 		}
-		if ok && cod > 0 && tests == 0 && e2e == 0 {
-			return "sin_tests", "la rama cambia código y no toca ningún test ni e2e"
+		if cod > 0 && tests == 0 && e2e == 0 {
+			return "sin_tests", "el commit cambia código y no trae ningún test ni e2e (los archivos sin commitear no cuentan)"
 		}
 	}
-	if cod, det := chequearUrgente(ctx, w, g); cod != "" {
+	if cod, det := chequearUrgente(ctx, w, g, fijo); cod != "" {
 		return cod, det
 	}
 	if cod, det := chequearPlan(w); cod != "" {
@@ -139,12 +142,25 @@ func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time) (codigo, 
 		if !v.Aprobado {
 			return "veredicto_rechazado", "la revisión de " + v.Quien + " rechazó este cambio: " + v.Nota
 		}
-		if h, ok := g.(conHead); ok {
-			if sha := h.Head(ctx, w.Worktree); sha != "" && sha != v.SHA {
-				return "veredicto_viejo", "la revisión es de otro commit (" + corto(v.SHA) + "); el actual es " + corto(sha)
+		sha, nom, mail, autorOK := "", "", "", false
+		if fijo != nil {
+			sha, nom, mail, autorOK = fijo.SHA, fijo.Autor, fijo.Mail, fijo.AutorOK
+		} else {
+			if h, ok := g.(conHead); ok {
+				sha = h.Head(ctx, w.Worktree)
 			}
+			nom, mail, autorOK = leerAutor(ctx, g, w.Worktree)
 		}
-		if nom, mail, ok := leerAutor(ctx, g, w.Worktree); ok && mismoAutor(v.Quien, nom, mail) {
+		if sha == "" {
+			return codReglasGit, "no se pudo leer el commit a publicar: sin él no se sabe si la revisión es de este commit"
+		}
+		if sha != v.SHA {
+			return "veredicto_viejo", "la revisión es de otro commit (" + corto(v.SHA) + "); el actual es " + corto(sha)
+		}
+		if !autorOK {
+			return codReglasGit, "no se pudo leer el autor del commit " + corto(sha) + ": sin él no se sabe si quien revisó es otra persona"
+		}
+		if mismoAutor(v.Quien, nom, mail) {
 			return "veredicto_autor", "quien revisó es el autor del commit (" + nom + "). Tiene que firmar otro."
 		}
 		if w.Reglas.Informe && len([]rune(strings.TrimSpace(v.Nota))) < 20 {
@@ -155,19 +171,6 @@ func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time) (codigo, 
 		return "informe_sin_plan", "la regla informe exige un plan validado, con un journey por criterio"
 	}
 	return "", ""
-}
-
-// Autor es el nombre y el mail del último commit. ok es falso si git no responde.
-func (GitCLI) Autor(ctx context.Context, worktree string) (string, string, bool) {
-	out, err := comandoGit(ctx, worktree, "log", "-1", "--format=%an%x00%ae").Output()
-	if err != nil {
-		return "", "", false
-	}
-	p := strings.SplitN(strings.TrimRight(string(out), "\n"), "\x00", 2)
-	if len(p) != 2 || strings.TrimSpace(p[0]) == "" {
-		return "", "", false
-	}
-	return p[0], strings.TrimSpace(p[1]), true
 }
 
 func leerAutor(ctx context.Context, g Git, worktree string) (string, string, bool) {

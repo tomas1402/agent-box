@@ -3,7 +3,6 @@ package reloj
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -69,7 +68,7 @@ type ReporteCarga struct {
 }
 
 func LeerReporteCarga(path string) (ReporteCarga, error) {
-	b, err := os.ReadFile(path)
+	b, err := leerArtefacto(path)
 	if err != nil {
 		return ReporteCarga{}, err
 	}
@@ -189,7 +188,7 @@ func evaluarCarga(w WI, desde time.Time) (porAC map[string][]string, codigo, det
 	if err != nil {
 		return nil, "carga_sin_reporte", "carga.reporte fuera del worktree"
 	}
-	if _, err := os.Stat(full); err != nil {
+	if _, err := statArtefacto(full); err != nil {
 		return nil, "carga_sin_reporte", "el gate de carga no dejó " + filepath.ToSlash(w.CargaReporte)
 	}
 	if !artefactoFresco(w.Worktree, w.CargaReporte, desde) {

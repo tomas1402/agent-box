@@ -21,7 +21,13 @@ type gitUrgente struct{ tocados []string }
 func (g *gitUrgente) Tocados(context.Context, string, string) ([]string, error) {
 	return g.tocados, nil
 }
-func (g *gitUrgente) Head(context.Context, string) string { return "abcdef123456" }
+func (g *gitUrgente) Commiteados(context.Context, WI) ([]string, error) { return g.tocados, nil }
+func (g *gitUrgente) Autor(context.Context, string) (string, string, bool) {
+	return "autora", "autora@example.com", true
+}
+func (g *gitUrgente) Head(context.Context, string) string {
+	return "abcdef1234567890abcdef1234567890abcdef12"
+}
 func (g *gitUrgente) Rama(context.Context, string) string { return "fix/123" }
 
 func urgente(t *testing.T) (Store, string, *gitUrgente, func(*Registro, bool) Informe) {
@@ -174,6 +180,12 @@ func TestConciliarNoDaPorListoUnBorradorConLaSuiteVerde(t *testing.T) {
 	if inf := pub(&Registro{PRs: borrador, FallarEn: "wi"}, false); inf.Codigo != "wi" {
 		t.Fatalf("%+v", inf)
 	}
+	// Con repo de boxd la corrida anota el commit que certificó.
+	w, _ := st.Load("123")
+	w.Corrida.SHA = g.Head(context.Background(), wt)
+	if err := st.Save(w); err != nil {
+		t.Fatal(err)
+	}
 	_, _, err := Conciliar(context.Background(), st, "123", &Registro{PRs: borrador}, g, true, ahoraFijo())
 	if e, ok := err.(*Error); !ok || e.Codigo != "pr_borrador" {
 		t.Fatalf("%v", err)
@@ -207,5 +219,51 @@ func TestBorradorEnGitHub(t *testing.T) {
 	c := github{}.SacarBorrador(w, "https://github.com/a/b/pull/42", "d")
 	if len(c) != 2 || strings.Join(c[1], " ") != "gh pr ready 42 --repo a/b" {
 		t.Fatalf("%v", c)
+	}
+}
+
+// Con la entrega real, el borrador empuja el commit fijado, y no sale si la caja lo mueve
+// mientras corren los gates cortos. El área sensible se mira en lo commiteado.
+func TestUrgenteSaleConElCommitFijado(t *testing.T) {
+	cfg := strings.Replace(cfgUrgente, `"repo":"r","orgUrl":"https://dev.azure.com/o"`, `"repo": "repo-demo"`, 1)
+	cfg = strings.Replace(cfg, "test -f arreglado", "test -f src/arreglado.ts", 1)
+	st, wt, _ := cajaConClon(t, cfg)
+	if err := HacerUrgente(st, "123", filepath.Join(filepath.Dir(wt), "harness.json")); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	git := GitCLI{Store: st}
+	commitear(t, wt, "src/precio.spec.ts", "test que reproduce")
+	verRojo(t, st, git)
+	sha := commitear(t, wt, "src/arreglado.ts", "arreglo")
+	pub := func(r Runner, reg *Registro) Informe {
+		inf, err := Publicar(ctx, st, "123", Opciones{Aplicar: true, Perfil: PerfilPorDefecto(), Runner: r,
+			Sonda: SondaVacia{}, Salida: reg, Git: git, Entrega: Entrega{Store: st}, Urgente: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inf
+	}
+	reg := &Registro{}
+	if inf := pub(Bash{}, reg); inf.Codigo != "borrador_abierto" {
+		t.Fatalf("%+v", inf)
+	}
+	if llamadasCon(reg, sha+":refs/heads/fix/123") != 1 || llamadasCon(reg, "--draft true") != 1 {
+		t.Fatalf("%v", reg.Llamadas)
+	}
+	reg = &Registro{}
+	n := 0
+	mueve := &cuenta{fn: func(dir string) {
+		if n++; n == 1 {
+			commitear(t, dir, "src/colado.ts", "colado durante los gates")
+		}
+	}}
+	if inf := pub(mueve, reg); inf.Codigo != "sha_cambio" || len(reg.Llamadas) != 0 {
+		t.Fatalf("%+v %v", inf, reg.Llamadas)
+	}
+	commitear(t, wt, "src/auth/x.ts", "toca autenticacion")
+	reg = &Registro{}
+	if inf := pub(Bash{}, reg); inf.Codigo != "urgente_excluido" || len(reg.Llamadas) != 0 {
+		t.Fatalf("%+v %v", inf, reg.Llamadas)
 	}
 }

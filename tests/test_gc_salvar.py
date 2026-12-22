@@ -1,3 +1,4 @@
+import os
 import argparse
 import subprocess
 import tempfile
@@ -71,6 +72,9 @@ class GcProcesos(unittest.TestCase):
         self.assertEqual((r["acciones"], r["alerta"]), ([], True))
 
 
+CAJA_VIVA = {"State": {"Running": True}}
+
+
 class Salvar(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp())
@@ -84,7 +88,7 @@ class Salvar(unittest.TestCase):
 
     def test_snapshot_no_toca_head_index_ni_archivos(self):
         antes = (self.g("rev-parse", "HEAD").stdout, self.g("status", "--porcelain").stdout)
-        with mock.patch.object(bx, "COMO_AGENT", []):
+        with mock.patch.object(bx, "EN_CAJA", []):
             s = bx.snapshot_wip(str(self.d), {"GIT_NAME": "Operador", "GIT_EMAIL": "t@x"}, "20261103-1200")
         self.assertEqual((self.g("rev-parse", "HEAD").stdout, self.g("status", "--porcelain").stdout), antes)
         self.assertEqual(s["ref"], "refs/wip/feature/x/20261103-1200")
@@ -94,24 +98,82 @@ class Salvar(unittest.TestCase):
         self.assertEqual(self.g("rev-parse", f"{s['ref']}^").stdout, antes[0])
         self.assertNotIn("claude", self.g("log", "-1", "--format=%B", s["ref"]).stdout.lower())
 
+    def test_config_del_agente_no_hace_correr_nada(self):
+        marca = self.d.parent / (self.d.name + ".marca")
+        script = self.d.parent / (self.d.name + ".sh")
+        script.write_text(f"#!/bin/sh\ntouch {marca}\n"); script.chmod(0o755)
+        hooks = Path(tempfile.mkdtemp())
+        for h in ("post-index-change", "pre-commit", "reference-transaction"):
+            (hooks / h).write_text(f"#!/bin/sh\ntouch {marca}\n"); (hooks / h).chmod(0o755)
+        self.g("config", "core.fsmonitor", str(script)); self.g("config", "core.hooksPath", str(hooks))
+        # Control: un git status común sí corre lo plantado. Si no, este test no prueba nada.
+        subprocess.run(["git", "-C", str(self.d), "status", "--porcelain"], capture_output=True)
+        if not marca.exists():
+            self.skipTest("este git no corre el fsmonitor plantado")
+        marca.unlink()
+        with mock.patch.object(bx, "EN_CAJA", []):
+            bx.clasificar(str(self.d))
+            bx.snapshot_wip(str(self.d), {"GIT_NAME": "Operador", "GIT_EMAIL": "t@x"}, "20261214-1200")
+        self.assertFalse(marca.exists(), "boxctl ejecutó un hook o el fsmonitor del repo del agente")
+
     def test_dry_run_no_escribe_refs(self):
         cfg = {"WORKSPACE": str(self.d.parent)}
-        with mock.patch.object(bx, "COMO_AGENT", []), mock.patch.object(bx, "leer_env", return_value=cfg), \
-                mock.patch.object(bx, "inspeccionar_caja", return_value=None), \
+        with mock.patch.object(bx, "EN_CAJA", []), mock.patch.object(bx, "leer_env", return_value=cfg), \
+                mock.patch.object(bx, "inspeccionar_caja", return_value=CAJA_VIVA), \
                 mock.patch.object(bx, "listar_worktrees", return_value=[str(self.d)]):
             r = bx.op_salvar(argparse.Namespace(aplicar=False))
         self.assertEqual(len(r["salvados"]), 1)
         self.assertEqual(self.g("for-each-ref", "refs/wip").stdout, "")
 
-    def test_aplicar_con_la_caja_caida_deja_el_ref_local(self):
+    def test_aplicar_deja_el_ref_local_aunque_el_push_falle(self):
         cfg = {"WORKSPACE": str(self.d.parent), "GIT_NAME": "T", "GIT_EMAIL": "t@x"}
-        with mock.patch.object(bx, "COMO_AGENT", []), mock.patch.object(bx, "leer_env", return_value=cfg), \
-                mock.patch.object(bx, "inspeccionar_caja", return_value=None), \
+        with mock.patch.object(bx, "EN_CAJA", []), mock.patch.object(bx, "leer_env", return_value=cfg), \
+                mock.patch.object(bx, "inspeccionar_caja", return_value=CAJA_VIVA), \
                 mock.patch.object(bx, "bitacora"), \
                 mock.patch.object(bx, "listar_worktrees", return_value=[str(self.d)]):
             r = bx.op_salvar(argparse.Namespace(aplicar=True))
-        self.assertFalse(r["salvados"][0]["pusheado"])
+        self.assertFalse(r["salvados"][0]["pusheado"])  # el repo de prueba no tiene origin
         self.assertIn("refs/wip/feature/x/", self.g("for-each-ref", "refs/wip").stdout)
+
+    def test_git_corre_adentro_de_la_caja_nunca_en_el_host(self):
+        vistos = []
+        def sh_falso(cmd, timeout=60, inp=None):
+            vistos.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(bx, "sh", side_effect=sh_falso):
+            bx.clasificar("/ws/wt/1")
+            bx._git("/ws/wt/1", "status")
+        gits = [c for c in vistos if "git" in c]
+        self.assertTrue(gits)
+        for c in gits:
+            self.assertEqual(c[:5], ["docker", "exec", "-u", "agent", bx.BOX], c)
+
+    def test_con_la_caja_apagada_no_hay_datos_y_no_corre_nada_del_repo(self):
+        # Un filtro plantado en el clon: con la caja apagada boxctl no corre git en el host.
+        marca = self.d.parent / (self.d.name + ".filtro")
+        script = self.d.parent / (self.d.name + ".filtro.sh")
+        script.write_text(f"#!/bin/sh\ntouch {marca}\ncat\n"); script.chmod(0o755)
+        (self.d / ".gitattributes").write_text("* filter=trampa\n")
+        self.g("config", "filter.trampa.clean", str(script)); self.g("config", "filter.trampa.smudge", str(script))
+        (self.d / "a.txt").write_text("tres\n")
+        subprocess.run(["git", "-C", str(self.d), "status", "--porcelain"], capture_output=True)
+        if not marca.exists():
+            self.skipTest("este git no corre el filtro plantado")
+        marca.unlink()
+        real = os.path.realpath(str(self.d))
+        cfg = {"WORKSPACE": os.path.dirname(real), "GIT_NAME": "T", "GIT_EMAIL": "t@x"}
+        with mock.patch.object(bx, "leer_env", return_value=cfg), mock.patch.object(bx, "bitacora"), \
+                mock.patch.object(bx, "inspeccionar_caja", return_value={"State": {"Running": False}}), \
+                mock.patch.object(bx, "listar_worktrees", return_value=[real]):
+            salvar = bx.op_salvar(argparse.Namespace(aplicar=True))
+            limpiar = bx.op_limpiar(argparse.Namespace(aplicar=True))
+            with self.assertRaises(bx.BoxError) as e:
+                bx.podar_uno(cfg, str(self.d))
+        self.assertTrue(salvar["sinDatos"] and limpiar["sinDatos"])
+        self.assertEqual((salvar["salvados"], limpiar["worktrees"], limpiar["podados"]), ([], [], []))
+        self.assertEqual(e.exception.codigo, "dependencia_faltante")
+        self.assertFalse(marca.exists(), "boxctl corrio git en el host sobre el repo del agente")
+        self.assertEqual(self.g("for-each-ref", "refs/wip").stdout, "")
 
 
 class CajaReiniciarSalva(unittest.TestCase):

@@ -56,6 +56,24 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 		} else {
 			fmt.Fprintf(w, "work item %v admitido, sin caja (falta --docker)\n", d["wi"])
 		}
+	case d["convertir"] != nil: // migrar
+		if d["codigo"] == "seco" {
+			que := "ya es un clon: solo recrearía la caja y verificaría sus montajes"
+			if d["convertir"] == true {
+				que = fmt.Sprintf("convertiría el git worktree (clon %v) en un clon propio, en el lugar, y recrearía la caja", d["clon"])
+			}
+			fmt.Fprintf(w, "migrar %v (sin --docker --aplicar): %s. Remoto: %s\n", d["wi"], que, o(d["remoto"], "(el harness no trae la URL del repo)"))
+		} else if ok {
+			fmt.Fprintf(w, "work item %v migrado a clon propio; caja recreada sin el .git del clon\n", d["wi"])
+		}
+		if d["deshecho"] == true {
+			fmt.Fprintf(w, "migrar %v falló y se volvió atrás: el worktree y la caja quedaron como estaban\n", d["wi"])
+		}
+		if avisos, si := d["avisos"].([]any); si {
+			for _, a := range avisos {
+				fmt.Fprintf(w, "  %v\n", a)
+			}
+		}
 	case d["version"] != nil:
 		fmt.Fprintf(w, "boxd %v\n", d["version"])
 	case ok:
@@ -154,6 +172,9 @@ func unaCaja(w io.Writer, c map[string]any) {
 		fmt.Fprintln(w, " ", t)
 	}
 	fmt.Fprintf(w, "  worktree: %v\n", c["worktree"])
+	if c["modelo"] == "viejo" && c["quemada"] != true {
+		fmt.Fprintf(w, "  modelo viejo: la caja tiene montado el .git del clon. `boxd --docker --aplicar migrar --wi %v` la pasa a clon propio\n", c["id"])
+	}
 	if g := o(c["ultimoGate"], ""); g != "" {
 		fmt.Fprintf(w, "  frenado en %s, %v de 3 fallos seguidos\n", g, c["fallosSeguidos"])
 	}
@@ -178,6 +199,7 @@ func tabla(w io.Writer, cajas []any) {
 		return
 	}
 	fmt.Fprintf(w, "%-10s %-11s %-12s %-12s %s\n", "WI", "FASE", "ETAPA", "RAM", "AHORA")
+	viejas := 0
 	for _, x := range cajas {
 		c, _ := x.(map[string]any)
 		etapa, detalle, ram := "-", "", "sin caja"
@@ -189,10 +211,17 @@ func tabla(w io.Writer, cajas []any) {
 		} else if _, hay := c["metricas"]; !hay {
 			ram = "-"
 		}
+		if c["modelo"] == "viejo" && c["quemada"] != true {
+			viejas++
+			detalle = strings.TrimSpace("[modelo viejo] " + detalle)
+		}
 		if q, _ := c["quietaDias"].(float64); q > 0 {
 			detalle = strings.TrimSpace(fmt.Sprintf("%s · quieta hace %.0f días", detalle, q))
 		}
 		fmt.Fprintf(w, "%-10v %-11v %-12s %-12s %s\n", c["id"], c["fase"], etapa, ram, detalle)
+	}
+	if viejas > 0 {
+		fmt.Fprintf(w, "%d en modelo viejo (la caja tiene montado el .git del clon): `boxd --docker --aplicar migrar --wi ID` las pasa a clon propio\n", viejas)
 	}
 }
 

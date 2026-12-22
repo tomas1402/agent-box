@@ -26,11 +26,28 @@ type Salida interface {
 	AbrirPR(ctx context.Context, argv []string) (url string, err error)
 	// BuscarPR corre el comando que lista los PR de la rama y devuelve su stdout.
 	BuscarPR(ctx context.Context, argv []string) (string, error)
-	// Empujar sube la rama al remoto, solo fast-forward (nunca force).
-	Empujar(ctx context.Context, worktree, rama string) error
+	// Empujar sube un commit exacto a la rama del remoto, solo fast-forward (nunca force).
+	Empujar(ctx context.Context, p Empuje) error
+}
+
+// Empuje es el push de publicar: el commit certificado, desde el repo de boxd, a la URL
+// registrada en el alta. Nada de esto sale del worktree del agente.
+type Empuje struct {
+	Repo string // el repo de boxd del WI
+	URL  string // RemotoDeWI
+	// Tracker: contra él se valida la URL antes de empujar.
+	Tracker Tracker
+	SHA     string
+	Rama    string
+	// Worktree solo decide con qué usuario sale el push cuando boxd corre como root sin sudo.
+	Worktree string
 }
 
 type Opciones struct {
+	// Entrega trae el trabajo de la caja al repo de boxd. Con ella publicar fija el commit
+	// antes de los gates, lo recompara antes del push y empuja ese commit. Sin ella (los
+	// tests de la librería) no hay commit fijado y una salida real se niega a empujar.
+	Entrega Entregador
 	Aplicar bool
 	Perfil  Perfil
 	Vivas   []CajaViva
@@ -154,6 +171,57 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		inf.Codigo, inf.Detalle = "sin_dependencias", detalleSinDependencias(w)
 		return inf, nil
 	}
+	if w.MigracionRota != nil {
+		inf.Codigo, inf.Detalle = "migracion_rota", w.MigracionRota.Detalle
+		return inf, nil
+	}
+	// La rama de salida la decide boxd, y nunca es una protegida.
+	rama, errRama := RamaDestino(w)
+	if errRama != nil && !sinProveedor(w.Tracker) {
+		er := errRama.(*Error)
+		inf.Codigo, inf.Detalle = er.Codigo, er.Mensaje
+		return inf, nil
+	}
+	// El commit se fija acá: es el que se revisa, el que corren los gates y el que se empuja.
+	var fijo *commitFijo
+	if opt.Entrega != nil {
+		if w.Modelo == ModeloClon {
+			if cod, det := montajesDeClon(opt.Sonda, w); cod != "" {
+				inf.Codigo, inf.Detalle = cod, det
+				return inf, nil
+			}
+		}
+		// Un estado anterior a que el alta registrara la URL: sale del tracker pineado.
+		w.Remoto = RemotoDeWI(w)
+		sha, e := opt.Entrega.Importar(ctx, w)
+		if e != nil {
+			inf.Codigo, inf.Detalle = "entrega", mensajeDe(e)
+			return inf, nil
+		}
+		if sha != "" {
+			fijo = &commitFijo{SHA: sha}
+			fijo.Autor, fijo.Mail, fijo.AutorOK = opt.Entrega.Autor(ctx, w, sha)
+			if w.Reglas.TestsConCodigo {
+				fijo.Cambios, fijo.ErrCambios = opt.Entrega.Cambios(ctx, w, sha)
+			}
+		}
+	}
+	// Los gates corren sobre los archivos del worktree, y lo que se empuja es el commit. Si
+	// hay archivos versionados modificados sin commitear, los gates certificarían otra cosa.
+	if s, ok := opt.Git.(interface {
+		Sucios(context.Context, string) ([]string, error)
+	}); ok && fijo != nil {
+		sucios, e := s.Sucios(ctx, w.Worktree)
+		if e != nil {
+			inf.Codigo, inf.Detalle = codReglasGit, "no se pudo comparar el worktree con el commit "+corto(fijo.SHA)+": "+mensajeDe(e)
+			return inf, nil
+		}
+		if len(sucios) > 0 {
+			inf.Codigo = "arbol_sucio"
+			inf.Detalle = fmt.Sprintf("hay %d archivos versionados modificados sin commitear (el primero: %s). publicar empuja el commit %s: commiteá o descartá esos cambios para que los gates corran sobre lo que sale", len(sucios), sucios[0], corto(fijo.SHA))
+			return inf, nil
+		}
+	}
 	// Las reglas de proceso van antes que los gates: no gastan RAM y no cuentan como fallo.
 	reglas := w
 	if opt.Urgente {
@@ -167,7 +235,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		}
 		reglas.Reglas.Veredicto = false // la revisión llega con el PR en borrador
 	}
-	if cod, det := chequearReglas(ctx, reglas, opt.Git, opt.ahora()); cod != "" {
+	if cod, det := chequearReglas(ctx, reglas, opt.Git, opt.ahora(), fijo); cod != "" {
 		inf.Codigo, inf.Detalle = cod, det
 		return inf, nil
 	}
@@ -219,6 +287,9 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 			inf.Memoria.Subio, inf.Memoria.BurstMB = true, vv.pedido
 		}
 		cerrarCorrida(ctx, &w, &inf, tipo, inicio, t0, tiempos, opt.Git, opt.ahora())
+		if fijo != nil && w.Corrida != nil {
+			w.Corrida.SHA = fijo.SHA
+		}
 		if e := st.Save(w); e != nil && err == nil {
 			err = e
 		}
@@ -235,7 +306,9 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		inf.Gates = append(inf.Gates, res)
 	}
 	if opt.Urgente {
-		publicarBorrador(ctx, &w, &inf, opt, prov)
+		if primerFallo(inf.Gates) != "" || !commitCambio(ctx, &w, &inf, opt, fijo, opt.ahora()) {
+			publicarBorrador(ctx, &w, &inf, opt, prov, rama, shaDe(ctx, w, opt, fijo))
+		}
 		return inf, nil
 	}
 	codigoViaje, err := aplicarViajes(ctx, &w, &inf, opt, inicio)
@@ -298,6 +371,9 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		return inf, nil
 	}
 
+	if commitCambio(ctx, &w, &inf, opt, fijo, ahora) {
+		return inf, st.Save(w)
+	}
 	if sinProveedor(w.Tracker) {
 		// Sin tracker: los gates deciden y no se escribe afuera.
 		if opt.Ensayo {
@@ -318,20 +394,10 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		return inf, nil
 	}
 
-	if r, ok := opt.Git.(interface {
-		Rama(context.Context, string) string
-	}); ok {
-		w.Rama = r.Rama(ctx, w.Worktree)
-	}
+	w.Rama = rama
 	w.ponerEtapa(EtapaPublicando, "push, PR y comentario en el WI", ahora)
 	_ = st.Save(w)
-	rama := o(w.Rama, w.BranchPrefix+w.ID)
-	head := ""
-	if h, ok := opt.Git.(interface {
-		Head(context.Context, string) string
-	}); ok {
-		head = h.Head(ctx, w.Worktree)
-	}
+	head := shaDe(ctx, w, opt, fijo)
 	descripcion := "Reloj: gates duros en cero. Nada fue mergeado."
 	ticket := w.NumeroTicket()
 	if opt.Descripcion != "" {
@@ -352,7 +418,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		return inf, nil
 	}
 	if !opt.Ensayo {
-		if err := opt.Salida.Empujar(ctx, w.Worktree, rama); err != nil {
+		if err := opt.Salida.Empujar(ctx, empujeDe(w, opt, rama, head)); err != nil {
 			return frenar("push", err)
 		}
 	}
@@ -362,6 +428,12 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	} else {
 		for _, p := range prov.LeerPRs(salidaLista) {
 			if p.Estado == "abierto" {
+				// Un PR abierto se reusa solo si muestra el commit certificado. Después del
+				// push la punta de la rama es ese commit; si el PR dice otro, alguien empujó
+				// a la rama por fuera del reloj (o el tracker todavía no lo refrescó).
+				if fijo != nil && !opt.Ensayo && p.Head != fijo.SHA {
+					return frenar("pr_otro_commit", &Error{Mensaje: "el PR abierto " + p.URL + " está en " + o(corto(p.Head), "un commit que el tracker no informa") + " y el commit certificado es " + corto(fijo.SHA) + ". Si el push recién salió, repetí publicar; si no, alguien empujó a " + rama + " por fuera del reloj"})
+				}
 				url, borrador = p.URL, p.Borrador
 				break
 			}
@@ -378,6 +450,28 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 			return frenar("pr", err)
 		}
 		url = o(prov.URL(salidaPR), salidaPR)
+		// El PR recién abierto también tiene que mostrar el commit certificado: entre el push
+		// y el alta del PR alguien pudo empujar otra cosa a la rama.
+		if fijo != nil && !opt.Ensayo {
+			lista, err := opt.Salida.BuscarPR(ctx, prov.PRsDeRama(w, rama))
+			if err != nil {
+				return frenar("pr", err)
+			}
+			// Se busca ese PR, por el número que devolvió su creación: otro PR abierto de la
+			// misma rama no dice nada del que se acaba de abrir.
+			id := idDePR(url)
+			visto, hay := "", false
+			for _, p := range prov.LeerPRs(lista) {
+				if id != "" && p.ID == id {
+					hay, visto = p.Estado == "abierto", p.Head
+					break
+				}
+			}
+			if !hay || visto != fijo.SHA {
+				w.PR = url
+				return frenar("pr_otro_commit", &Error{Mensaje: "el PR " + url + " se abrió, pero el tracker lo muestra en " + o(corto(visto), "un commit que no informa") + " y el commit certificado es " + corto(fijo.SHA) + ": alguien empujó a " + rama + " por fuera del reloj. No queda listo"})
+			}
+		}
 	}
 	// Un PR ya mergeado con este commit ya tuvo su comentario (antes se comentaba antes de
 	// abrir el PR): volver a comentar solo duplica.
@@ -464,8 +558,9 @@ func chequearE2E(w WI, inicio time.Time) (string, string) {
 	if err != nil {
 		return "", "e2e_fuera"
 	}
-	st, err := os.Stat(full)
-	if err != nil {
+	// Un enlace no es evidencia: el reporte es un archivo común adentro del worktree.
+	st, err := statArtefacto(full)
+	if err != nil || !st.Mode().IsRegular() {
 		return full, "e2e_ausente"
 	}
 	limite := inicio.Add(-time.Second)
@@ -544,16 +639,46 @@ func tituloPR(w WI) string {
 
 // Alta copia el config al estado. No crea el contenedor.
 func Alta(st Store, id, worktree, configPath, baselinePath string, p Perfil, ahora time.Time, titulo ...string) (Spec, error) {
+	opc := OpcAlta{}
+	if len(titulo) > 0 {
+		opc.Titulo = titulo[0]
+	}
+	return AltaCon(st, id, worktree, configPath, baselinePath, p, ahora, opc)
+}
+
+// OpcAlta es lo que el operador le pasa al alta por la línea de comandos.
+type OpcAlta struct {
+	Titulo string
+	// Remoto pisa la URL que sale del harness. Se valida igual.
+	Remoto string
+	// CommitBase pisa el commit del alta: contra él se mide qué cambió la rama.
+	CommitBase string
+	// Clon: el .git del clon del que cuelga un `git worktree` (solo cajas de modelo viejo).
+	Clon string
+}
+
+func AltaCon(st Store, id, worktree, configPath, baselinePath string, p Perfil, ahora time.Time, opc OpcAlta) (Spec, error) {
+	titulo := []string{opc.Titulo}
 	spec, err := PlanCaja(id, worktree, p)
 	if err != nil {
 		return Spec{}, err
 	}
+	var previo *WI
 	if prev, err := st.Load(id); err == nil && Terminado(prev.Fase) {
 		return Spec{}, &Error{Codigo: "ya_listo", Mensaje: "el WI ya publicó"}
 	} else if err != nil {
 		if er, ok := err.(*Error); !ok || er.Codigo != "wi_no_admitido" {
 			return Spec{}, err
 		}
+	} else {
+		previo = &prev
+	}
+	// Una caja nueva trabaja sobre un clon propio. Un `git worktree` obliga a montarle el
+	// .git común del clon con escritura: eso solo sigue valiendo para las cajas que ya
+	// estaban dadas de alta así, hasta que se migren.
+	if Enlazado(worktree) && (previo == nil || previo.Modelo != ModeloViejo || filepath.Clean(previo.Worktree) != filepath.Clean(worktree)) {
+		return Spec{}, &Error{Codigo: "worktree_enlazado", Mensaje: worktree + " es un `git worktree`: la caja necesitaría el .git del clon montado con escritura. Usá un clon propio (`git clone URL " + worktree + "`)" +
+			map[bool]string{true: "", false: "; si la caja ya existía con el modelo viejo, `boxd migrar --wi " + id + "`"}[previo == nil]}
 	}
 	pin, err := LeerConfig(configPath)
 	if err != nil {
@@ -570,10 +695,71 @@ func Alta(st Store, id, worktree, configPath, baselinePath string, p Perfil, aho
 	}
 	w.Worktree = worktree
 	w.Baseline = base
-	w.BaseSHA = (GitCLI{}).Head(context.Background(), worktree)
+	w.Modelo = ModeloClon
+	ctx := context.Background()
+	hayGit := false
+	if _, e := os.Lstat(filepath.Join(worktree, ".git")); e == nil {
+		hayGit = true
+	}
+	if previo != nil && filepath.Clean(previo.Worktree) == filepath.Clean(worktree) {
+		// Repetir el alta no vuelve a leer del repo lo que el agente ya pudo tocar, ni
+		// cambia de modelo: para eso está `boxd migrar`.
+		w.Modelo, w.Rama, w.BaseSHA, w.Clon = previo.Modelo, previo.Rama, previo.BaseSHA, previo.Clon
+	}
+	if previo != nil {
+		// Una migración rota no se borra repitiendo el alta: solo `migrar --resuelta`.
+		w.MigracionRota = previo.MigracionRota
+	}
+	if w.BaseSHA == "" && previo == nil {
+		// Solo en la primera alta. Una caja que ya existía y no tiene commit del alta (un
+		// estado viejo) no adopta el HEAD de ahora, que lo mueve el agente: la regla
+		// testsConCodigo quedaría midiendo contra el propio trabajo. Hace falta --commit-base.
+		// En el alta el clon lo preparó la persona: HEAD se lee del archivo, confinado.
+		if g, _, e := st.leerGit(WI{Worktree: worktree, Clon: w.Clon, Tracker: w.Tracker}); e == nil {
+			w.BaseSHA = g.SHA
+		}
+	}
+	// La URL del remoto sale del harness o del operador, y se valida. Nunca del clon.
+	if opc.Remoto != "" || w.Tracker.Remote != "" {
+		u := o(opc.Remoto, w.Tracker.Remote)
+		if err := ValidarRemoto(u, w.Tracker); err != nil {
+			return Spec{}, err
+		}
+		w.Remoto = u
+		if opc.Remoto != "" {
+			w.RemotoOrigen = RemotoDelOperador
+		}
+	} else {
+		w.Remoto = RemotoDeWI(w)
+	}
+	if opc.Clon != "" {
+		w.Clon = opc.Clon
+	}
+	if opc.CommitBase != "" {
+		if !esSHA(opc.CommitBase) {
+			return Spec{}, &Error{Codigo: "uso", Mensaje: "--commit-base tiene que ser un commit completo (40 hex)"}
+		}
+		w.BaseSHA = opc.CommitBase
+	}
+	if w.Rama == "" && hayGit && previo == nil {
+		// La rama en la que la persona dejó el clon, si sirve de rama de salida. Solo en la
+		// primera alta: después el HEAD ya lo pudo mover el agente.
+		if g, _, e := st.leerGit(WI{Worktree: worktree, Clon: w.Clon, Tracker: w.Tracker}); e == nil && g.Rama != "" {
+			if _, e := RamaDestino(WI{ID: id, Rama: g.Rama, PRTarget: w.PRTarget}); e == nil {
+				w.Rama = g.Rama
+			}
+		}
+	}
+	if !sinProveedor(w.Tracker) {
+		rama, err := RamaDestino(w)
+		if err != nil {
+			return Spec{}, err
+		}
+		w.Rama = rama
+	}
 	// Sin repo git (tests, demos) no hay nada que excluir.
-	if _, e := os.Stat(filepath.Join(worktree, ".git")); e == nil {
-		if err := ExcluirCaja(context.Background(), worktree); err != nil {
+	if hayGit {
+		if err := ExcluirCaja(ctx, worktree); err != nil {
 			return Spec{}, err
 		}
 	}
@@ -742,4 +928,34 @@ func Preparar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	}
 	cerrarCorrida(ctx, &w, &inf, "preparar", opt.ahora(), t0, tiempos, opt.Git, opt.ahora())
 	return inf, st.Save(w)
+}
+
+// commitCambio recompara antes de salir: si la caja movió HEAD mientras corrían los gates, lo
+// que los pasó no es el commit fijado y no sale nada, tampoco un borrador.
+func commitCambio(ctx context.Context, w *WI, inf *Informe, opt Opciones, fijo *commitFijo, ahora time.Time) bool {
+	if fijo == nil {
+		return false
+	}
+	actual, e := opt.Entrega.Head(ctx, *w)
+	if e == nil && actual == fijo.SHA {
+		return false
+	}
+	inf.Codigo = "sha_cambio"
+	inf.Detalle = "el commit fijado al empezar es " + corto(fijo.SHA) + " y el worktree ahora está en " + o(corto(actual), "un estado que no se pudo leer") + ": los gates no corrieron sobre lo que se iba a publicar. Repetí publicar (y el veredicto, si la regla lo pide)"
+	w.evento(ahora, "salida", inf.Codigo, inf.Detalle)
+	inf.Fase = w.Fase
+	return true
+}
+
+// shaDe es el commit que sale: el fijado o, sin repo de boxd, el HEAD del worktree.
+func shaDe(ctx context.Context, w WI, opt Opciones, fijo *commitFijo) string {
+	if fijo != nil {
+		return fijo.SHA
+	}
+	if h, ok := opt.Git.(interface {
+		Head(context.Context, string) string
+	}); ok && opt.Entrega == nil {
+		return h.Head(ctx, w.Worktree)
+	}
+	return ""
 }

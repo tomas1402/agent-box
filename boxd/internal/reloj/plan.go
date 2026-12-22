@@ -116,7 +116,7 @@ func Refinar(st Store, id, archivo string, ahora time.Time) (WI, error) {
 }
 
 func hashArchivo(path string) (string, []byte, error) {
-	b, err := os.ReadFile(path)
+	b, err := leerArtefacto(path)
 	if err != nil {
 		return "", nil, err
 	}

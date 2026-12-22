@@ -21,6 +21,19 @@ func gitT(t *testing.T, dir string, args ...string) string {
 
 // nodoConClon arma un workspace de ejemplo: un clon con remoto, la raíz wt/ y el
 // worktree de la caja 1234 en su rama, con un commit propio.
+// lsDe hace de ls-remote contra el remoto de prueba (<ws>/remoto.git): la prueba de
+// "publicado" sale del remoto, no de los refs/remotes del clon.
+func lsDe(raiz string) func(context.Context, WI, string) string {
+	bare := filepath.Join(filepath.Dir(raiz), "remoto.git")
+	return func(_ context.Context, _ WI, rama string) string {
+		out, err := exec.Command("git", "-C", bare, "rev-parse", "--verify", "-q", "refs/heads/"+rama).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+}
+
 func nodoConClon(t *testing.T) (ws, raiz, clon, wt string, st Store) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -47,7 +60,7 @@ func nodoConClon(t *testing.T) (ws, raiz, clon, wt string, st Store) {
 	os.MkdirAll(filepath.Join(wt, "node_modules", "x"), 0o755) // ignorado: lo borra el RemoveAll
 	os.WriteFile(filepath.Join(clon, ".git", "info", "exclude"), []byte(".caja/\nnode_modules/\n"), 0o644)
 	st = Store{Dir: filepath.Join(ws, "estado")}
-	if err := st.Save(WI{ID: "1234", Fase: Cerrado, Worktree: wt, PRTarget: "main", Titulo: "secreto del cliente", PR: "https://pr/1"}); err != nil {
+	if err := st.Save(WI{ID: "1234", Fase: Cerrado, Worktree: wt, Clon: filepath.Join(clon, ".git"), PRTarget: "main", Titulo: "secreto del cliente", PR: "https://pr/1"}); err != nil {
 		t.Fatal(err)
 	}
 	return
@@ -55,7 +68,7 @@ func nodoConClon(t *testing.T) (ws, raiz, clon, wt string, st Store) {
 
 func TestQuemarSeNiegaSinGarantias(t *testing.T) {
 	ws, raiz, _, wt, st := nodoConClon(t)
-	q := Quemador{Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}
+	q := Quemador{Remoto: lsDe(raiz), Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}
 	ctx := context.Background()
 	// Sin raíz no borra nada.
 	if _, err := (Quemador{}).Quemar(ctx, st, "1234", true, false); err == nil || err.(*Error).Codigo != "sin_raiz" {
@@ -122,13 +135,13 @@ func TestQuemarBorraTodoYDejaLapida(t *testing.T) {
 	st.Save(WI{ID: "1234-web", Fase: Trabajando, Worktree: filepath.Join(raiz, "front-web")})
 
 	dk := &cajaFalsa{estados: map[string]string{"1234": "exited"}}
-	q := Quemador{Raiz: raiz, Workspace: ws, Docker: dk}
+	q := Quemador{Remoto: lsDe(raiz), Raiz: raiz, Workspace: ws, Docker: dk}
 	ctx := context.Background()
 	p, err := q.Quemar(ctx, st, "1234", false, false)
 	if err != nil || p.Aplicado {
 		t.Fatal(err, p)
 	}
-	if p.Contenedor != "box-1234" || p.Rama != "feature/1234-x" || !strings.HasSuffix(p.Worktree, "/wt/1234") || !strings.Contains(p.Verificado, "rama remota") {
+	if p.Contenedor != "box-1234" || p.Rama != "feature/1234-x" || !strings.HasSuffix(p.Worktree, "/wt/1234") || !strings.Contains(p.Verificado, "(ls-remote)") {
 		t.Fatalf("%+v", p)
 	}
 	var nombres []string
@@ -197,7 +210,7 @@ func TestQuemarConElHeadQueConfirmoElTracker(t *testing.T) {
 	w, _ := st.Load("1234")
 	w.HeadMergeado = gitT(t, wt, "rev-parse", "HEAD")
 	st.Save(w)
-	p, err := Quemador{Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}.Quemar(context.Background(), st, "1234", false, false)
+	p, err := Quemador{Remoto: lsDe(raiz), Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}.Quemar(context.Background(), st, "1234", false, false)
 	if err != nil || !strings.Contains(p.Verificado, "PR mergeado") {
 		t.Fatal(err, p)
 	}
@@ -226,7 +239,7 @@ func TestQuemarSinWorktreeBorraLaRamaSoloSiEstaPublicada(t *testing.T) {
 	w, _ := st.Load("1234")
 	w.Rama, w.Tracker.Repo = "feature/1234-x", "Repo"
 	st.Save(w)
-	q := Quemador{Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}
+	q := Quemador{Remoto: lsDe(raiz), Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}
 	// La rama local tiene un commit que no está en el remoto: no se quema.
 	if _, err := q.Quemar(context.Background(), st, "1234", true, false); err == nil || err.(*Error).Codigo != "rama_sin_publicar" {
 		t.Fatal(err)
@@ -253,16 +266,65 @@ func TestQuemarNoBorraRestosNoReconocidosNiSinWorkspace(t *testing.T) {
 	os.MkdirAll(filepath.Join(ws, "_capturas", "1234"), 0o755)
 	ctx := context.Background()
 	// Sin Workspace (raiz-worktrees a mano): nada fuera del worktree, ni siquiera listado.
-	p, err := Quemador{Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}.Quemar(ctx, st, "1234", false, false)
+	p, err := Quemador{Remoto: lsDe(raiz), Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}.Quemar(ctx, st, "1234", false, false)
 	if err != nil || len(p.Restos) != 0 || len(p.RestosNoReconocidos) != 0 {
 		t.Fatal(err, p.Restos, p.RestosNoReconocidos)
 	}
 	// Con Workspace: el archivo ajeno con el número se lista y sobrevive a la quema.
-	p, err = Quemador{Raiz: raiz, Workspace: ws, Docker: &cajaFalsa{estados: map[string]string{}}}.Quemar(ctx, st, "1234", true, false)
+	p, err = Quemador{Remoto: lsDe(raiz), Raiz: raiz, Workspace: ws, Docker: &cajaFalsa{estados: map[string]string{}}}.Quemar(ctx, st, "1234", true, false)
 	if err != nil || !p.Aplicado || len(p.Restos) != 1 || len(p.RestosNoReconocidos) != 1 || !strings.HasSuffix(p.RestosNoReconocidos[0], "informe-cliente-1234.pdf") {
 		t.Fatal(err, p)
 	}
 	if b, err := os.ReadFile(ajeno); err != nil || string(b) != "de otra persona" {
 		t.Fatal("quemar borró un archivo que no reconoce")
+	}
+}
+
+func TestQuemarUnaCajaDeClonPropioBorraElClonYElRepoDeBoxd(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("sin git")
+	}
+	ws, _ := filepath.EvalSymlinks(t.TempDir())
+	raiz := filepath.Join(ws, "wt")
+	os.MkdirAll(raiz, 0o755)
+	remoto := filepath.Join(ws, "remoto.git")
+	gitT(t, ws, "init", "-q", "--bare", "-b", "main", remoto)
+	wt := filepath.Join(raiz, "77")
+	gitT(t, ws, "clone", "-q", remoto, wt)
+	gitT(t, wt, "config", "user.email", "a@b")
+	gitT(t, wt, "config", "user.name", "a")
+	gitT(t, wt, "checkout", "-q", "-b", "trabajo")
+	os.WriteFile(filepath.Join(wt, "a.txt"), []byte("x"), 0o644)
+	gitT(t, wt, "add", "a.txt")
+	gitT(t, wt, "commit", "-q", "-m", "trabajo")
+	head := gitT(t, wt, "rev-parse", "HEAD")
+	st := Store{Dir: filepath.Join(ws, "estado")}
+	w := WI{ID: "77", Fase: Cerrado, Modelo: ModeloClon, Worktree: wt, PRTarget: "main", Rama: "feature/77", Remoto: urlRemotoPrueba,
+		Tracker: Tracker{Provider: "azure", Repo: "repo-demo", OrgURL: "https://dev.azure.com/acme", Project: "Demo"}}
+	remotoLocal(t, urlRemotoPrueba, remoto)
+	if err := st.Save(w); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := (Entrega{Store: st}).Importar(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	// El push salió del repo de boxd a feature/77: el clon de la caja no tiene esa rama remota.
+	gitT(t, st.Repo("77"), "push", "-q", remoto, head+":refs/heads/feature/77")
+	q := Quemador{Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}, Remoto: LsRemote("", "", nil)}
+	p, err := q.Quemar(ctx, st, "77", true, false)
+	if err != nil || !p.Aplicado || len(p.Errores) != 0 {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if !strings.Contains(p.Verificado, "origin/feature/77") {
+		t.Fatalf("verificado: %q", p.Verificado)
+	}
+	for _, r := range []string{wt, st.Repo("77")} {
+		if _, err := os.Stat(r); err == nil {
+			t.Fatalf("quedó %s", r)
+		}
+	}
+	if l, _ := st.Load("77"); !l.Quemada || l.Modelo != ModeloClon {
+		t.Fatalf("%+v", l)
 	}
 }

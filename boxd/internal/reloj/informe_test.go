@@ -49,7 +49,7 @@ func TestPublicarConInformeNoSaleSinCapturaYEscribeElHTML(t *testing.T) {
 	w.Reglas.Informe = true
 	w.Tracker.Provider = "ninguno"
 	nota := "Vi la pantalla de alta y el 201 de la API."
-	w.Veredicto = &Veredicto{SHA: "no-importa", Aprobado: true, Quien: "qa", Nota: nota}
+	w.Veredicto = &Veredicto{SHA: "abc123", Aprobado: true, Quien: "qa", Nota: nota}
 	w.Plan = &Plan{Journeys: []Journey{
 		{Titulo: "AC1: el alta se ve", Clase: "funcional", Stack: []string{"front"}},
 	}}
@@ -57,7 +57,7 @@ func TestPublicarConInformeNoSaleSinCapturaYEscribeElHTML(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	inf, err := Publicar(ctx, st, "123", Opciones{Aplicar: true, Perfil: PerfilPorDefecto(), Runner: Bash{}, Sonda: SondaVacia{}, Git: gitFalso{}, Ahora: time.Now})
+	inf, err := Publicar(ctx, st, "123", Opciones{Aplicar: true, Perfil: PerfilPorDefecto(), Runner: Bash{}, Sonda: SondaVacia{}, Git: gitAutor{}, Ahora: time.Now})
 	if err != nil || inf.Codigo != "informe_sin_evidencia" || inf.Publico {
 		t.Fatalf("%+v %v", inf, err)
 	}
@@ -67,7 +67,7 @@ func TestPublicarConInformeNoSaleSinCapturaYEscribeElHTML(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Join(wt, DirEvidencia), 0o755)
 	os.WriteFile(filepath.Join(wt, DirEvidencia, "AC1-alta.png"), []byte("png"), 0o644)
-	inf, err = Publicar(ctx, st, "123", Opciones{Aplicar: true, Perfil: PerfilPorDefecto(), Runner: Bash{}, Sonda: SondaVacia{}, Git: gitFalso{}, Ahora: time.Now})
+	inf, err = Publicar(ctx, st, "123", Opciones{Aplicar: true, Perfil: PerfilPorDefecto(), Runner: Bash{}, Sonda: SondaVacia{}, Git: gitAutor{}, Ahora: time.Now})
 	if err != nil || !inf.Publico {
 		t.Fatalf("%+v %v", inf, err)
 	}
@@ -294,7 +294,7 @@ func TestCommitEnMainNoEscondeSinTests(t *testing.T) {
 	git("add", "alta.js")
 	git("commit", "-m", "solo codigo")
 	w := WI{Worktree: dir, PRTarget: "main", BaseSHA: base, Reglas: Reglas{TestsConCodigo: true}}
-	if cod, _ := chequearReglas(context.Background(), w, GitCLI{}, time.Now()); cod != "sin_tests" {
+	if cod, _ := chequearReglas(context.Background(), w, GitCLI{}, time.Now(), nil); cod != "sin_tests" {
 		t.Fatal(cod)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "alta.test.js"), []byte("t\n"), 0o644); err != nil {
@@ -302,7 +302,7 @@ func TestCommitEnMainNoEscondeSinTests(t *testing.T) {
 	}
 	git("add", "alta.test.js")
 	git("commit", "-m", "con test")
-	if cod, _ := chequearReglas(context.Background(), w, GitCLI{}, time.Now()); cod != "" {
+	if cod, _ := chequearReglas(context.Background(), w, GitCLI{}, time.Now(), nil); cod != "" {
 		t.Fatal(cod)
 	}
 }

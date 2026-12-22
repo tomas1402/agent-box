@@ -105,7 +105,7 @@ tope es invalido.
   su subarbol) si pasa `SUITE_MAX_MIN` o si el RSS del subarbol pasa `SUITE_MAX_GB`.
 - **Memoria**: al `MEM_ALERTA_PCT` de la caja, alerta (journal, bitacora, `ALERTA_CMD`); al `MEM_CORTE_PCT`,
   corta la suite viva mas grande (una por pasada del vigia, cada 30 s).
-- **Adelgazar**: en los worktrees quietos (nunca en el clon principal) borra lo que se regenera (`node_modules`, `bin`/`obj` al lado de un
+- **Adelgazar**: en los worktrees quietos (y los clones de las cajas, nunca un clon principal) borra lo que se regenera (`node_modules`, `bin`/`obj` al lado de un
   proyecto .NET, `dist`, `build`, `.next`, caches de paquetes de `.caja/`). Un worktree quieto pesa ~1 GB y casi
   todo es eso, asi que libera sin pedir que el trabajo este publicado. Exige que git lo ignore y que no haya
   nada versionado adentro. Quieto = `GC_CACHE_DIAS` sin mover HEAD, tocar archivos ni instalar; con el disco en
@@ -117,8 +117,11 @@ tope es invalido.
 - **salvar**: por cada worktree sucio arma un commit con un index temporal (`read-tree HEAD` + `add -A` +
   `write-tree` + `commit-tree -p HEAD`), sin mover HEAD ni tocar el index o los archivos del agente, lo deja en
   `refs/wip/<rama>/<ts>` y lo pushea a ese mismo ref desde adentro de la caja (ahi estan las credenciales).
-  El ref lleva timestamp para no necesitar nunca force. Con la caja caida queda el ref local, que vive en el
-  bind-mount y sobrevive al reinicio. Recuperar: `git checkout -b rescate refs/wip/<rama>/<ts>`.
+  El ref lleva timestamp para no necesitar nunca force. Todo ese git corre adentro de la caja
+  (`docker exec -u agent`), nunca en el host: los repos del workspace los escribe el agente y su config puede
+  ejecutar cualquier cosa. Con la caja apagada `salvar`, `limpiar` y `gc` devuelven `sinDatos: true` (con
+  `motivo`) y listas vacias, y `podar` falla con `dependencia_faltante`; lo sucio sigue en el bind-mount y
+  sobrevive al reinicio. Si el push falla queda el ref local. Recuperar: `git checkout -b rescate refs/wip/<rama>/<ts>`.
 
 ## Contrato del latido de `boxd` (lo consume el plugin de avisos)
 
@@ -175,6 +178,11 @@ viejo no la tiene y el consumidor puede degradar sin adivinar.
 | `cajas[].enfriada`, `enfriadaDesde` | bool, string | La caja se paro por inactividad; el worktree sigue. Cualquier verbo la arranca. |
 | `cajas[].cola` | objeto o ausente | El gate de la caja espera lugar: `posicion` (1 = la proxima), `motivo` (`memoria: ...`, `cpu: ...`, `turno: ...`), `desde`, `gate`. Se lee de los tickets vivos, no del archivo. |
 | `cajas[].quemada`, `quemadaTs` | bool, string | La caja se quemo: este WI es una lapida (`id`, `fase`, `pr`, eventos) y en el nodo no queda nada de el. |
+| `cajas[].modelo` | `clon` \| `viejo` | `clon`: la caja solo monta su clon y entrega por bundle. `viejo`: se dio de alta sobre un `git worktree` y tiene montado, con escritura, el `.git` del clon; se pasa con `boxd migrar`. Un estado sin el campo se informa como `viejo`. |
+| `cajas[].remoto` | string o ausente | URL https del repo al que empuja `publicar`. Sale del harness o de `caja alta --remoto` y se valida contra el tracker; nunca del clon. |
+| `cajas[].migracionRota` | objeto o ausente | `migrar` falló y no pudo deshacer todo: `detalle`, `ts`. Hay que avisar: `publicar` se niega hasta `boxd migrar --resuelta`. |
+| `cajas[].corrida.sha` | string o ausente | El commit que `publicar` fijó en esa corrida; `conciliar` solo acepta un PR que lo muestre. |
+| `cajas[].clon` | string o ausente | Solo modelo viejo: el `.git` del clon del que cuelga el worktree, registrado por el operador. |
 | `cajas[].quietaDias` | int o ausente | Solo en `lista`: dias sin actividad real de una caja que no termino, cuando pasa `--quieta-dias` (7). Informa; boxd no borra nada por esto. |
 | `cajas[].quemaBloqueada` | objeto o ausente | Una caja cerrada que no se quemo porque hay algo sin publicar: `codigo` (`cambios_sin_publicar`, `rama_sin_publicar`, `git`), `motivo`, `ts`. Hay que avisar: es trabajo que solo existe en el nodo. |
 

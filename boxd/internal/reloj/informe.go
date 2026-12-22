@@ -62,31 +62,45 @@ func superficieUI(j Journey) bool {
 	return false
 }
 
+// listarEvidencia recorre .caja/evidencia sin seguir enlaces: un enlace (archivo o carpeta)
+// no es evidencia, y seguirlo metería en el informe un archivo del host.
 func listarEvidencia(worktree string) ([]string, error) {
-	raiz := filepath.Join(worktree, DirEvidencia)
-	st, err := os.Stat(raiz)
+	r, err := abrirRaiz(worktree)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	if !st.IsDir() {
-		return nil, nil
-	}
+	defer r.Cerrar()
 	var out []string
-	err = filepath.Walk(raiz, func(p string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
-			return err
+	var andar func(rel string, nivel int) error
+	andar = func(rel string, nivel int) error {
+		ents, err := r.Listar(filepath.Join(DirEvidencia, rel))
+		if err != nil {
+			if nivel == 0 {
+				return nil // no hay carpeta de evidencia (o es un enlace)
+			}
+			return nil
 		}
-		rel, e := filepath.Rel(raiz, p)
-		if e != nil || strings.Contains(rel, "..") {
-			return e
+		for _, e := range ents {
+			hijo := filepath.Join(rel, e.Name())
+			switch {
+			case e.Type().IsDir() && nivel < 8:
+				if err := andar(hijo, nivel+1); err != nil {
+					return err
+				}
+			case e.Type().IsRegular():
+				out = append(out, filepath.ToSlash(hijo))
+			}
 		}
-		out = append(out, filepath.ToSlash(rel))
 		return nil
-	})
-	return out, err
+	}
+	if err := andar("", 0); err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // deEsteAC acepta AC1-alta.png y rechaza AC10-alta.png cuando la clave es AC1.
@@ -299,11 +313,8 @@ func escribirInformeHTML(st Store, w WI, inf Informe) (string, error) {
 }
 
 func volcarInforme(ancla WI, piezas []piezaInforme) error {
-	dir := filepath.Join(ancla.Worktree, ".caja")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(ancla.Worktree, RutaInforme), []byte(renderTablero(ancla, piezas)), 0o644)
+	// .caja la escribe la caja: si es (o tiene) un enlace, el informe no sale por ahí.
+	return escribirConfinado(ancla.Worktree, RutaInforme, []byte(renderTablero(ancla, piezas)), 0o644)
 }
 
 type piezaInforme struct {
@@ -505,7 +516,7 @@ func renderTablero(ancla WI, piezas []piezaInforme) string {
 		}
 		escribirGates(&b, p.gates)
 		for _, a := range v.otros {
-			cuerpo, err := os.ReadFile(a.srcAbs)
+			cuerpo, err := leerArtefacto(a.srcAbs)
 			if err != nil {
 				continue
 			}
@@ -625,13 +636,8 @@ func avisoCapturaChica(path string) string {
 }
 
 func medidasPNG(path string) (int, int, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, 0, false
-	}
-	defer f.Close()
-	var b [24]byte
-	if _, err := f.Read(b[:]); err != nil {
+	b, err := leerArtefacto(path)
+	if err != nil || len(b) < 24 {
 		return 0, 0, false
 	}
 	if string(b[:8]) != "\x89PNG\r\n\x1a\n" {
