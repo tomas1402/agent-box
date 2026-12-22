@@ -75,8 +75,9 @@ func TestMemoriaSeReintentaConMasYAprendeElPico(t *testing.T) {
 	if err != nil || inf.Gates[0].Exit != 0 || run.n != 2 {
 		t.Fatalf("%v %+v corridas=%d", err, inf, run.n)
 	}
-	// 4096 la primera; la segunda max(4096*1,5, 3000*1,5) = 6144.
-	if len(mem.maxes) != 2 || mem.maxes[0] != 4096 || mem.maxes[1] != 6144 {
+	// 4096 la primera; la segunda el doble.
+	// Y al final PasoCon la deja en el techo de edición.
+	if len(mem.maxes) != 3 || mem.maxes[0] != 4096 || mem.maxes[1] != 8192 || mem.maxes[2] != 1200 {
 		t.Fatalf("techos %v", mem.maxes)
 	}
 	w, _ := st.Load("123")
@@ -105,7 +106,7 @@ func TestMemoriaDosVecesEscalaConDiagnostico(t *testing.T) {
 	if f == nil || f.Causa != CausaMemoria || f.Reintentos != 1 || !f.Escalado || f.PicoMB != 5000 {
 		t.Fatalf("%+v", f)
 	}
-	if !strings.HasPrefix(f.Diagnostico, "Se quedó sin memoria dos veces: el gate pide 7,5 GB y el nodo tiene") {
+	if !strings.HasPrefix(f.Diagnostico, "oom (gate test, techo 8192 MB): el cgroup de la caja contó un oom_kill durante el gate. Es la segunda vez") || f.PedidoMB != 8192 {
 		t.Fatal(f.Diagnostico)
 	}
 	if w.Fase == Escalado {
@@ -144,7 +145,8 @@ func TestSinRobustezIgualDejaElFalloPeroNoReintenta(t *testing.T) {
 	run := &secuencia{rs: []resultado{{124, "x\n[boxd] el gate pasó su plazo y se cortó"}}}
 	Paso(context.Background(), st, "123", "test", run, nil, ahoraFijo())
 	w, _ := st.Load("123")
-	if run.n != 1 || w.Fallo == nil || w.Fallo.Causa != CausaTimeout || w.Fallo.Escalado {
+	// Un timeout no se reintenta nunca: no se arregla solo.
+	if run.n != 1 || w.Fallo == nil || w.Fallo.Causa != CausaTimeout || !w.Fallo.Escalado {
 		t.Fatalf("corridas=%d %+v", run.n, w.Fallo)
 	}
 }

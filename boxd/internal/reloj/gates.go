@@ -37,10 +37,19 @@ type configArchivo struct {
 }
 
 func LeerConfig(path string) (WI, error) {
-	b, err := os.ReadFile(path)
+	b, err := leerArchivo(path)
 	if err != nil {
 		return WI{}, err
 	}
+	return LeerConfigBytes(b)
+}
+
+// leerArchivo se cambia en los tests.
+var leerArchivo = os.ReadFile
+
+// LeerConfigBytes interpreta un harness ya leído: quien necesita además su hash lo calcula
+// sobre estos mismos bytes, no sobre una segunda lectura del archivo.
+func LeerConfigBytes(b []byte) (WI, error) {
 	if len(b) > 0 && b[0] != '{' {
 		return WI{}, &Error{Codigo: "config_no_json", Mensaje: "harness.config.json tiene que ser JSON, sin comentarios"}
 	}

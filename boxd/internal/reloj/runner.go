@@ -24,13 +24,15 @@ func (Bash) Run(ctx context.Context, dir, _nombre, cmd string) (int, string, err
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
 	c.WaitDelay = 5 * time.Second
-	out, err := c.CombinedOutput()
-	cola := colaBytes(string(out))
+	salida := nuevaCola()
+	c.Stdout, c.Stderr = salida, salida
+	err := c.Run()
+	cola := salida.String()
 	if err == nil {
 		return 0, cola, nil
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return 124, cola + "\n[boxd] el gate pasó su plazo y se cortó", nil
+		return 124, cola + "\n" + MarcaPlazo + " y se cortó", nil
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

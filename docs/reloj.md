@@ -34,7 +34,8 @@ de la caja y no conoce los gates.
 | `paso --wi ID --gate NOMBRE` | Corre un gate para ver el avance. No publica y deja el log para el panel. |
 | `publicar --wi ID [--urgente] [--descripcion ARCHIVO]` | La unica salida (ver abajo). Con `--urgente`, los gates cortos y un PR en borrador. |
 | `estado --wi ID` | El estado guardado de un WI. |
-| `lista [--observar] [--metricas]` | Todas las cajas: fase, etapa, RAM y CPU. Es lo que lee el panel. |
+| `lista [--observar] [--metricas] [--quieta-dias N]` | Todas las cajas: fase, etapa, RAM y CPU. Es lo que lee el panel. Marca con `quietaDias` las que no terminaron y no tienen actividad hace N dias o mas (7; 0 no marca). Solo informa: no borra ni para nada. |
+| `harness --wi ID --config ARCHIVO` | Lleva a una caja viva un cambio del harness sin baja y alta (ver "Harness en una caja viva"). Sin `--aplicar` muestra la diferencia. |
 | `latido [--wi ID]` | Recalcula la etapa mirando los archivos de la rama. |
 | `destrabar --wi ID` | Vuelve a habilitar `publicar` despues de un `escalado`. |
 | `reabrir --wi ID` | Saca un WI de `listo`. |
@@ -134,9 +135,12 @@ arreglar, `publicar --urgente`, revision, `publicar`.
 2. Sube el techo de RAM de esa caja al burst, corre los gates y lo baja al terminar, aunque
    fallen.
 3. Corre cada gate `hard: true` del `harness.config.json`, adentro de la caja con `--docker`.
-   Cada gate tiene plazo (`timeoutSec`; sin el, 30 minutos). Al vencer se mata el arbol
-   entero de procesos y el gate cuenta como fallo (exit 124). Un fallo que ya estaba en la
-   base (`baseline`, marcado `preexisting`) no frena.
+   Cada gate tiene plazo (`timeoutSec`; sin el, 30 minutos). Al vencer se mata el grupo de
+   procesos del gate adentro de la caja, se confirma que termino y el gate cuenta como fallo
+   (exit 124, sin reintento; ver "Plazo vencido"). Un fallo que ya estaba en la base
+   (`baseline`, marcado `preexisting`) no frena, salvo que sea del nodo: memoria, plazo,
+   caja muerta, gate que no llego a correr o reporte de tests que falta bloquean siempre,
+   aunque la base tenga ese gate rojo con el mismo exit.
 4. Antes de correr ningun gate ya aplico las reglas del harness (`reglas`), que no gastan RAM
    ni cuentan como fallo: `testsConCodigo` (una rama que toca codigo tiene que tocar tests o
    e2e; si no, `sin_tests`) y `veredicto` (alguien que no es el autor aprobo exactamente este
@@ -271,9 +275,18 @@ vivas contra un presupuesto fijo (`presupuesto-mb=12288`). Con siete cajas quiet
 1,2 GB cada una pero usaban 100 MB, un gate de 5 GB se rechazaba o moria por OOM con la mitad del
 nodo libre. Ahora, con `--docker`:
 
-1. **Cuanto pide cada gate.** `memMb` del gate en el harness; si no hay, el pico de la ultima
-   corrida verde de ese gate en ese repo (`<estado>/aprendido/picos.json`) mas un 30 %; si no,
-   `--burst-mb`. Nunca menos que el techo de edicion.
+1. **Cuanto pide cada gate.** El mayor entre `memMb` del gate en el harness y lo aprendido de
+   ese gate en ese repo (`<estado>/aprendido/picos.json`); si no hay ninguno, `--burst-mb`. Nunca
+   menos que el techo de edicion ni mas que el tope del nodo (`--presupuesto-mb`, y siempre como
+   mucho la memoria total menos el margen). Lo aprendido son cuatro datos separados por gate:
+   `picoMb` (el mayor pico de una corrida verde; no baja solo), `ultimoMb` (el de la ultima
+   verde), `techoMb` (el techo con el que paso la ultima vez) y `oomMb` (el mayor techo con el
+   que murio por memoria). El pedido aprendido es `picoMb` mas un 30 %, sin pasar de `techoMb`
+   (si ya paso con eso no hace falta mas, y un pico inflado por la cache de archivos no hace
+   crecer el pedido corrida a corrida). Si alguna vez murio por memoria: `techoMb` cuando paso
+   con mas que eso, o el doble de `oomMb` mientras no haya pasado. Asi un pico aprendido bajo se
+   corrige solo. El formato viejo (un numero por gate) se sigue leyendo. Para que un gate
+   vuelva a pedir menos hay que borrar su entrada del archivo.
 2. **Cuando entra.** Si `MemAvailable` del host (`/proc/meminfo`) menos `--margen-mb` (1 GB) menos
    lo que los gates que ya corren pidieron y todavia no usan (pedido - `memory.current` de su
    caja) alcanza, y hay menos de `--gates-paralelos` corriendo (default: la mitad de los nucleos).
@@ -284,8 +297,34 @@ nodo libre. Ahora, con `--docker`:
    muestra en `cola`. Pasados `--cola-max-min` (60) el gate queda rojo con causa `memoria` y un
    diagnostico. Un boxd que muere esperando no deja ticket: se limpia por pid.
 4. **La caja sube a lo pedido** con `docker update` antes del gate y vuelve al techo de edicion
-   al terminar. El pico se mide cada 2 s del cgroup v2 de la caja (existe tambien bajo gVisor) y
-   el OOM se lee de `memory.events` (`oom_kill`).
+   al terminar. boxd confirma con `docker inspect` (`HostConfig.Memory`) que el techo quedo. Si
+   el techo no quedo en lo pedido, subiendo o bajando, el gate **no corre**: queda rojo con
+   causa `memoria` y el error de docker en el diagnostico (antes corria con 1,2 GB y moria sin
+   decir por que, o con mas memoria de la que habia reservado en el nodo). `paso` devuelve la
+   caja al techo de edicion con la traba del WI tomada: un segundo `paso` que recibe `en_curso`
+   no le toca la memoria al gate que corre.
+5. **El pico** sale de `memory.peak` del cgroup v2 de la caja, que es el maximo desde que
+   arranco el contenedor y no el del gate: el valor crudo no se usa nunca. Si el kernel deja
+   reiniciarlo (Linux 6.12, escribiendo en el archivo) se reinicia antes del gate; si no, vale
+   solo cuando subio durante el gate. En cualquier otro caso vale el muestreo de
+   `memory.current` cada 2 s sin la cache inactiva. Un pico pegado al techo se conserva: no se
+   puede medir cuanto era cache recuperable, y lo que frena que el pedido crezca es el tope de
+   `techoMb`, no descartar la medida.
+6. **Si la caja murio** se sabe por `docker inspect` (`State.Status`, `State.OOMKilled`,
+   `State.ExitCode`), antes y despues de cada gate. Bajo gVisor el OOM mata el contenedor
+   entero y su cgroup desaparece, asi que `oom_kill` de `memory.events` no lo ve (sigue
+   valiendo con runc, donde el contenedor sobrevive). Ademas, ante cualquier gate rojo, sea cual
+   sea su exit y su salida, boxd lee los eventos `oom` y `die` del contenedor (`docker events
+   --since --until`, que contesta y sale) y repite eventos e inspect en bucle hasta encontrar
+   un `oom`, un `die` o un contenedor que no corre, o hasta agotar 5 s: docker puede publicar
+   el evento despues de que el gate volvio. Un `die` es caja caida aunque el inspect no llegue
+   a mostrarlo, y un `oom` o un `die` con exit 137 es causa memoria. Solo cuentan los eventos
+   estrictamente posteriores (`timeNano`) al inicio de ese intento: el OOM del primer intento
+   no se le atribuye al reintento. El costo: todo gate rojo tarda hasta 5 s mas en volver.
+   Una caja muerta se rearranca siempre, con
+   su DNS, haya reintento o no: los gates que siguen no encuentran "container is not running".
+   Lo que el setup o el agente dejaron corriendo adentro no vuelve solo; boxd lo dice en el
+   diagnostico. Queda en los eventos del WI (`caja: rearrancada` o `no_arranca`).
 
 `presupuesto-mb` en 0 (el default) es la RAM fisica menos el margen; un valor fijo sigue
 valiendo como override y solo se usa para validar el perfil y como total en una maquina sin
@@ -303,17 +342,63 @@ credenciales, exit, duracion, pico de memoria, causa y un diagnostico de una lin
 
 | Causa | Como se reconoce | Que hace boxd |
 |---|---|---|
-| `memoria` | `oom_kill` del cgroup subio, exit 137, "out of memory", heap de node | reintenta una vez con 1,5x de memoria (esperando en la cola si hace falta) |
-| `timeout` | exit 124 o el corte por plazo de boxd | reintenta una vez |
-| `red` | DNS, ECONNRESET, ETIMEDOUT, registro de paquetes inalcanzable | reintenta una vez |
+| `memoria` | docker dice que el contenedor murio con `OOMKilled` o exit 137, `oom_kill` del cgroup subio, el gate salio con 137, o la salida trae la linea de un runtime o del kernel (heap de node, `runtime: out of memory`, `OutOfMemoryException`, `ENOMEM`, `Out of memory: Killed process N`) | reintenta una vez con el **doble** del techo, si el doble (o lo que deje el tope del nodo) es mas que lo que ya tenia; espera en la cola si hace falta |
+| `timeout` | el plazo que boxd le puso al gate vencio (lo sabe por su reloj, no por la salida): gana a `memoria` aunque ademas haya habido un OOM, y el diagnostico lo dice igual. Sin eso, un exit 124 o la marca de plazo en la salida valen solo si no hay evidencia de OOM, porque las dos las puede producir el propio gate | no reintenta |
+| `red` | un errno o mensaje de red (`EAI_AGAIN`, `ECONNRESET`, `ETIMEDOUT`, "could not resolve host", NU1301) | reintenta una vez |
 | `codigo` | tests rojos (jest, vitest, dotnet test, playwright, go test: se extraen los nombres), errores de compilacion o de lint | no reintenta: "Fallaron 3 tests: X, Y, Z" |
 | `credencial` | 401/403 de npm o git, "Authentication failed" | no reintenta |
 | `desconocida` | nada de lo anterior | no reintenta |
 
-El primer fallo de infraestructura y su reintento no suman a `fallosSeguidos`: publicar ve un
-solo resultado. Codigo, credencial, desconocida o un segundo fallo de infraestructura dejan
-`fallo.escalado = true` (no cambia la fase: el agente sigue iterando con `paso`). Cuando el gate
+Lo que boxd ve desde afuera del gate (docker, el cgroup, su propio corte por plazo) va antes que
+cualquier texto de la salida. Las marcas de texto son patrones con forma, no palabras sueltas:
+una URL del registro de paquetes, "request to https://", "killed process" o "memory limit" en la
+salida de un gate ya no lo clasifican como red ni como memoria.
+
+**Memoria.** El diagnostico empieza con `oom (gate X, techo Y MB)` y la misma linea queda al
+final de la salida del gate (`[boxd] oom (...)`), con lo que dijo docker o el cgroup. Si el techo
+no puede subir (el gate ya corrio con el tope del nodo) no se reintenta, porque moriria igual:
+el diagnostico dice con cuanto corrio y que opcion fija el tope. Tampoco si la caja no se pudo
+rearrancar. El techo con el que murio queda en `picos.json` aunque no haya reintento (solo el
+de la primera muerte de la corrida: si el reintento con el doble tambien muere, ese no se anota,
+para que una rama con una fuga no haga pedir de mas a todo el repo).
+
+**Plazo vencido.** boxd corre el gate como lider de un grupo de procesos propio adentro de la
+caja y anota el grupo en `/tmp/.boxd-gate-<corrida>`. Al vencer el plazo manda SIGKILL al grupo,
+como root, y espera hasta 10 s a que `ps` no muestre ninguno vivo; recien ahi corta el
+`docker exec`, suelta la reserva de memoria del nodo y devuelve el control. La salida dice si lo
+confirmo; si no pudo (`NO se pudo confirmar que sus procesos terminaron`), el diagnostico avisa
+que puede quedar memoria tomada. Si `ps` falla adentro de la caja no se da por confirmado: no
+ver procesos no es saber que terminaron. Un proceso que se salio del grupo (un demonio con `setsid`) no
+lo alcanza. Un timeout no se reintenta.
+
+**Causa desconocida.** El diagnostico suma lo que la salida si dice, sin inventar una causa: que
+hay "N passed" y ningun test rojo (el exit no viene de un test), que el comando del gate avisa
+que falta el reporte de tests (ese mensaje lo escribe el script del harness, no boxd), que la
+caja murio sin OOM, y la primera linea con forma de error.
+
+La salida de un gate se guarda en un buffer circular de 16 KB: boxd nunca tiene en memoria mas
+que el final, que es lo que se lee de un gate rojo.
+
+El primer fallo de memoria o de red y su reintento no suman a `fallosSeguidos`: publicar ve un
+solo resultado. Codigo, credencial, desconocida, timeout, un segundo fallo de memoria o red, o
+uno de memoria que no se pudo reintentar dejan `fallo.escalado = true` (no cambia la fase: el agente sigue iterando con `paso`). Cuando el gate
 pasa, `fallo` se borra. Un rojo que ya estaba en la base (`baseline`) no es un fallo.
+
+## Harness en una caja viva
+
+El harness se copia al estado en el alta, asi que un cambio posterior no llegaba a una caja que ya
+existia sin `caja baja` y `caja alta`. `boxd harness --wi ID --config ARCHIVO` lo lleva:
+
+- Solo `cmd` y `memMb` de los gates que la caja ya tiene, por nombre. Gates nuevos o quitados,
+  `hard`, `timeoutSec`, setup, reglas y destino del PR se listan como "no se toca" y siguen
+  pidiendo un alta.
+- Si cambia el `cmd` de un gate, su entrada de la base (`baseline`) se quita: ese rojo era del
+  comando anterior y no excusa al nuevo.
+- Sin `--aplicar` muestra la diferencia. Con `--aplicar` la guarda; vale desde el proximo gate.
+  Queda un evento `harness` con el hash del archivo y que cambio.
+- El archivo tiene que estar fuera del worktree de la caja (ahi escribe el agente; se resuelven
+  symlinks). Con un gate corriendo responde `en_curso`. No aplica a un WI listo o cerrado.
+- No hay rol todavia: lo puede correr cualquiera que pueda correr boxd en el nodo.
 
 ## Enfriar
 
@@ -425,3 +510,8 @@ con PR mergeado, en cada ambiente de `~/.config/agent-box/despliegue.json`
 - Jueces LLM como veto adicional. El reloj es el comando con exit code; los jueces podrian
   sumarse despues sin ser la cerradura.
 - El proveedor `github` tiene tests de los comandos que arma, pero nunca se corrio contra GitHub.
+- Tras rearrancar una caja que murio por memoria, volver a levantar lo que el setup dejo
+  corriendo adentro: el harness no declara servicios, asi que boxd no sabe que levantar. Hoy
+  restaura el DNS y lo avisa en el diagnostico.
+- Matar al vencer el plazo lo que se salio del grupo de procesos del gate.
+- `harness` y `destrabar` sin rol: cualquiera que corra boxd en el nodo los puede usar.
