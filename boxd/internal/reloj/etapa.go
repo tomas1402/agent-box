@@ -65,7 +65,16 @@ type GateResumido struct {
 }
 
 func (w *WI) evento(ahora time.Time, que, valor, detalle string) {
-	w.Eventos = append(w.Eventos, Evento{TS: ahora.Format(time.RFC3339), Que: que, Valor: valor, Detalle: detalle})
+	ts := ahora.Format(time.RFC3339)
+	if w.Abierta == "" {
+		w.Abierta = ts
+	}
+	// inactiva, sin-cambios y enfriar son el reloj diciendo que no hubo trabajo.
+	// No alargan una sesión: si no, una caja quieta suma horas.
+	if !ruidoDeReloj(que, valor) {
+		w.anotarSesion(ahora)
+	}
+	w.Eventos = append(w.Eventos, Evento{TS: ts, Que: que, Valor: valor, Detalle: detalle})
 	if n := len(w.Eventos); n > topeEventos {
 		w.Eventos = append([]Evento(nil), w.Eventos[n-topeEventos:]...)
 	}

@@ -61,6 +61,8 @@ agent-box separa esas tres cosas del agente:
   de pasar. Ver [las reglas](docs/harness.md#reglas).
 - **Cada caja dice en qué está.** Código, tests, e2e, gates o PR: `boxd` lo deduce de los archivos
   que tocó la rama.
+- **Se sabe cuánto trabajó cada caja.** `boxd tiempos` separa horas de caja, hora reloj y paralelismo;
+  los ratos quietos no suman.
 - **Lo que no se usa se libera.** Una caja quieta se apaga y queda el worktree; en un nodo se
   pueden borrar solas las dependencias y los compilados de los worktrees quietos (`GC_APLICAR`). Tu
   código no se toca.
