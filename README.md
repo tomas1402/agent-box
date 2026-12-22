@@ -115,8 +115,8 @@ unos segundos, más la descarga de la imagen la primera vez. Deberías ver esto:
 
 Necesitás:
 
-- Un clon del repo para esta tarea (`git clone`), parado en su rama de trabajo. Un `git worktree` se
-  rechaza: obligaría a montarle a la caja el `.git` del clon principal.
+- Un clon del repo para esta tarea (`git clone`), parado en su rama de trabajo. Un `git worktree`
+  también sirve: el alta lo pasa a clon propio, para no montarle a la caja el `.git` del principal.
 - Una imagen de Docker con lo que tus gates usan. Para un proyecto Node, `node:22-bookworm`.
 - La CLI de tu tracker con sesión iniciada: `gh` para GitHub, `az` para Azure DevOps.
 

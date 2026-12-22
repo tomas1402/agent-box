@@ -9,3 +9,4 @@ bin/
 *.test
 core
 .DS_Store
+dist/

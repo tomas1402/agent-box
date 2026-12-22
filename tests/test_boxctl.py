@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import io
 import json
@@ -208,6 +209,19 @@ class Pool(unittest.TestCase):
                 mock.patch.object(bx, "orca", return_value={"repos": [{"displayName": "otro", "id": "1"}]}):
             rc, out = correr(["--json", "worker", "alta", "--repo", "repo-demo", "--rama", "x", "--aplicar"])
         self.assertEqual((rc, json.loads(out)["error"]["codigo"]), (11, "repo_no_registrado"))
+
+
+class MemoriaDeLaCaja(unittest.TestCase):
+    def test_mem_caja_lee_docker_stats(self):
+        m = cargar_boxctl()
+        m.sh = lambda *_a, **_k: subprocess.CompletedProcess([], 0, "2.5GiB / 12GiB\n", "")
+        self.assertEqual(m.mem_caja(), (2.5, 12.0))
+
+    def test_ninguna_funcion_pisa_a_otra(self):
+        for f in ("boxctl/boxctl", "boxctl/disco.py", "boxctl/shipeo.py", "host/agent-box-actualizar"):
+            nombres = [n.name for n in ast.parse((RAIZ / f).read_text()).body
+                       if isinstance(n, (ast.FunctionDef, ast.ClassDef))]
+            self.assertEqual(sorted(nombres), sorted(set(nombres)), f)
 
 
 if __name__ == "__main__":

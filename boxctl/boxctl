@@ -1117,7 +1117,7 @@ def cajas_de_nodo(n: dict) -> tuple[list[dict], dict]:
     return cajas, info
 
 
-def _gb(mb) -> str:
+def gb_legible(mb) -> str:
     return f"{(mb or 0) / 1024:.1f}".replace(".", ",") + " GB"
 
 
@@ -1145,7 +1145,7 @@ def sugerencias_de_nodos(nodos: list[dict], cajas: list[dict]) -> list[str]:
         mb, nombre = max(otros)
         if mb > libres.get(propio, 0) + 1024:
             out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}); {nombre} tiene "
-                       f"{_gb(mb)} libres: el trabajo nuevo puede ir ahi (worker alta --nodo {nombre})")
+                       f"{gb_legible(mb)} libres: el trabajo nuevo puede ir ahi (worker alta --nodo {nombre})")
         else:
             out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}): {cola.get('motivo', '')}")
     return out

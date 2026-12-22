@@ -336,8 +336,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 			return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"codigo": "seco", "spec": spec}, nil)
 		}
-		// Una caja nueva no recibe el .git del clon: trabaja sobre un clon propio y un
-		// `git worktree` se rechaza. Solo la que ya estaba dada de alta con el modelo viejo
+		// Una caja nueva no recibe el .git del clon: trabaja sobre un clon propio, y un
+		// `git worktree` se convierte. Solo la que ya estaba dada de alta con el modelo viejo
 		// conserva ese montaje (su contenedor ya lo tiene) hasta `boxd migrar`.
 		comun := ""
 		if prev, e := st.Load(*wi); e == nil && prev.Modelo == reloj.ModeloViejo && reloj.Enlazado(*wt) {
@@ -355,10 +355,10 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			if comun, err = st.ClonParaMontar(prev); err != nil {
 				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
 			}
-		} else if reloj.Enlazado(*wt) {
-			_, err := reloj.AltaCon(st, *wi, *wt, *cfg, *base, perfil, ahora, reloj.OpcAlta{Titulo: *titulo, Remoto: *remotoAlta, CommitBase: *commitBase, Clon: *clonAlta})
-			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
 		}
+		// Un `git worktree` nuevo se pasa a clon propio, después del preflight. Si boxd ya
+		// conoce el WI (o su estado no se puede leer) no se toca nada: responde AltaCon.
+		convertir := reloj.Enlazado(*wt) && !st.Existe(*wi)
 		// Preflight antes de admitir: una credencial rota tiene que frenar acá, no en publicar.
 		// Un config roto se informa primero, como lo haría el alta.
 		var pre *reloj.ResultadoPreflight
@@ -377,6 +377,23 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 				return escribir(stdout, *jsonOut, "caja-alta", false, map[string]any{"preflight": r}, r.Error())
 			}
 			pre = &r
+		}
+		if convertir {
+			pin, err := reloj.LeerConfig(*cfg)
+			if err != nil {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+			}
+			pin.ID, pin.Worktree = *wi, *wt
+			if *remotoAlta != "" {
+				pin.Remoto, pin.RemotoOrigen = *remotoAlta, reloj.RemotoDelOperador
+			}
+			c := reloj.ClonPropio{Usuario: *usuario}
+			if *conDocker {
+				c.Contenedor = *contClon
+			}
+			if err := c.Convertir(ctx, pin); err != nil {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+			}
 		}
 		spec, err := reloj.AltaCon(st, *wi, *wt, *cfg, *base, perfil, ahora, reloj.OpcAlta{Titulo: *titulo, Remoto: *remotoAlta, CommitBase: *commitBase, Clon: *clonAlta})
 		if err != nil {
@@ -413,7 +430,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if w, e := st.Load(*wi); e == nil {
 			modelo = w.Modelo
 		}
-		return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"wi": *wi, "fase": reloj.Admitido, "spec": spec, "creada": creada, "modelo": modelo}, nil)
+		return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"wi": *wi, "fase": reloj.Admitido, "spec": spec, "creada": creada, "modelo": modelo, "convertido": convertir}, nil)
 	case "publicar":
 		sub := flag.NewFlagSet("publicar", flag.ContinueOnError)
 		sub.SetOutput(stderr)

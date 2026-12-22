@@ -19,4 +19,5 @@ go.sum        text eol=lf
 boxctl/boxctl          text eol=lf
 host/orca-agent-shell  text eol=lf
 host/orca-secret-set   text eol=lf
+host/agent-box-actualizar text eol=lf
 caja/hooks/*           text eol=lf
