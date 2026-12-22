@@ -108,19 +108,28 @@ func (s SalidaAz) BuscarPR(ctx context.Context, argv []string) (string, error) {
 	return s.correr(ctx, argv)
 }
 
-// Empujar sube HEAD a la rama remota sin force. Corre como el dueño del worktree (su
-// credencial de git es la que vale para ese clon, igual que un push a mano), no como root.
-func (s SalidaAz) Empujar(ctx context.Context, worktree, rama string) error {
+// Empujar sube el commit certificado a la rama remota, sin force. Sale del repo de boxd y va
+// a la URL registrada en el alta: no corre nada en el worktree del agente ni lee su config.
+// Corre con la identidad de prefijoPush (quien invocó sudo boxd), que es quien tiene la
+// credencial de git del remoto; el repo de boxd solo se lee.
+func (s SalidaAz) Empujar(ctx context.Context, p Empuje) error {
+	switch {
+	case !esSHA(p.SHA) || p.Repo == "":
+		return &Error{Codigo: "sin_commit", Mensaje: "no hay un commit importado al repo de boxd: publicar no empuja lo que no fijó"}
+	case ValidarRemoto(p.URL, p.Tracker) != nil:
+		return ValidarRemoto(p.URL, p.Tracker)
+	case !ramaValida(p.Rama) || ramasProtegidas[p.Rama]:
+		return &Error{Codigo: "rama_protegida", Mensaje: "boxd no empuja a " + p.Rama}
+	}
+	argv := gitConCredencial(p.Repo, "push", "--porcelain", "--", p.URL, p.SHA+":refs/heads/"+p.Rama)
 	if s.Exec != nil {
-		_, err := s.Exec(ctx, nil, []string{"git", "-C", worktree, "push", "origin", "HEAD:refs/heads/" + rama})
+		_, err := s.Exec(ctx, nil, argv)
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
-	argv := []string{"env", "GIT_TERMINAL_PROMPT=0", "git", "-c", "safe.directory=" + worktree, "-C", worktree,
-		"push", "--porcelain", "origin", "HEAD:refs/heads/" + rama}
-	prefijo, _ := prefijoPush(worktree, s.PushComo)
-	argv = append(append([]string(nil), prefijo...), argv...)
+	prefijo, _ := prefijoPush(p.Worktree, s.PushComo)
+	argv = conPrefijo(prefijo, argv)
 	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	var errb strings.Builder
 	c.Stderr = &errb

@@ -110,3 +110,41 @@ type SondaVacia struct{}
 
 func (SondaVacia) Env(string) ([]string, error)      { return nil, nil }
 func (SondaVacia) Montajes(string) ([]string, error) { return nil, nil }
+
+// montajesDeClon verifica, sobre los montajes reales del contenedor, que una caja del modelo
+// de clon propio no tenga montado un .git que no sea el de su worktree.
+func montajesDeClon(s Sonda, w WI) (codigo, detalle string) {
+	if s == nil {
+		return "", ""
+	}
+	mont, err := s.Montajes(w.ID)
+	if err != nil {
+		return "caja_sucia", "no se pudieron leer los montajes de la caja: " + mensajeDe(err)
+	}
+	if m := montajeDeGitAjeno(mont, w.Worktree); m != "" {
+		return "caja_sucia", "la caja tiene montado " + m + ": es un .git fuera de su worktree. Una caja de clon propio solo monta su worktree"
+	}
+	return "", ""
+}
+
+// montajeDeGitAjeno devuelve el primer montaje (origen:destino) que expone un .git que no
+// cuelga del worktree, o vacío.
+func montajeDeGitAjeno(montajes []string, worktree string) string {
+	wt := filepath.Clean(worktree)
+	for _, m := range montajes {
+		for _, p := range strings.Split(m, ":")[:min(2, len(strings.Split(m, ":")))] {
+			p = filepath.Clean(p)
+			if p == wt || strings.HasPrefix(p, wt+string(filepath.Separator)) {
+				continue
+			}
+			if filepath.Base(p) == ".git" || strings.Contains(p, string(filepath.Separator)+".git"+string(filepath.Separator)) || strings.HasSuffix(p, ".git") {
+				return m
+			}
+			// Un montaje que contiene al worktree (su padre) trae también el clon vecino.
+			if strings.HasPrefix(wt, p+string(filepath.Separator)) {
+				return m
+			}
+		}
+	}
+	return ""
+}

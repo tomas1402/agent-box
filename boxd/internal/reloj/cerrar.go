@@ -45,6 +45,15 @@ func Cerrar(ctx context.Context, st Store, id string, sal Salida, g interface {
 		return w, "", err
 	}
 	prs := prov.LeerPRs(out)
+	porID := false
+	// La rama del estado la fija el alta. Si boxd nunca publicó y esa rama no tiene ningún
+	// PR, el trabajo salió a mano por otra rama: se busca por el id, como sin rama guardada.
+	if len(prs) == 0 && rama != "" && rama == w.Rama && w.PR == "" && len(ramaDada) == 0 {
+		if out, err = sal.BuscarPR(ctx, prov.PRsDeRama(w, "")); err != nil {
+			return w, "", err
+		}
+		prs, rama, porID = prov.LeerPRs(out), "", true
+	}
 	if rama == "" {
 		re := regexp.MustCompile(`(^|[/_-])` + regexp.QuoteMeta(w.ID) + `([/_-]|$)`)
 		ramas := map[string]bool{}
@@ -97,7 +106,7 @@ func Cerrar(ctx context.Context, st Store, id string, sal Salida, g interface {
 	}
 	w.PR = mergeado.URL
 	w.HeadMergeado = headMergeado
-	if w.Rama == "" && mergeado.Origen != "" {
+	if (w.Rama == "" || porID) && mergeado.Origen != "" {
 		w.Rama = mergeado.Origen
 	}
 	w.Actividad = nil

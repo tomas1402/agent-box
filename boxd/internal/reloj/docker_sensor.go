@@ -191,3 +191,16 @@ func (d Docker) Quitar(ctx context.Context, id string) error {
 	_, err := d.salida(ctx, "rm", "-f", "-v", "box-"+id)
 	return err
 }
+
+// Renombrar cambia el nombre de una caja (box-<de> a box-<a>). Lo usa migrar para guardar
+// la caja vieja hasta saber que la nueva quedó bien.
+func (d Docker) Renombrar(ctx context.Context, de, a string) error {
+	if err := ValidarID(de); err != nil {
+		return err
+	}
+	if err := ValidarID(a); err != nil {
+		return err
+	}
+	_, err := d.salida(ctx, "rename", "box-"+de, "box-"+a)
+	return err
+}

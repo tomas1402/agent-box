@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,6 +70,9 @@ Verbos
   enfriar [--wi ID] para las cajas sin actividad real hace --enfriar-min minutos (el worktree
                     queda). Sin --aplicar dice cuáles. Lo corre el timer del nodo
   retomar --wi ID   arranca una caja fría. paso, preparar y publicar lo hacen solos
+  migrar --wi ID    pasa una caja del modelo viejo (git worktree con el .git del clon montado)
+                    a clon propio: conserva el estado y lo que haya sin commitear, recrea la
+                    caja y verifica sus montajes. Sin --docker --aplicar dice lo que haría
   olvidar --wi ID   saca un WI del estado (a olvidados/) y quema la caja; se niega si hay
                     trabajo sin publicar
   conciliar --wi ID deja listo un WI con gates verdes que freno al salir y cuyo PR ya existe
@@ -225,7 +229,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		return escribir(stdout, *jsonOut, rest[0], false, nil, err)
 	}
-	st := reloj.Store{Dir: *dir}
+	st := reloj.Store{Dir: *dir, Workspace: reloj.WorkspaceDeBoxEnv(rutaBoxEnv)}
 	ctx := context.Background()
 	ahora := time.Now()
 	dk := reloj.Docker{}
@@ -251,7 +255,15 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		_, err := reloj.Calentar(ctx, st, dk, id, dnsLista, time.Now())
 		return err
 	}
-	quemador := reloj.Quemador{Raiz: raizWorktrees(*raizWT), Workspace: reloj.WorkspaceDeBoxEnv(rutaBoxEnv), Docker: dk,
+	// obs mira las cajas sin arrancarlas (apagada = sin datos); obsCal las arranca si hace falta.
+	obs := reloj.GitCLI{Store: st, Usuario: *usuario}
+	if *conDocker {
+		obs.Docker = &dk
+	}
+	obsCal := obs
+	obsCal.Calentar = func(_ context.Context, id string) error { return calentar(id) }
+	entregaObs := reloj.Entrega{Store: st, Docker: obs.Docker, Usuario: *usuario}
+	quemador := reloj.Quemador{Entrega: &entregaObs, Raiz: raizWorktrees(*raizWT), Workspace: reloj.WorkspaceDeBoxEnv(rutaBoxEnv), Docker: dk,
 		Remoto: reloj.LsRemote(*contClon, *usuario, ejecutorPreflight)}
 	correrPreflight := func(w reloj.WI) reloj.ResultadoPreflight {
 		r := reloj.Preflight{Exec: ejecutorPreflight, EnvFile: *supEnv, PushComo: *pushComo,
@@ -296,6 +308,9 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		urgente := sub.Bool("urgente", false, "carril urgente: el PR sale en borrador con los gates cortos (el harness declara urgente)")
 		ticket := sub.String("ticket", "", "número del work item, o ninguno; vacío: el número con el que empieza --wi")
 		sinPre := sub.Bool("sin-preflight", false, "no chequear credenciales (solo tests u offline; queda en los eventos del WI)")
+		remotoAlta := sub.String("remoto", "", "URL https del repo al que se publica, si el harness no la trae (se valida contra el tracker)")
+		commitBase := sub.String("commit-base", "", "commit contra el que se mide qué cambió la rama (por defecto, el HEAD del alta)")
+		clonAlta := sub.String("clon", "", "el .git del clon del que cuelga el worktree (solo cajas de modelo viejo)")
 		if err := sub.Parse(rest[2:]); err != nil {
 			return 2
 		}
@@ -314,9 +329,27 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 			return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"codigo": "seco", "spec": spec}, nil)
 		}
-		// Antes de admitir el WI: si el clon no se puede montar, no queda nada a medias.
-		comun, err := (reloj.GitCLI{}).DirComun(ctx, *wt)
-		if err != nil {
+		// Una caja nueva no recibe el .git del clon: trabaja sobre un clon propio y un
+		// `git worktree` se rechaza. Solo la que ya estaba dada de alta con el modelo viejo
+		// conserva ese montaje (su contenedor ya lo tiene) hasta `boxd migrar`.
+		comun := ""
+		if prev, e := st.Load(*wi); e == nil && prev.Modelo == reloj.ModeloViejo && reloj.Enlazado(*wt) {
+			// El clon a montar sale del inventario de boxd (el estado, --clon, o el workspace
+			// del nodo) y se verifica que el worktree sea suyo. Nunca del .git del worktree.
+			if *clonAlta != "" {
+				prev.Clon = *clonAlta
+			}
+			// Se valida y se monta para el mismo worktree: el del inventario. Repetir el alta
+			// de una caja vieja con otro directorio no hereda su permiso de montar un clon.
+			if filepath.Clean(prev.Worktree) != filepath.Clean(*wt) {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, &reloj.Error{Codigo: "worktree_distinto", Mensaje: "la caja " + *wi + " es de modelo viejo y su worktree es " + prev.Worktree + ": no se le cambia el directorio. Migrala, o dala de alta de nuevo con un clon propio"})
+			}
+			var err error
+			if comun, err = st.ClonParaMontar(prev); err != nil {
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
+			}
+		} else if reloj.Enlazado(*wt) {
+			_, err := reloj.AltaCon(st, *wi, *wt, *cfg, *base, perfil, ahora, reloj.OpcAlta{Titulo: *titulo, Remoto: *remotoAlta, CommitBase: *commitBase, Clon: *clonAlta})
 			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
 		}
 		// Preflight antes de admitir: una credencial rota tiene que frenar acá, no en publicar.
@@ -331,13 +364,14 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 				return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
 			}
 			pin.ID, pin.Worktree = *wi, *wt
+			pin.Remoto = *remotoAlta
 			r := correrPreflight(pin)
 			if !r.OK {
 				return escribir(stdout, *jsonOut, "caja-alta", false, map[string]any{"preflight": r}, r.Error())
 			}
 			pre = &r
 		}
-		spec, err := reloj.Alta(st, *wi, *wt, *cfg, *base, perfil, ahora, *titulo)
+		spec, err := reloj.AltaCon(st, *wi, *wt, *cfg, *base, perfil, ahora, reloj.OpcAlta{Titulo: *titulo, Remoto: *remotoAlta, CommitBase: *commitBase, Clon: *clonAlta})
 		if err != nil {
 			return escribir(stdout, *jsonOut, "caja-alta", false, nil, err)
 		}
@@ -368,7 +402,11 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 			creada = true
 		}
-		return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"wi": *wi, "fase": reloj.Admitido, "spec": spec, "creada": creada}, nil)
+		modelo := reloj.ModeloClon
+		if w, e := st.Load(*wi); e == nil {
+			modelo = w.Modelo
+		}
+		return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"wi": *wi, "fase": reloj.Admitido, "spec": spec, "creada": creada, "modelo": modelo}, nil)
 	case "publicar":
 		sub := flag.NewFlagSet("publicar", flag.ContinueOnError)
 		sub.SetOutput(stderr)
@@ -386,6 +424,11 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 			desc = string(b)
 		}
+		// Una salida de verdad exige la caja: sin --docker los gates corren en esta máquina,
+		// con lo que tenga instalado, y eso no certifica nada. El ensayo sí puede.
+		if *salida == "ejecutar" && *aplicar && !*conDocker {
+			return escribir(stdout, *jsonOut, "publicar", false, nil, &reloj.Error{Codigo: "sin_docker", Mensaje: "publicar con --salida ejecutar exige --docker: los gates que habilitan el push corren en la caja. Sin --docker solo vale el ensayo (--salida registro)"})
+		}
 		reg := &reloj.Registro{}
 		// Sin --docker no hay caja: Mem queda nil para que el informe no diga
 		// que la RAM subió, y los gates corren en el host.
@@ -396,13 +439,18 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			Runner:  reloj.Bash{},
 			Sonda:   reloj.SondaVacia{},
 			Salida:  reg,
-			Git:     reloj.GitCLI{},
+			Git:     obsCal,
 			Ahora:   time.Now,
 
 			Descripcion: desc,
 			Ensayo:      *salida == "registro",
 			Urgente:     *urgente,
 		}
+		entrega := reloj.Entrega{Store: st, Usuario: *usuario, Calentar: obsCal.Calentar}
+		if *conDocker && *aplicar {
+			entrega.Docker = &dk
+		}
+		opt.Entrega = entrega
 		if *conDocker && *aplicar {
 			if err := calentar(*wi); err != nil {
 				return escribir(stdout, *jsonOut, "publicar", false, nil, err)
@@ -449,7 +497,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		}
 		var pre reloj.ResultadoPreflight
 		inf, err := reloj.Preparar(ctx, st, *wi, reloj.Opciones{
-			Perfil: perfil, Vivas: vv, Mem: dk, Git: reloj.GitCLI{}, Ahora: time.Now,
+			Perfil: perfil, Vivas: vv, Mem: dk, Git: obsCal, Ahora: time.Now,
 			Runner:       reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario},
 			SinPreflight: *sinPre,
 			Robustez:     rob,
@@ -485,7 +533,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			mem = dk
 			defer func() { _, _ = dk.Aplicar(*wi, perfil.EdicionMaxMB, 0) }()
 		}
-		inf, err := reloj.PasoCon(ctx, st, *wi, *gate, corre, reloj.GitCLI{}, ahora, rob, mem)
+		inf, err := reloj.PasoCon(ctx, st, *wi, *gate, corre, obsCal, ahora, rob, mem)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "paso", false, nil, err)
 		}
@@ -533,7 +581,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if *salida == "ejecutar" {
 			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
-		htmlTxt, err := reloj.Comentar(ctx, st, *wi, previo.Datos.Informe, reloj.Opciones{Git: reloj.GitCLI{}, Descripcion: string(desc), Salida: sal})
+		htmlTxt, err := reloj.Comentar(ctx, st, *wi, previo.Datos.Informe, reloj.Opciones{Git: obs, Descripcion: string(desc), Salida: sal})
 		if err != nil {
 			return escribir(stdout, *jsonOut, "comentar", false, nil, err)
 		}
@@ -553,7 +601,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if *aprueba == *rechaza {
 			return escribir(stdout, *jsonOut, "veredicto", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--aprueba o --rechaza"})
 		}
-		w, err := reloj.AnotarVeredicto(ctx, st, reloj.GitCLI{}, *wi, *aprueba, *quien, *nota, ahora)
+		w, err := reloj.AnotarVeredicto(ctx, st, obsCal, *wi, *aprueba, *quien, *nota, ahora)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "veredicto", false, nil, err)
 		}
@@ -612,7 +660,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if *salida == "ejecutar" {
 			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
-		w, url, err := reloj.Cerrar(ctx, st, *wi, sal, reloj.GitCLI{}, *aplicar, ahora, *ramaDada)
+		w, url, err := reloj.Cerrar(ctx, st, *wi, sal, obs, *aplicar, ahora, *ramaDada)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "cerrar", false, nil, err)
 		}
@@ -668,7 +716,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if *salida == "ejecutar" {
 			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
-		w, url, err := reloj.Conciliar(ctx, st, *wi, sal, reloj.GitCLI{}, *aplicar, ahora)
+		w, url, err := reloj.Conciliar(ctx, st, *wi, sal, obs, *aplicar, ahora)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "conciliar", false, nil, err)
 		}
@@ -706,14 +754,14 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 		if *wi != "" {
-			w, err := reloj.Latido(ctx, st, reloj.GitCLI{}, *wi, ahora)
+			w, err := reloj.Latido(ctx, st, obs, *wi, ahora)
 			if err != nil {
 				return escribir(stdout, *jsonOut, "latido", false, nil, err)
 			}
 			w.Cola = nodoCap.PosicionEnCola(w.ID)
 			return escribir(stdout, *jsonOut, "latido", true, w, nil)
 		}
-		cajas := conCola(nodoCap, listar(ctx, st, true, ahora))
+		cajas := conCola(nodoCap, listar(ctx, st, obs, true, ahora))
 		return escribir(stdout, *jsonOut, "latido", true, map[string]any{"cajas": cajas, "preflight": reloj.UltimoPreflight(*dir),
 			"capacidad": nodoCap.Foto(ctx)}, nil)
 	case "preflight":
@@ -755,7 +803,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
-		cajas := conCola(nodoCap, listar(ctx, st, *observar, ahora))
+		cajas := conCola(nodoCap, listar(ctx, st, obs, *observar, ahora))
 		if !*metricas {
 			return escribir(stdout, *jsonOut, "lista", true, map[string]any{"cajas": cajas}, nil)
 		}
@@ -780,10 +828,46 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			"host": host, "perfil": *nodo, "presupuestoMb": perfil.PresupuestoMB, "burstMb": perfil.BurstMB,
 			"vivas": len(m), "techosMb": techos, "capacidad": nodoCap.Foto(ctx),
 		}}, nil)
+	case "migrar":
+		// Pasa una caja del modelo viejo al de clon propio sin perder estado ni trabajo.
+		sub := flag.NewFlagSet("migrar", flag.ContinueOnError)
+		sub.SetOutput(stderr)
+		wi := sub.String("wi", "", "")
+		resuelta := sub.Bool("resuelta", false, "una persona ya arregló a mano una migración rota: saca la marca del estado")
+		if err := sub.Parse(rest[1:]); err != nil {
+			return 2
+		}
+		if *resuelta {
+			w, err := reloj.ResolverMigracion(st, *wi, time.Now())
+			if err != nil {
+				return escribir(stdout, *jsonOut, "migrar", false, nil, err)
+			}
+			return escribir(stdout, *jsonOut, "migrar", true, w, nil)
+		}
+		mig := reloj.Migracion{Ahora: time.Now, DNS: dnsLista, Entrega: reloj.Entrega{Store: st, Docker: obs.Docker, Usuario: *usuario}}
+		if *conDocker && *aplicar {
+			mig.Docker = dk
+			mig.Spec = func(w reloj.WI) (reloj.Spec, error) {
+				spec, err := reloj.PlanCaja(w.ID, w.Worktree, perfil)
+				if err != nil {
+					return spec, err
+				}
+				spec.Imagen, spec.Runtime, spec.Red, spec.DNS = *imagen, *runtime, *red, dnsLista
+				if *herramientas != "" {
+					spec.Montajes = append(spec.Montajes, *herramientas+":/opt/caja:ro")
+				}
+				return spec, nil
+			}
+		}
+		res, err := mig.Migrar(ctx, st, *wi, *aplicar && *conDocker)
+		if err != nil {
+			return escribir(stdout, *jsonOut, "migrar", false, res, err)
+		}
+		return escribir(stdout, *jsonOut, "migrar", true, res, nil)
 	case "retomar":
 		return verboRetomar(ctx, st, dk, *conDocker, dnsLista, rest[1:], stdout, stderr, *jsonOut)
 	case "enfriar":
-		return verboEnfriar(ctx, st, dk, nodoCap, *conDocker, *aplicar, *enfriarMin, *contClon, rest[1:], stdout, stderr, *jsonOut)
+		return verboEnfriar(ctx, st, obs, dk, nodoCap, *conDocker, *aplicar, *enfriarMin, *contClon, rest[1:], stdout, stderr, *jsonOut)
 	case "quemar":
 		return verboQuemar(ctx, st, quemador, *conDocker, *aplicar, rest[1:], stdout, stderr, *jsonOut)
 	default:
@@ -793,7 +877,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 
 // listar devuelve los WI. Con observar, corre el latido de todos en paralelo:
 // un git status por worktree, sin esperar uno al otro.
-func listar(ctx context.Context, st reloj.Store, observar bool, ahora time.Time) []reloj.WI {
+func listar(ctx context.Context, st reloj.Store, obs reloj.GitCLI, observar bool, ahora time.Time) []reloj.WI {
 	todos, _ := st.Lista()
 	if !observar {
 		if todos == nil {
@@ -807,7 +891,7 @@ func listar(ctx context.Context, st reloj.Store, observar bool, ahora time.Time)
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			w, err := reloj.Latido(ctx, st, reloj.GitCLI{}, todos[i].ID, ahora)
+			w, err := reloj.Latido(ctx, st, obs, todos[i].ID, ahora)
 			if err != nil {
 				w = todos[i]
 			}

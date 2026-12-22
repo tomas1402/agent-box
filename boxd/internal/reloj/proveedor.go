@@ -2,6 +2,7 @@ package reloj
 
 import (
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -42,6 +43,8 @@ func sinProveedor(t Tracker) bool { return t.Provider == "" || t.Provider == "ni
 type PRVisto struct {
 	URL, Estado, Head, Origen string
 	Borrador                  bool
+	// ID es el número del PR en el tracker.
+	ID string
 }
 
 // ---------- Azure DevOps (CLI az) ----------
@@ -113,7 +116,7 @@ func (azure) LeerPRs(stdout string) []PRVisto {
 		if p.Repository.WebURL != "" {
 			u = p.Repository.WebURL + "/pullrequest/" + itoa(p.ID)
 		}
-		out = append(out, PRVisto{URL: u, Estado: est, Head: p.Fuente.ID, Origen: strings.TrimPrefix(p.Origen, "refs/heads/"), Borrador: p.Borrador})
+		out = append(out, PRVisto{URL: u, ID: itoa(p.ID), Estado: est, Head: p.Fuente.ID, Origen: strings.TrimPrefix(p.Origen, "refs/heads/"), Borrador: p.Borrador})
 	}
 	return out
 }
@@ -193,7 +196,7 @@ func (github) LeerPRs(stdout string) []PRVisto {
 		if est == "" {
 			est = "cerrado"
 		}
-		out = append(out, PRVisto{URL: p.URL, Estado: est, Head: p.Head, Origen: p.Origen, Borrador: p.Borrador})
+		out = append(out, PRVisto{URL: p.URL, ID: itoa(p.Number), Estado: est, Head: p.Head, Origen: p.Origen, Borrador: p.Borrador})
 	}
 	return out
 }
@@ -205,4 +208,15 @@ func (github) URL(stdout string) string {
 		return u
 	}
 	return ""
+}
+
+var reIDdePR = regexp.MustCompile(`(\d+)/?$`)
+
+// idDePR saca el número del PR de lo que devolvió su creación (una URL o "PR 12").
+func idDePR(url string) string {
+	m := reIDdePR.FindStringSubmatch(strings.TrimSpace(url))
+	if m == nil {
+		return ""
+	}
+	return m[1]
 }

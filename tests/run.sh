@@ -13,6 +13,14 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
   echo "shellcheck: no instalado (brew install shellcheck), salteado"
 fi
+# Todo lo que tiene shebang (y los Dockerfile) sale con LF en cualquier checkout (.gitattributes).
+sin_lf=0
+while IFS= read -r f; do
+  if [ "$(head -c 2 "$f" 2>/dev/null)" = '#!' ] || [[ "$(basename "$f")" == Dockerfile* ]]; then
+    case "$(git check-attr eol -- "$f")" in *": eol: lf") ;; *) echo "sin eol=lf en .gitattributes: $f"; sin_lf=1 ;; esac
+  fi
+done < <(git ls-files)
+[ "$sin_lf" = 0 ] && echo "gitattributes: scripts y Dockerfile con eol=lf" || fallos=1
 python3 -m py_compile boxctl/boxctl plugin/agent-box/mcp/boxctl_mcp.py && echo "py_compile: ok" || fallos=1
 for j in .claude-plugin/marketplace.json plugin/agent-box/.claude-plugin/plugin.json plugin/agent-box/.mcp.json config/nodos.json.example docs/contrato.schema.json; do
   python3 -m json.tool "$j" >/dev/null || { echo "JSON invalido: $j"; fallos=1; }

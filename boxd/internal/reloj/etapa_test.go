@@ -15,6 +15,7 @@ import (
 type gitFalso struct{ archivos []string }
 
 func (g gitFalso) Tocados(context.Context, string, string) ([]string, error) { return g.archivos, nil }
+func (g gitFalso) Commiteados(context.Context, WI) ([]string, error)         { return g.archivos, nil }
 
 func TestClasificarSeparaCodigoTestsE2EYDocs(t *testing.T) {
 	casos := map[string]Etapa{
@@ -345,6 +346,9 @@ type gitConHead struct {
 }
 
 func (g gitConHead) Head(context.Context, string) string { return g.head }
+func (g gitConHead) Autor(context.Context, string) (string, string, bool) {
+	return "Dev", "dev@ejemplo.test", true
+}
 
 func TestReglasFrenanAntesDeLosGates(t *testing.T) {
 	cfg := strings.Replace(cfgBueno, `"prTarget"`, `"reglas": {"testsConCodigo": true, "veredicto": true}, "prTarget"`, 1)
@@ -466,11 +470,24 @@ func TestCrearAplicaElDNSAlCrearYAlArrancarUnaExistente(t *testing.T) {
 	}
 }
 
-func TestComandoGitFijaSafeDirectorySoloParaElWorktree(t *testing.T) {
-	args := comandoGit(context.Background(), "/home/agent/ws/x", "status").Args
-	got := strings.Join(args[1:], " ")
-	if got != "-c safe.directory=/home/agent/ws/x -C /home/agent/ws/x status" {
+func TestGitNeutroFijaElRepoYApagaLoQueEjecuta(t *testing.T) {
+	c := comandoArgv(context.Background(), gitNeutro("/var/boxd/repos/x.git", "log"))
+	got := strings.Join(c.Args[1:], " ")
+	if !strings.HasSuffix(got, "-c safe.directory=/var/boxd/repos/x.git -C /var/boxd/repos/x.git log") {
 		t.Fatal(got)
+	}
+	for _, f := range []string{"core.hooksPath=/dev/null", "core.fsmonitor=", "credential.helper="} {
+		if !strings.Contains(got, "-c "+f+" ") {
+			t.Fatalf("falta %s: %s", f, got)
+		}
+	}
+	env := strings.Join(c.Env, "\n")
+	if !strings.Contains(env, "GIT_CONFIG_NOSYSTEM=1") || !strings.Contains(env, "GIT_CONFIG_GLOBAL=/dev/null") {
+		t.Fatal("el git neutro no lee el gitconfig del sistema ni el del usuario")
+	}
+	// Sin repo, corre desde /: el directorio de quien invoca boxd puede ser un repo del agente.
+	if suelto := strings.Join(gitNeutro("", "init"), " "); !strings.Contains(suelto, " -C / init") {
+		t.Fatal(suelto)
 	}
 }
 
@@ -483,32 +500,55 @@ func git(t *testing.T, dir string, args ...string) {
 	}
 }
 
-func TestDirComun(t *testing.T) {
+// El montaje del .git del clon para una caja vieja sale del inventario de boxd, no de lo
+// que diga el archivo .git del worktree (que escribe el agente).
+func TestElClonQueSeMontaSaleDelInventarioYNoDelWorktree(t *testing.T) {
 	raiz, _ := filepath.EvalSymlinks(t.TempDir())
-	clon := filepath.Join(raiz, "clon")
-	if err := os.Mkdir(clon, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	ws := filepath.Join(raiz, "ws")
+	clon := filepath.Join(ws, "Repo")
+	os.MkdirAll(clon, 0o755)
 	git(t, clon, "init", "-q")
 	git(t, clon, "commit", "-q", "--allow-empty", "-m", "x")
-	wt := filepath.Join(raiz, "wt")
+	wt := filepath.Join(ws, "wt", "7")
+	os.MkdirAll(filepath.Dir(wt), 0o755)
 	git(t, clon, "worktree", "add", "-q", "-b", "rama", wt)
-	g := GitCLI{}
-	if d, err := g.DirComun(context.Background(), wt); err != nil || d != filepath.Join(clon, ".git") {
-		t.Fatalf("enlazado: %q %v", d, err)
+	w := WI{ID: "7", Worktree: wt, Modelo: ModeloViejo, Tracker: Tracker{Provider: "azure", Repo: "Repo"}}
+	// Sin inventario no se monta nada.
+	if d, err := (Store{Dir: raiz}).ClonParaMontar(w); err == nil || d != "" || err.(*Error).Codigo != "clon_no_confiable" {
+		t.Fatalf("%q %v", d, err)
 	}
-	if d, err := g.DirComun(context.Background(), clon); err != nil || d != "" {
-		t.Fatalf("clon normal no monta nada: %q %v", d, err)
+	// Con el workspace del nodo: <workspace>/<tracker.repo>/.git.
+	st := Store{Dir: raiz, Workspace: ws}
+	if d, err := st.ClonParaMontar(w); err != nil || d != filepath.Join(clon, ".git") {
+		t.Fatalf("%q %v", d, err)
 	}
-	// Enlazado con el clon roto: git no puede resolverlo y el alta tiene que fallar.
-	roto := filepath.Join(raiz, "roto")
-	_ = os.Mkdir(roto, 0o755)
-	_ = os.WriteFile(filepath.Join(roto, ".git"), []byte("gitdir: "+raiz+"/no-existe/.git/worktrees/x\n"), 0o644)
-	if d, err := g.DirComun(context.Background(), roto); err == nil || d != "" {
-		t.Fatalf("enlazado sin resolver tiene que fallar: %q %v", d, err)
+	// O registrado por el operador en el estado.
+	conClon := w
+	conClon.Clon = filepath.Join(clon, ".git")
+	if d, err := (Store{Dir: raiz}).ClonParaMontar(conClon); err != nil || d != filepath.Join(clon, ".git") {
+		t.Fatalf("%q %v", d, err)
 	}
-	// Directorio que no es un repo: no hay nada que montar ni de qué quejarse.
-	if d, err := g.DirComun(context.Background(), t.TempDir()); err != nil || d != "" {
+	// El agente reescribe su .git para que apunte a otro "clon" (el home de alguien, /etc...).
+	victima := filepath.Join(raiz, "victima")
+	os.MkdirAll(filepath.Join(victima, ".git", "worktrees", "7"), 0o755)
+	os.MkdirAll(filepath.Join(victima, ".git", "objects"), 0o755)
+	os.WriteFile(filepath.Join(victima, ".git", "worktrees", "7", "gitdir"), []byte(wt+"/.git\n"), 0o644)
+	original, _ := os.ReadFile(filepath.Join(wt, ".git"))
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+victima+"/.git/worktrees/7\n"), 0o644)
+	if d, err := st.ClonParaMontar(w); err == nil || d != "" {
+		t.Fatalf("se iba a montar %q por lo que dice el worktree", d)
+	}
+	// Tampoco vale un commondir plantado ni un worktree que el clon no reconoce.
+	os.WriteFile(filepath.Join(wt, ".git"), original, 0o644)
+	os.WriteFile(filepath.Join(clon, ".git", "worktrees", "7", "gitdir"), []byte("/otro/lado/.git\n"), 0o644)
+	if d, err := st.ClonParaMontar(w); err == nil || d != "" {
+		t.Fatalf("el clon no reconoce al worktree y se montaba igual: %q", d)
+	}
+	// Un clon propio no monta nada.
+	propio := filepath.Join(raiz, "propio")
+	os.MkdirAll(propio, 0o755)
+	git(t, propio, "init", "-q")
+	if d, err := st.ClonParaMontar(WI{Worktree: propio}); err != nil || d != "" {
 		t.Fatalf("%q %v", d, err)
 	}
 }

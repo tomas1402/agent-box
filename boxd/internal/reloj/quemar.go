@@ -34,13 +34,15 @@ type BloqueoQuema struct {
 
 // PlanQuema es lo que quemar borraría (ensayo) o borró (con --aplicar).
 type PlanQuema struct {
-	WI         string   `json:"wi"`
-	Fase       Fase     `json:"fase"`
-	Contenedor string   `json:"contenedor,omitempty"`
-	Worktree   string   `json:"worktree,omitempty"`
-	Clon       string   `json:"clon,omitempty"`
-	Rama       string   `json:"rama,omitempty"`
-	Restos     []string `json:"restos,omitempty"`
+	WI         string `json:"wi"`
+	Fase       Fase   `json:"fase"`
+	Contenedor string `json:"contenedor,omitempty"`
+	Worktree   string `json:"worktree,omitempty"`
+	Clon       string `json:"clon,omitempty"`
+	Rama       string `json:"rama,omitempty"`
+	// Repo: el repo de boxd del WI (lo que importó de la caja). Vive en el estado.
+	Repo   string   `json:"repo,omitempty"`
+	Restos []string `json:"restos,omitempty"`
 	// RestosNoReconocidos: cosas del workspace con el id en el nombre que boxd no creó.
 	// Se listan para que una persona decida; quemar no las borra nunca.
 	RestosNoReconocidos []string      `json:"restosNoReconocidos,omitempty"`
@@ -48,6 +50,8 @@ type PlanQuema struct {
 	Bloqueo             *BloqueoQuema `json:"bloqueo,omitempty"`
 	Aplicado            bool          `json:"aplicado"`
 	Errores             []string      `json:"errores,omitempty"`
+	// enlace: la entrada del worktree adentro del clon, relativa a él (worktrees/<nombre>).
+	enlace string
 }
 
 // Quitador es lo que quemar necesita de docker.
@@ -67,32 +71,44 @@ type Quemador struct {
 	Exec      Ejecutor
 	// Remoto devuelve el commit de la rama en el remoto (ls-remote), o vacío. Opcional.
 	Remoto func(ctx context.Context, w WI, rama string) string
-	Ahora  func() time.Time
+	// Entrega trae el commit de la caja si boxd todavía no lo tiene. Nil: sin caja (espejo).
+	Entrega *Entrega
+	Ahora   func() time.Time
 }
 
 var ramasProtegidas = map[string]bool{"main": true, "master": true, "qa": true, "develop": true, "dev": true, "HEAD": true}
+
+func (q Quemador) entrega(st Store) Entrega {
+	if q.Entrega != nil {
+		e := *q.Entrega
+		e.Store = st
+		return e
+	}
+	return Entrega{Store: st}
+}
+
+// contenidoEnDestino dice si el commit ya está en la rama destino del remoto. La punta se
+// le pregunta al remoto (ls-remote); la cuenta se hace en el repo de boxd, y solo si boxd
+// tiene ese commit: un id de commit no se puede falsificar, un ref del clon sí.
+func contenidoEnDestino(ctx context.Context, q Quemador, repo string, w WI, sha string) string {
+	if q.Remoto == nil || !esSHA(sha) || w.PRTarget == "" || !ramaValida(w.PRTarget) {
+		return ""
+	}
+	punta := q.Remoto(ctx, w, w.PRTarget)
+	if !esSHA(punta) || !tieneCommit(ctx, repo, punta) || !tieneCommit(ctx, repo, sha) {
+		return ""
+	}
+	if comandoArgv(ctx, gitNeutro(repo, "merge-base", "--is-ancestor", sha, punta)).Run() != nil {
+		return ""
+	}
+	return "HEAD está contenido en origin/" + w.PRTarget + " (ls-remote)"
+}
 
 func (q Quemador) ahora() time.Time {
 	if q.Ahora != nil {
 		return q.Ahora()
 	}
 	return time.Now()
-}
-
-func (q Quemador) git(ctx context.Context, comoDueño string, args ...string) (string, error) {
-	exe := q.Exec
-	if exe == nil {
-		exe = EjecutorReal
-	}
-	argv := append([]string{"git", "-c", "safe.directory=*"}, args...)
-	if comoDueño != "" {
-		pref, _ := prefijoDueño(comoDueño)
-		argv = conPrefijo(pref, argv)
-	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-	defer cancel()
-	out, err := exe(ctx, nil, argv)
-	return strings.TrimRight(out, "\n"), err
 }
 
 // raiz valida la raíz: absoluta, al menos dos niveles (nunca / ni /home) y real.
@@ -162,44 +178,86 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 		}
 	}
 	if wt != "" {
-		if _, err := os.Stat(filepath.Join(wt, ".git")); err == nil {
-			status, err := q.git(ctx, "", "-C", wt, "status", "--porcelain", "--untracked-files=all")
+		if _, err := os.Lstat(filepath.Join(wt, ".git")); err != nil {
+			// Sin .git no hay forma de saber si hay trabajo sin publicar: no se supone que no.
+			// Solo se deja borrar un directorio vacío (o con nada más que .caja).
+			ents, e := os.ReadDir(wt)
+			if e != nil {
+				bloquear("git", "no se pudo leer el worktree: "+e.Error())
+				return p, nil
+			}
+			for _, x := range ents {
+				if x.Name() != ".caja" {
+					bloquear("git", "el worktree no tiene .git y tiene archivos (el primero: "+x.Name()+"): boxd no puede saber si hay trabajo sin publicar")
+					return p, nil
+				}
+			}
+		} else {
+			// Nada de esto corre git en el worktree: HEAD, la rama y el índice se leen como
+			// archivos (confinado) y se comparan en el repo de boxd.
+			if st.Workspace == "" {
+				st.Workspace = q.Workspace
+			}
+			ent := q.entrega(st)
+			leido, u, err := st.leerGit(w)
 			if err != nil {
-				bloquear("git", "git status falló en el worktree: "+Saneado(status))
+				bloquear("git", "no se pudo leer el repo del worktree: "+mensajeDe(err))
+				return p, nil
+			}
+			repoObs := ent.repoDe(w)
+			if _, err := ent.importar(ctx, w, false); err != nil {
+				bloquear("git", "boxd no tiene el commit "+recortarSHA(leido.SHA)+" de la caja y no lo pudo traer: "+mensajeDe(err))
+				return p, nil
+			}
+			cambios, err := estadoArbol(ctx, repoObs, wt, leido.SHA, true, excluirDe(repoObs, u))
+			if err != nil {
+				bloquear("git", "no se pudo comparar el worktree con su commit: "+mensajeDe(err))
 				return p, nil
 			}
 			var sucio []string
-			for _, l := range strings.Split(status, "\n") {
-				if len(l) < 4 {
+			for _, c := range cambios {
+				if c.ruta == ".caja" || strings.HasPrefix(c.ruta, ".caja/") {
 					continue
 				}
-				r := strings.TrimSpace(l[3:])
-				if r == ".caja" || strings.HasPrefix(r, ".caja/") {
-					continue
-				}
-				sucio = append(sucio, r)
+				sucio = append(sucio, c.ruta)
 			}
 			if len(sucio) > 0 {
 				bloquear("cambios_sin_publicar", "hay "+strconv.Itoa(len(sucio))+" archivos sin commitear en el worktree (el primero: "+sucio[0]+")")
 				return p, nil
 			}
-			head, _ := q.git(ctx, "", "-C", wt, "rev-parse", "HEAD")
-			head = strings.TrimSpace(head)
-			p.Clon, _ = q.git(ctx, "", "-C", wt, "rev-parse", "--path-format=absolute", "--git-common-dir")
-			p.Clon = strings.TrimSpace(p.Clon)
-			rama, _ := q.git(ctx, "", "-C", wt, "rev-parse", "--abbrev-ref", "HEAD")
-			rama = strings.TrimSpace(rama)
-			if rama != "HEAD" {
-				p.Rama = rama
+			// Lo que está solo en stage (el archivo del worktree volvió a ser el del commit)
+			// no aparece arriba: se mira el índice de la caja contra su commit.
+			staged, err := enStage(ctx, repoObs, u, leido.SHA)
+			if err != nil {
+				bloquear("git", mensajeDe(err))
+				return p, nil
 			}
+			if len(staged) > 0 {
+				bloquear("cambios_sin_publicar", "hay "+strconv.Itoa(len(staged))+" archivos con cambios en stage sin commitear (el primero: "+staged[0]+")")
+				return p, nil
+			}
+			head := leido.SHA
+			// Clon propio: el .git vive adentro del worktree y se va con él. No hay
+			// entrada de worktree ni rama local que borrar en otro lado. En el modelo viejo
+			// el clon es el del inventario de boxd (ubicar), no el que diga el worktree.
+			if u.comun != u.dir {
+				p.Clon, p.enlace = u.raiz, u.dir
+			}
+			p.Rama = leido.Rama
 			switch {
 			case head != "" && head == w.HeadMergeado:
 				p.Verificado = "HEAD es el commit del PR mergeado que confirmó el tracker"
 			default:
-				if out, err := q.git(ctx, "", "-C", wt, "branch", "-r", "--contains", head); err == nil && strings.TrimSpace(out) != "" {
-					p.Verificado = "HEAD está en una rama remota (" + strings.Fields(out)[0] + ")"
-				} else if q.Remoto != nil && p.Rama != "" && q.Remoto(ctx, w, p.Rama) == head {
+				// La prueba sale del remoto de verdad (ls-remote a la URL del harness), no de
+				// los refs/remotes del clon, que escribe el agente.
+				if q.Remoto != nil && p.Rama != "" && q.Remoto(ctx, w, p.Rama) == head {
 					p.Verificado = "HEAD es la punta de origin/" + p.Rama + " (ls-remote)"
+				} else if q.Remoto != nil && w.Rama != "" && w.Rama != p.Rama && q.Remoto(ctx, w, w.Rama) == head {
+					// El push salió del repo de boxd a la rama del estado: el clon de la
+					// caja no se entera, y su rama local puede llamarse distinto.
+					p.Verificado = "HEAD es la punta de origin/" + w.Rama + " (ls-remote)"
+				} else if d := contenidoEnDestino(ctx, q, repoObs, w, head); d != "" {
+					p.Verificado = d
 				}
 			}
 			if p.Verificado == "" {
@@ -211,15 +269,15 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 	// Sin worktree (ya se borró a mano) puede quedar la rama local en el clon del repo.
 	if p.Worktree == "" && w.Rama != "" && !ramasProtegidas[w.Rama] && w.Rama != w.PRTarget {
 		if clon := clonDelRepo(filepath.Dir(raiz), w.Tracker.Repo); clon != "" {
-			if punta, err := q.git(ctx, "", "--git-dir="+clon, "rev-parse", "--verify", "-q", "refs/heads/"+w.Rama); err == nil && strings.TrimSpace(punta) != "" {
-				punta = strings.TrimSpace(punta)
+			u := ubicGit{raiz: clon, dir: ".", comun: "."}
+			if punta := u.ref("refs/heads/" + w.Rama); esSHA(punta) {
 				p.Rama, p.Clon = w.Rama, clon
 				switch {
 				case punta == w.HeadMergeado:
 					p.Verificado = "la rama local apunta al commit del PR mergeado que confirmó el tracker"
 				default:
-					if out, err := q.git(ctx, "", "--git-dir="+clon, "branch", "-r", "--contains", punta); err == nil && strings.TrimSpace(out) != "" {
-						p.Verificado = "la punta de la rama local está en una rama remota (" + strings.Fields(out)[0] + ")"
+					if d := contenidoEnDestino(ctx, q, st.Repo(w.ID), w, punta); d != "" {
+						p.Verificado = "la punta de la rama local: " + d
 					} else if q.Remoto != nil && q.Remoto(ctx, WI{ID: w.ID, Worktree: filepath.Dir(clon)}, w.Rama) == punta {
 						p.Verificado = "la rama local es la punta de origin/" + w.Rama + " (ls-remote)"
 					}
@@ -230,6 +288,9 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 				}
 			}
 		}
+	}
+	if repo := st.Repo(w.ID); esDirReal(repo) {
+		p.Repo = repo
 	}
 	p.Restos, p.RestosNoReconocidos = q.restos(raiz, w)
 	return p, nil
@@ -339,12 +400,7 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 		}
 	}
 	if p.Worktree != "" {
-		if p.Clon != "" {
-			if out, err := q.git(ctx, p.Worktree, "--git-dir="+p.Clon, "worktree", "remove", "--force", p.Worktree); err != nil {
-				p.Errores = append(p.Errores, "git worktree remove: "+Saneado(out))
-			}
-		}
-		// Lo que git dejó (ignorados, node_modules): el directorio, revalidado.
+		// El directorio entero (con ignorados y node_modules), revalidado.
 		if real, err := filepath.EvalSymlinks(p.Worktree); err == nil {
 			if hijoDirecto(raiz, real) {
 				if err := os.RemoveAll(real); err != nil {
@@ -352,14 +408,29 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 				}
 			}
 		}
-		if p.Clon != "" {
-			_, _ = q.git(ctx, p.Clon, "--git-dir="+p.Clon, "worktree", "prune")
+		// La entrada del worktree en el clon (lo que haría `git worktree prune`), sin
+		// correr git en ese clon: en el modelo viejo la caja lo tuvo montado con escritura.
+		if p.Clon != "" && filepath.Dir(p.enlace) == "worktrees" {
+			if r, err := abrirRaiz(p.Clon); err != nil {
+				p.Errores = append(p.Errores, "entrada del worktree en el clon: "+err.Error())
+			} else {
+				if err := r.BorrarArbol(p.enlace); err != nil {
+					p.Errores = append(p.Errores, "entrada del worktree en el clon: "+err.Error())
+				}
+				r.Cerrar()
+			}
 		}
 	}
 	if p.Rama != "" && p.Clon != "" && !ramasProtegidas[p.Rama] && p.Rama != w.PRTarget {
-		if out, err := q.git(ctx, p.Clon, "--git-dir="+p.Clon, "branch", "-D", p.Rama); err != nil {
-			p.Errores = append(p.Errores, "rama local: "+Saneado(out))
+		if err := borrarRamaLocal(p.Clon, p.Rama); err != nil {
+			p.Errores = append(p.Errores, "rama local: "+err.Error())
 		}
+	}
+	if p.Repo != "" && p.Repo == st.Repo(id) {
+		if err := os.RemoveAll(p.Repo); err != nil {
+			p.Errores = append(p.Errores, "repo de boxd: "+err.Error())
+		}
+		_ = os.Remove(p.Repo + ".bundle")
 	}
 	ws := filepath.Dir(raiz)
 	for _, r := range p.Restos {
@@ -374,7 +445,7 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 		}
 	}
 	ts := q.ahora().Format(time.RFC3339)
-	lapida := WI{ID: w.ID, Fase: w.Fase, PR: w.PR, Quemada: true, QuemadaTS: ts, Actualizado: ts}
+	lapida := WI{ID: w.ID, Fase: w.Fase, PR: w.PR, Modelo: w.Modelo, Quemada: true, QuemadaTS: ts, Actualizado: ts}
 	detalle := "contenedor, worktree, rama local y restos borrados"
 	if len(p.Errores) > 0 {
 		detalle += "; con errores: " + strings.Join(p.Errores, "; ")
@@ -427,21 +498,20 @@ func LsRemote(contenedor, usuario string, exe Ejecutor) func(context.Context, WI
 		ctx, cancel := context.WithTimeout(ctx, PreflightTimeout)
 		defer cancel()
 		ref := "refs/heads/" + rama
+		url := urlRemoto(ctx, exe, w)
+		if url == "" || !ramaValida(rama) {
+			return ""
+		}
 		var argv []string
 		if contenedor != "" {
-			url, err := exe(ctx, nil, []string{"git", "-c", "safe.directory=" + w.Worktree, "-C", w.Worktree, "remote", "get-url", "origin"})
-			url = strings.TrimSpace(url)
-			if err != nil || url == "" {
-				return ""
-			}
 			argv = []string{"docker", "exec"}
 			if usuario != "" {
 				argv = append(argv, "-u", usuario)
 			}
-			argv = append(argv, contenedor, "env", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "git", "ls-remote", url, ref)
+			argv = append(argv, contenedor, "env", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "git", "ls-remote", "--", url, ref)
 		} else {
 			pref, _ := prefijoDueño(w.Worktree)
-			argv = conPrefijo(pref, []string{"git", "-c", "safe.directory=" + w.Worktree, "-C", w.Worktree, "ls-remote", "origin", ref})
+			argv = conPrefijo(pref, argvLsRemote(url, ref))
 		}
 		out, err := exe(ctx, nil, argv)
 		if err != nil {

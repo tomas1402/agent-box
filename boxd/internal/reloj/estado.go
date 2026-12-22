@@ -46,6 +46,8 @@ type Tracker struct {
 	Repo     string `json:"repo"`
 	OrgURL   string `json:"orgUrl,omitempty"`
 	Project  string `json:"project,omitempty"`
+	// Remote: la URL https del repo, si no sale de orgUrl + project + repo.
+	Remote string `json:"remote,omitempty"`
 }
 
 // WI es el reloj de un work item. Gates, e2e y baseline se copian en el alta
@@ -77,8 +79,24 @@ type WI struct {
 	// entrega. Orden desempata (1, 2, 3). Vacío: el informe es de este WI solo.
 	Feature string `json:"feature,omitempty"`
 	Orden   int    `json:"orden,omitempty"`
-	// Rama es la rama real del worktree, leída al publicar. El PR sale de ahí.
-	Rama          string         `json:"rama,omitempty"`
+	// Rama es la rama a la que publica el WI. La fija boxd en el alta (RamaDestino); publicar
+	// no la vuelve a leer del worktree.
+	Rama string `json:"rama,omitempty"`
+	// Modelo: "clon" (la caja solo ve su clon; el trabajo sale por bundle) o "viejo" (la
+	// caja tiene montado el .git común del clon). Un estado sin el campo es del modelo viejo.
+	Modelo string `json:"modelo"`
+	// Remoto es la URL a la que se publica. Sale del harness o de `caja alta --remoto` y se
+	// valida contra el tracker (ValidarRemoto); nunca del origin del clon, que edita el agente.
+	Remoto string `json:"remoto,omitempty"`
+	// RemotoOrigen: "operador" si la URL la pasó el operador en el alta. Cualquier otra URL
+	// del estado se vuelve a derivar del tracker.
+	RemotoOrigen string `json:"remotoOrigen,omitempty"`
+	// MigracionRota: migrar falló y no pudo volver atrás del todo. Hasta que una persona lo
+	// resuelva, publicar se niega.
+	MigracionRota *MigracionRota `json:"migracionRota,omitempty"`
+	// Clon: el .git del clon del que cuelga el worktree de una caja de modelo viejo. Lo
+	// registra el operador (o sale de <workspace>/<tracker.repo>); nunca del .git del worktree.
+	Clon          string         `json:"clon,omitempty"`
 	PRTarget      string         `json:"prTarget,omitempty"`
 	BranchPrefix  string         `json:"branchPrefix,omitempty"`
 	PRTitlePrefix string         `json:"prTitlePrefix,omitempty"`
@@ -127,6 +145,9 @@ type WI struct {
 
 type Store struct {
 	Dir string
+	// Workspace es el WORKSPACE del nodo (box.env). Con él boxd ubica el clon de una caja
+	// de modelo viejo en <workspace>/<tracker.repo>/.git. Vacío: solo vale el clon del estado.
+	Workspace string
 }
 
 func ValidarID(id string) error {
@@ -159,6 +180,10 @@ func (s Store) Load(id string) (WI, error) {
 	if err := json.Unmarshal(b, &w); err != nil {
 		return WI{}, err
 	}
+	if w.Modelo == "" {
+		w.Modelo = ModeloViejo
+	}
+	registrarRaiz(w.Worktree)
 	return w, nil
 }
 
@@ -169,6 +194,7 @@ func (s Store) Save(w WI) error {
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return err
 	}
+	registrarRaiz(w.Worktree)
 	p, err := s.path(w.ID)
 	if err != nil {
 		return err

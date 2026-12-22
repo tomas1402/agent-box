@@ -28,7 +28,7 @@ de la caja y no conoce los gates.
 
 | Verbo | Que hace |
 |---|---|
-| `caja alta --wi ID --worktree DIR --config harness.json [--titulo T] [--ticket N\|ninguno] [--urgente]` | Admite el WI (ver "Con y sin work item" y "Carril urgente"): lee el `harness.config.json` una vez y guarda en el estado los gates, el setup, las reglas, el artefacto e2e y el destino del PR. Con `--docker --aplicar` crea la caja `box-<id>` (etiqueta `agent-box.wi`, sin `--env-file`). |
+| `caja alta --wi ID --worktree DIR --config harness.json [--titulo T] [--ticket N\|ninguno] [--urgente]` | Admite el WI (ver "Con y sin work item" y "Carril urgente"): lee el `harness.config.json` una vez y guarda en el estado los gates, el setup, las reglas, el artefacto e2e y el destino del PR. Con `--docker --aplicar` crea la caja `box-<id>` (etiqueta `agent-box.wi`, sin `--env-file`). El worktree tiene que ser un clon propio (`git clone`): un `git worktree` se rechaza (`worktree_enlazado`), porque obligaria a montarle a la caja el `.git` del clon. Registra la rama de salida y la URL del remoto, que sale del harness (ver "Clon propio y entrega"). Opciones del operador: `--remoto URL`, `--commit-base SHA` (contra que commit se mide `testsConCodigo`; por defecto el HEAD del alta) y `--clon RUTA/.git` (solo cajas de modelo viejo). |
 | `caja baja --wi ID` | Borra la caja. El worktree queda en el host. |
 | `preparar --wi ID` | Corre el `setup` del harness adentro de la caja (`npm ci`, etc.). |
 | `paso --wi ID --gate NOMBRE` | Corre un gate para ver el avance. No publica y deja el log para el panel. |
@@ -46,6 +46,7 @@ de la caja y no conoce los gates.
 | `quemar (--wi ID \| --cerradas)` | Borra todo lo de una caja cerrada en el nodo (ver "Quemar"). Sin `--aplicar` lista lo que borraria. |
 | `enfriar [--wi ID]` | Para las cajas sin actividad real (ver "Enfriar"). Lo corre el timer `agent-box-enfriar`. |
 | `retomar --wi ID` | Arranca una caja fria. `paso`, `preparar` y `publicar` lo hacen solos. |
+| `migrar --wi ID` | Pasa una caja del modelo viejo a clon propio (ver "Clon propio y entrega"). Sin `--docker --aplicar` dice lo que haria. |
 | `olvidar --wi ID` | Saca el WI del estado (a `olvidados/`) y quema la caja; se niega si hay trabajo sin publicar. |
 
 Los verbos que crean, borran o publican (`caja alta`, `caja baja`, `preparar`, `publicar`) no
@@ -129,8 +130,20 @@ arreglar, `publicar --urgente`, revision, `publicar`.
 
 1. Frena de entrada si el WI esta `escalado`, ya esta `listo`, otro `publicar` tiene el lock
    (`en_curso`), la sonda ve credenciales o montajes prohibidos en la caja
-   (`credencial_en_la_caja`, `caja_sucia`) o el burst no entra en el presupuesto del nodo
-   (`presupuesto`).
+   (`credencial_en_la_caja`, `caja_sucia`; en una caja de clon propio, tambien cualquier `.git`
+   montado que no sea el de su worktree) o el burst no entra en el presupuesto del nodo
+   (`presupuesto`). Con `--salida ejecutar` y sin `--docker` se niega (`sin_docker`): los gates
+   que habilitan una salida corren en la caja. El ensayo si corre sin `--docker`.
+   Despues calcula la rama de salida (la registrada en el alta o `branchPrefix`+ID; nunca la
+   del HEAD del worktree) y se niega si es `main`, `master`, `qa`, `develop`, `dev` o el
+   `prTarget` (`rama_protegida`), o si no es un nombre de rama (`rama_invalida`). Y **fija el
+   commit**: importa el HEAD de la caja al repo de boxd (`entrega` si no se puede). Ese commit
+   es el del veredicto (su SHA y su autor se leen del repo de boxd), el que se recompara al
+   final y el unico que se empuja. Si el worktree tiene archivos versionados modificados sin
+   commitear, se niega (`arbol_sucio`): los gates corren sobre los archivos y certificarian
+   algo que no sale. Los archivos sin trackear no cuentan (los gates dejan reportes): hasta
+   que la puerta corra en un contenedor nuevo desde el commit, un archivo sin trackear
+   todavia puede influir en un gate o satisfacer `testsConCodigo`.
 2. Sube el techo de RAM de esa caja al burst, corre los gates y lo baja al terminar, aunque
    fallen.
 3. Corre cada gate `hard: true` del `harness.config.json`, adentro de la caja con `--docker`.
@@ -138,10 +151,18 @@ arreglar, `publicar --urgente`, revision, `publicar`.
    entero de procesos y el gate cuenta como fallo (exit 124). Un fallo que ya estaba en la
    base (`baseline`, marcado `preexisting`) no frena.
 4. Antes de correr ningun gate ya aplico las reglas del harness (`reglas`), que no gastan RAM
-   ni cuentan como fallo: `testsConCodigo` (una rama que toca codigo tiene que tocar tests o
-   e2e; si no, `sin_tests`) y `veredicto` (alguien que no es el autor aprobo exactamente este
+   ni cuentan como fallo: `testsConCodigo` (un commit que cambia codigo tiene que traer tests o
+   e2e; si no, `sin_tests`. Una caja vieja sin commit del alta en el estado no adopta el HEAD
+   de ahora al repetir el alta: la regla da `reglas_git` hasta que el operador pase
+   `--commit-base`. Se mide sobre el diff del commit fijado contra el commit del alta,
+   que esta en el estado: un test sin commitear en el worktree no llega al PR y no cuenta.
+   Limite conocido: si la rama trajo commits de `prTarget` posteriores al alta, sus archivos
+   entran en la cuenta) y `veredicto` (alguien que no es el autor aprobo exactamente este
    commit; si no, `sin_veredicto`, `veredicto_rechazado` o `veredicto_viejo`). La revision se
    anota desde el host con `boxd veredicto --wi ID --aprueba|--rechaza --quien NOMBRE`.
+   Las reglas fallan cerradas: si para evaluarlas hace falta git y git no responde (no se
+   pueden listar los archivos de la rama, no existe el commit del alta, no se puede leer el
+   commit o su autor), `publicar` se niega con `reglas_git`. Una regla nunca se saltea.
 5. Exige evidencia e2e en la ruta que declara `e2e.artifact`: tiene que existir, estar dentro
    del worktree y haberse reescrito durante esta corrida. Si es un reporte conocido, tiene que
    estar verde:
@@ -152,20 +173,123 @@ arreglar, `publicar --urgente`, revision, `publicar`.
    - journey propio: `ok` en true y todos los pasos en `ok`.
    Un parrafo en el chat no cuenta.
 6. Solo si todo da cero, en este orden:
-   1. `git push` de la rama, solo fast-forward (nunca force). Corre como quien invoco `sudo boxd`
-      (`SUDO_USER`: la persona, o su agente con su sesion), si no como el dueño del worktree,
-      o como `--push-como USUARIO` (`actual` = el que corre boxd): ese usuario tiene que tener la
-      credencial de git del remoto.
-   2. Busca los PR de la rama hacia `prTarget`. Uno abierto se reusa (no se abre otro). Uno ya
-      mergeado con el mismo commit deja el WI `listo` sin abrir nada. Si no hay, abre el PR.
+   0. Recompara: lee de nuevo el HEAD de la caja. Si ya no es el commit fijado (alguien
+      commiteo mientras corrian los gates), no sale nada: `sha_cambio`. No cuenta como fallo.
+   1. `git push` del commit fijado a la rama de salida (`<sha>:refs/heads/<rama>`), solo
+      fast-forward (nunca force). Sale **del repo de boxd** y va a la URL registrada en el
+      alta: no se corre git en el worktree ni se lee su config, y no hace falta permiso de
+      escritura sobre el worktree. Corre como quien invoco `sudo boxd` (`SUDO_USER`: la
+      persona, o su agente con su sesion), si no como el dueño del worktree, o como
+      `--push-como USUARIO` (`actual` = el que corre boxd): ese usuario tiene que tener la
+      credencial de git del remoto. Sin commit importado o sin URL no empuja (`sin_commit`,
+      `sin_remoto`).
+   2. Busca los PR de la rama hacia `prTarget`. Uno abierto se reusa (no se abre otro) solo si
+      el tracker lo muestra en el commit fijado; si muestra otro, o no informa cual, frena con
+      `pr_otro_commit` (alguien empujo a la rama por fuera del reloj, o el tracker todavia no
+      refresco: repetir `publicar`). Uno ya mergeado con el mismo commit deja el WI `listo`
+      sin abrir nada. Si no hay, abre el PR y lo vuelve a consultar por el numero que devolvio
+      su creacion (otro PR abierto de la rama no cuenta): si el tracker no lo muestra en el
+      commit fijado, tambien `pr_otro_commit` y el WI no queda `listo`. El reporte e2e se
+      adjunta desde una copia de boxd de los bytes ya validados, no reabriendo la ruta del
+      worktree.
    3. Recien con el PR, el comentario en el WI. Se guarda el commit comentado (`comentado`): un
       reintento sobre el mismo commit no vuelve a comentar.
-   Si un paso falla, el WI queda `frenado` con `push`, `pr` o `wi`, y el motivo (stderr de la
+   Si un paso falla, el WI queda `frenado` con `push`, `pr`, `pr_otro_commit` o `wi`, y el motivo (stderr de la
    CLI, sin URLs con credenciales ni tokens) sale en la respuesta y en los eventos. Nunca mergea
    ni deploya. El comentario incluye solo las lineas de la salida de los
    gates que empiezan con prefijos conocidos (`jest: `, `lint: `, `ya estaba roto en `,
    `inestable `); el resto de la cola nunca se copia, porque ahi puede aparecer un secreto.
 7. Deja el WI `listo`, o `frenado`/`escalado` con el gate que fallo.
+
+### Clon propio y entrega
+
+Cada caja trabaja sobre **un clon propio** del repo (`git clone URL DIR`), no sobre un
+`git worktree`: la caja monta solo ese directorio, con su `.git` adentro. El `.git` del clon
+del workspace nunca entra a una caja nueva, asi que el agente no puede plantar hooks ni config
+en un repo que despues usa otra persona u otra caja.
+
+El trabajo sale de la caja como dato, no como repo. Los objetos del clon no se leen nunca en
+el lugar (ni como alternativa de otro repo: git seguiria sus `alternates` y sus enlaces). Llegan
+siempre como un `git bundle`, que el git de boxd verifica (`git bundle verify`) antes de
+importarlo a un repo suyo, `<estado-dir>/repos/<id>.git`, que nunca se monta en ninguna caja:
+
+- con `--docker`, el bundle lo arma la caja (`docker exec ... git bundle create - HEAD`). Si la
+  caja esta apagada, `paso`, `publicar` y `veredicto` la arrancan; `latido`, `lista --observar`,
+  `enfriar` y `quemar` no: para ellos una caja apagada con un commit que boxd todavia no tiene
+  es "sin datos" (queda lo ultimo que se vio).
+- sin `--docker` no hay caja (el ensayo en la maquina de una persona, los tests): boxd copia los
+  archivos de `objects/` a un espejo suyo, confinado y sin seguir enlaces, y arma el bundle
+  ahi. Un clon que declara `objects/info/alternates` se rechaza (`alternates`).
+
+El commit nunca sale de un texto que imprimio la caja: sale de lo que quedo en el repo de boxd.
+
+**El host nunca corre git sobre el clon del agente.** La config de ese clon puede ejecutar lo
+que quiera en quien corra git ahi (`filter.*.clean`, `diff.external`, textconv, `core.fsmonitor`,
+hooks, `core.sshCommand`, `gpg.program`) y no hay lista de opciones que la apague entera. Del
+clon, boxd solo lee `HEAD`, los refs, el indice y `info/exclude`, como archivos. Todas las
+cuentas se hacen en su repo (`gitobs.go`): el diff y el autor salen de ahi; lo modificado sin
+commitear sale de un indice propio de boxd con el worktree como directorio de trabajo
+(`diff-files` y `ls-files`), sin filtros. Dos consecuencias: un archivo bajo un filtro (LFS)
+figura siempre como modificado, porque boxd no corre el filtro (y con eso `publicar` da
+`arbol_sucio`); y un repo con reftable solo se lee con la caja prendida.
+
+**Todo archivo de la caja se abre confinado** (`confinado.go`): cada tramo de la ruta se abre
+con `openat` y `O_NOFOLLOW` desde el descriptor del worktree (o del clon), asi que un enlace
+simbolico en cualquier parte del camino es un error y no una lectura o escritura en el host.
+Vale para los reportes e2e y de carga, la evidencia, el plan, `.caja/informe.html`,
+`info/exclude`, `HEAD`, los refs y el indice. Lo que boxd escribe va a un temporal exclusivo
+de nombre al azar y se renombra. Un enlace no es evidencia ni reporte (`e2e_ausente`).
+
+**A que remoto se publica lo decide el operador, nunca el clon.** La URL sale del harness
+(`tracker.remote`, o `tracker.orgUrl` + `tracker.project` + `tracker.repo` en Azure;
+`https://github.com/<tracker.repo>.git` en GitHub) o de `caja alta --remoto URL`, queda en el
+estado (`remoto`) y solo vale si es `https`, al servidor del proveedor declarado
+(`dev.azure.com`, `*.visualstudio.com`, `github.com` o el de `orgUrl`) y a la misma
+organizacion, proyecto y repo que el harness (el mismo nombre de repo en otra organizacion no
+vale). Una URL que quedo en el estado solo se usa si la registro el operador con `--remoto`
+(`remotoOrigen: operador`); cualquier otra se vuelve a derivar del tracker. Si
+no, `remoto_no_permitido`; si el harness no alcanza para armarla, `sin_remoto` (lo dice el
+preflight en el alta). El `origin` del clon no se lee: el agente lo puede reescribir. El git
+que lleva la credencial de quien corre boxd (el push y los `ls-remote`) va por esa URL, detras
+de `--`, desde el repo de boxd o desde `/`. La rama de salida tambien queda en el estado
+(`rama`: la del clon en la primera alta si sirve, si no `branchPrefix`+ID; despues no se
+vuelve a leer del HEAD).
+
+`boxctl` sigue la misma regla: su git sobre los repos del workspace (`limpiar`, `podar`,
+`salvar`, `gc`, `mantenimiento`) corre adentro de la caja (`docker exec -u agent`); con la caja
+apagada devuelve `sinDatos` y no corre nada en el host.
+
+**Modelo viejo.** Una caja dada de alta antes de este cambio (un `git worktree` con el `.git`
+del clon montado con escritura) sigue funcionando: su estado no trae `modelo` y boxd lo lee
+como `viejo`; `lista` y `estado` lo dicen. Tambien entrega por bundle y tambien empuja el
+commit fijado. De que clon cuelga ese worktree sale del inventario de boxd, no del archivo
+`.git` del worktree (que escribe el agente): el `clon` del estado (`caja alta --clon
+RUTA/.git`) o `<WORKSPACE>/<tracker.repo>/.git` del nodo, y se verifica que el clon reconozca
+al worktree como suyo. Sin eso, `clon_no_confiable`: no se monta nada ni se lee nada de ahi.
+Repetir `caja alta` no la migra (ni cambia su commit del alta ni su rama). Para pasarla a clon
+propio: `boxd --docker --aplicar migrar --wi ID`, que
+
+1. le pide a la caja el commit y el indice (como un commit, para que viaje tambien lo que solo
+   esta en stage) y la detiene. Con la caja detenida relee `HEAD`, la rama y el indice: si no
+   son los del bundle (alguien commiteo en el medio) la vuelve a arrancar y repite, hasta tres
+   veces (`migrar_en_movimiento`). Se convierte lo que se leyo con la caja detenida;
+2. arma el `.git` nuevo en el estado de boxd con los objetos que llegaron por bundle, verifica
+   que esta entero y lo copia al worktree, confinado. Lo que estaba en stage, modificado o sin
+   trackear queda igual; el `origin` del clon nuevo es el del harness. El clon original no se
+   toca (le queda la entrada del worktree hasta un `git worktree prune`); el stash y las otras
+   ramas locales siguen ahi;
+3. renombra la caja vieja a `box-<id>-previa` y crea la nueva, sin el `.git` del clon (lo
+   instalado adentro se pierde: hay que correr `preparar`);
+4. lee los montajes reales de la caja nueva y solo si ninguno expone un `.git` fuera del
+   worktree pasa el estado a `clon` y borra la caja vieja.
+
+Si cualquier paso falla, deshace todo: borra la caja nueva, le devuelve el nombre a la vieja y
+la arranca si estaba corriendo, saca el `.git` nuevo y repone el archivo `.git` original. El
+estado no cambia (`deshecho: true` en la respuesta). Si la vuelta atras tambien falla, no se
+informa como deshecha: el error es `migracion_rota`, el detalle de que no volvio queda en el
+estado (`migracionRota`) y `publicar` y `migrar` se niegan hasta que una persona lo arregle a
+mano y corra `boxd migrar --wi ID --resuelta`. El estado (historial, plan, veredicto,
+commit del alta, rama, PR, eventos) no se reconstruye: solo cambian `modelo` y `remoto`.
 
 ### Ensayo y salida real
 
@@ -252,7 +376,7 @@ comentario `Plan de e2e` ni el estado por AC y los tokens por fase en el panel.
 |---|---|---|
 | Editar el worktree | si | no |
 | Correr tests | si | si, y solo la corrida de boxd cuenta para salir |
-| `git push` de la rama | si, con un token de solo contents | no hace falta |
+| `git push` de la rama | si, con un token de solo contents | si: empuja el commit fijado desde su repo, a la rama que calcula el |
 | Abrir el PR | no hay permiso de PRs | si |
 | Escribir en el tracker | no hay token | si |
 | Subir `memory.max` | no | si, dentro del presupuesto del nodo |
@@ -337,9 +461,17 @@ Cuando una caja termina de verdad, en el nodo no queda nada de ella: el trabajo 
 de una caja `listo` se mergeo: alguien (o un timer futuro) corre `cerrar --salida ejecutar
 --docker --aplicar`; sin `--salida ejecutar` no se lee el tracker y `cerrar` responde `sin_pr`.
 
-Se borra: el contenedor `box-<id>` con sus volumenes anonimos, el worktree (`git worktree remove
---force` como el dueño y despues el directorio entero, con `node_modules` y `.caja/`), la rama
-local en el clon y `_capturas/<id>` del workspace. Esa es la lista cerrada de restos fuera del
+Se borra: el contenedor `box-<id>` con sus volumenes anonimos, el worktree (el directorio entero,
+con `node_modules` y `.caja/`; en una caja de modelo viejo, antes `git worktree remove --force`
+como el dueño, y la rama local en el clon), el repo de boxd del WI (`<estado-dir>/repos/<id>.git`)
+y `_capturas/<id>` del workspace. En una caja de clon propio, "publicado" se verifica contra la
+rama de salida del estado en el remoto, que es a donde empujo boxd. Antes de autorizar el borrado
+mira tambien el indice de la caja contra su commit: lo que esta solo en stage (un submodulo
+incluido) es trabajo sin publicar (`cambios_sin_publicar`). Falla cerrado: un worktree sin `.git`
+y con archivos no se borra (`git`). "Publicado" se prueba contra el remoto real (`ls-remote` a la
+URL del harness: la punta de la rama, o estar contenido en la punta de `prTarget`) o con el
+commit mergeado que confirmo el tracker; los `refs/remotes` del clon no prueban nada. La entrada del worktree y la rama local de un clon de modelo
+viejo se borran editando archivos, confinado al clon del inventario. Esa es la lista cerrada de restos fuera del
 worktree (`restosConocidos` en `quemar.go`): boxd no crea nada mas por WI afuera (sus reportes y
 evidencia van a `<worktree>/.caja/`). Cualquier otra entrada de la raiz del workspace con el id
 como palabra en el nombre (`descripcion-<id>.md`, `e2e-<id>`, `<repo>-<id>.bundle`) **no se
@@ -415,6 +547,12 @@ con PR mergeado, en cada ambiente de `~/.config/agent-box/despliegue.json`
 
 ## Lo que falta o no esta implementado
 
+- **Los gates corren sobre archivos que la caja puede cambiar.** `publicar` fija el commit, se niega
+  con archivos versionados sin commitear y al final recomprueba `HEAD`. Un archivo cambiado y
+  devuelto a su contenido durante la corrida, o uno sin trackear que influya en un gate, no se ve.
+  Se cierra corriendolos en un contenedor nuevo sobre un checkout del commit fijado.
+- `testsConCodigo` mide contra el commit del alta: si la rama trajo commits de `prTarget`
+  posteriores, sus archivos entran en la cuenta.
 - Que `publicar` frene por un criterio sin test cuando el harness no prende `reglas.planE2E`
   (con la regla lo exige; sin ella el panel lo muestra y el reloj no),
   y fijar los viajes del catalogo (`PinCatalogo` existe como funcion, no esta expuesta en el CLI).

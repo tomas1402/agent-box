@@ -33,7 +33,7 @@ type Catalogo struct {
 }
 
 func LeerCatalogo(path string) (Catalogo, error) {
-	b, err := os.ReadFile(path)
+	b, err := leerArtefacto(path)
 	if err != nil {
 		return Catalogo{}, err
 	}
@@ -159,7 +159,7 @@ func PinCatalogo(st Store, id, catalogPath string, acs []string, ahora time.Time
 
 func leerPropuestas(worktree, id string) ([]Viaje, error) {
 	p := filepath.Join(worktree, "e2e", "propuestas", id+".json")
-	b, err := os.ReadFile(p)
+	b, err := leerArtefacto(p)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil, nil
@@ -186,7 +186,7 @@ func leerPropuestas(worktree, id string) ([]Viaje, error) {
 //     ninguno falló, quedó inestable ni fue salteado. Un test salteado no es
 //     verde: es la forma más fácil de esconder una regresión.
 func journeyPasoOk(path string) bool {
-	b, err := os.ReadFile(path)
+	b, err := leerArtefacto(path)
 	if err != nil {
 		return false
 	}
@@ -232,7 +232,7 @@ func journeyPasoOk(path string) bool {
 // esReporteConocido dice si el archivo es un reporte de Playwright, de jest o
 // un journey. Un artefacto de otro formato solo se chequea por fecha.
 func esReporteConocido(path string) bool {
-	b, err := os.ReadFile(path)
+	b, err := leerArtefacto(path)
 	if err != nil {
 		return false
 	}
@@ -385,8 +385,8 @@ func artefactoFresco(worktree, rel string, inicio time.Time) bool {
 	if err != nil {
 		return false
 	}
-	st, err := os.Stat(full)
-	if err != nil {
+	st, err := statArtefacto(full)
+	if err != nil || !st.Mode().IsRegular() {
 		return false
 	}
 	return !st.ModTime().Before(inicio.Add(-time.Second))

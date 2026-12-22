@@ -56,8 +56,13 @@ func envSupervisor(t *testing.T) string {
 	return p
 }
 
+// La URL que el alta dejó en el estado: el preflight va a esa URL, no al config del worktree.
+const urlDePrueba = "https://dev.azure.com/acme/Proyecto/_git/repo-demo"
+
+var trackerDePrueba = Tracker{Provider: "azure", Repo: "repo-demo", OrgURL: "https://dev.azure.com/acme", Project: "Proyecto"}
+
 func wiAzure(wt string) WI {
-	return WI{ID: "123", Worktree: wt, PRTarget: "main", BranchPrefix: "feature/", Tracker: Tracker{Provider: "azure", Repo: "repo-demo"}}
+	return WI{ID: "123", Worktree: wt, PRTarget: "main", BranchPrefix: "feature/", Tracker: trackerDePrueba}
 }
 
 func TestClasificarFalloConSalidasReales(t *testing.T) {
@@ -88,7 +93,7 @@ func TestPreflightVerdeChequeaClonYTrackerConElEnvDelSupervisor(t *testing.T) {
 	var git, az *llamadaFake
 	for i := range f.llamadas {
 		switch strings.Join(f.llamadas[i].argv, " ") {
-		case "git -c safe.directory=/tmp/wt -C /tmp/wt ls-remote --exit-code origin HEAD":
+		case strings.Join(argvLsRemote(urlDePrueba, "--exit-code", "HEAD"), " "):
 			git = &f.llamadas[i]
 		default:
 			if strings.Contains(strings.Join(f.llamadas[i].argv, " "), "az repos pr list --repository repo-demo --source-branch feature/123") {
@@ -255,10 +260,10 @@ func conSetup(t *testing.T) (Store, string) {
 }
 
 func TestPreflightClonEnElContenedorDeLosAgentes(t *testing.T) {
-	url := "https://dev.azure.com/acme/Proyecto/_git/app"
+	url := urlDePrueba
 	f := &execFake{}
 	exe := func(ctx context.Context, env, argv []string) (string, error) {
-		if strings.Contains(strings.Join(argv, " "), "remote get-url origin") {
+		if strings.Contains(strings.Join(argv, " "), "--get remote.origin.url") {
 			f.Exec(ctx, env, argv)
 			return url + "\n", nil
 		}
@@ -276,7 +281,7 @@ func TestPreflightClonEnElContenedorDeLosAgentes(t *testing.T) {
 			docker = l.argv
 		}
 	}
-	want := "docker exec -u agent orca-agent-box env LC_ALL=C GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code " + url + " HEAD"
+	want := "docker exec -u agent orca-agent-box env LC_ALL=C GIT_TERMINAL_PROMPT=0 git ls-remote --exit-code -- " + url + " HEAD"
 	if strings.Join(docker, " ") != want {
 		t.Fatalf("argv %q", docker)
 	}

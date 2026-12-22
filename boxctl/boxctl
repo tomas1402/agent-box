@@ -274,11 +274,30 @@ def op_suites(_a) -> dict:
 
 # --- poda
 
-COMO_AGENT = ["sudo", "-u", "agent"]  # git en el workspace corre como el dueño de los archivos
+# git sobre los repos del workspace corre ADENTRO de la caja, como agent: nunca en el host.
+# Esos repos los escribe el agente, y su config (filtros, diff externo, fsmonitor, hooks, ssh)
+# ejecuta lo que quiera en quien corra git ahi; no hay lista de opciones que la apague entera.
+# Si la caja no esta corriendo no hay datos de git: se informa `sinDatos`, no se corre en el host.
+EN_CAJA = ["docker", "exec", "-u", "agent", BOX]
+SIN_DATOS = "la caja no esta corriendo: no se corre git en el host sobre repos que escribe el agente"
+
+
+# Para lo que no es git (borrar, chmod): en el host, como el dueño de los archivos.
+COMO_AGENT = ["sudo", "-u", "agent"]
+
+
+def caja_corriendo() -> bool:
+    caja = inspeccionar_caja()
+    return bool(caja and (caja.get("State") or {}).get("Running"))
+
+
+# Cinturon y tirantes adentro de la caja: sin hooks, sin fsmonitor, sin helper de credenciales.
+GIT_ENV_NEUTRO = ["GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_TERMINAL_PROMPT=0"]
+GIT_NEUTRO = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=", "-c", "credential.helper="]
 
 
 def _git(path: str, *args: str) -> subprocess.CompletedProcess:
-    return sh([*COMO_AGENT, "git", "-C", path, *args])
+    return sh([*EN_CAJA, "env", *GIT_ENV_NEUTRO, *GIT_NEUTRO, "-C", path, *args])
 
 
 def listar_worktrees(ws: str) -> list[str]:
@@ -324,6 +343,8 @@ def podar_uno(cfg: dict, p: str) -> dict:
         raise BoxError("operacion_invalida", f"solo se poda dentro de {ws}")
     if p not in listar_worktrees(ws):
         raise BoxError("worker_no_existe", f"no es un worktree conocido: {p}")
+    if not caja_corriendo():
+        raise BoxError("dependencia_faltante", SIN_DATOS)
     c = clasificar(p)
     if c["balde"] != "seguro":
         raise BoxError("operacion_invalida", f"no se poda, balde={c['balde']}", c)
@@ -343,6 +364,9 @@ def podar_uno(cfg: dict, p: str) -> dict:
 
 def op_limpiar(a) -> dict:
     cfg = leer_env(BOX_ENV)
+    if not caja_corriendo():
+        return {"worktrees": [], "podables": [], "aplicado": False, "podados": [], "salteados": [],
+                "sinDatos": True, "motivo": SIN_DATOS}
     items = [clasificar(p) for p in listar_worktrees(cfg["WORKSPACE"])]
     podados, salteados, fallos = [], [], []
     if a.aplicar:
@@ -398,7 +422,8 @@ def op_mantenimiento(_a) -> dict:
     # Cajas huerfanas: corriendo, gestionadas por Orca, que no son la caja compartida. Solo se informan.
     r = sh(["docker", "ps", "--filter", "label=orca.managed=true", "--format", "{{.Names}}\t{{.RunningFor}}"])
     huerfanas = [dict(zip(("nombre", "hace"), l.split("\t"))) for l in r.stdout.splitlines() if l]
-    seguros = sum(1 for p in listar_worktrees(cfg["WORKSPACE"]) if clasificar(p)["balde"] == "seguro")
+    seguros = (sum(1 for p in listar_worktrees(cfg["WORKSPACE"]) if clasificar(p)["balde"] == "seguro")
+               if caja_corriendo() else None)  # None: sin datos, la caja no esta corriendo
     disco = shutil.disk_usage("/")
     pct = round(disco.used * 100 / disco.total)
     bitacora("mantenimiento", "ok", discoPct=pct, podables=seguros)
@@ -607,7 +632,10 @@ def op_adelgazar(a) -> dict:
         return disco.adelgazar([os.path.expanduser(x) for x in a.raiz], a.dias, bool(a.aplicar),
                                disco.cwd_de_procesos)
     cfg = leer_env(BOX_ENV)
-    r = disco.adelgazar([cfg["WORKSPACE"]], a.dias, bool(a.aplicar), rutas_en_uso, COMO_AGENT)
+    # -i: check-ignore lee las rutas por stdin. Con la caja apagada git no contesta y no se borra.
+    git = ["docker", "exec", "-i", "-u", "agent", BOX, "env", *GIT_ENV_NEUTRO, "GIT_OPTIONAL_LOCKS=0", *GIT_NEUTRO]
+    r = disco.adelgazar([cfg["WORKSPACE"]], a.dias, bool(a.aplicar), rutas_en_uso, COMO_AGENT,
+                        git=git, de_cajas=os.path.join(cfg["WORKSPACE"], "wt"))
     bitacora("adelgazar", "ok" if a.aplicar else "dry-run", mb=r["mb"], worktrees=len(r["worktrees"]),
              fallos=len(r["fallos"]))
     return r
@@ -645,7 +673,7 @@ def op_gc(a) -> dict:
         viejos = sh(["docker", "exec", "-u", "root", BOX, *filtro]).stdout.split() if inspeccionar_caja() else []
         caches = []
         cdias = int(cfg.get("GC_CACHE_DIAS", 3))
-        for p in listar_worktrees(cfg["WORKSPACE"]):
+        for p in (listar_worktrees(cfg["WORKSPACE"]) if caja_corriendo() else []):
             c = clasificar(p)
             if c["sucios"] == 0 and c["inactivoDias"] >= cdias:
                 caches += [str(x) for x in (Path(p, "node_modules", ".cache"), Path(p, "coverage"),
@@ -686,7 +714,7 @@ def snapshot_wip(p: str, cfg: dict, ts: str) -> dict:
                "GIT_AUTHOR_EMAIL": cfg.get("GIT_EMAIL", "agent@localhost"),
                "GIT_COMMITTER_NAME": cfg.get("GIT_NAME", "agent"),
                "GIT_COMMITTER_EMAIL": cfg.get("GIT_EMAIL", "agent@localhost")}
-    pref = [*COMO_AGENT, "env", *[f"{k}={v}" for k, v in env_idx.items()], "git", "-C", p]
+    pref = [*EN_CAJA, "env", *GIT_ENV_NEUTRO, *[f"{k}={v}" for k, v in env_idx.items()], *GIT_NEUTRO, "-C", p]
     try:
         if sh(pref + ["read-tree", "HEAD"]).returncode or sh(pref + ["add", "-A"], timeout=300).returncode:
             raise BoxError("error_interno", f"no se pudo armar el arbol de {p}")
@@ -702,8 +730,11 @@ def snapshot_wip(p: str, cfg: dict, ts: str) -> dict:
 def op_salvar(a) -> dict:
     cfg = leer_env(BOX_ENV)
     ts = _dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    caja_viva = bool(inspeccionar_caja())
     salvados, fallos, limpios = [], [], 0
+    if not caja_corriendo():
+        # Lo sucio sigue en el bind-mount y sobrevive al reinicio; lo que no hay es snapshot.
+        return {"aplicado": False, "ts": ts, "salvados": [], "fallos": [], "limpios": 0,
+                "sinDatos": True, "motivo": SIN_DATOS}
     for p in listar_worktrees(cfg["WORKSPACE"]):
         c = clasificar(p)
         if c["sucios"] == 0 and c["sinPush"] == "0":
@@ -716,17 +747,12 @@ def op_salvar(a) -> dict:
         try:
             s = snapshot_wip(p, cfg, ts) if c["sucios"] else {"path": p, "rama": c["rama"], "commit": "HEAD",
                                                                "ref": f"refs/wip/{c['rama']}/{ts}"}
-            if caja_viva:
-                # push desde ADENTRO de la caja: ahi estan las credenciales. Ref nueva por ts: nunca force.
-                src = s["commit"]
-                r = sh(["docker", "exec", "-u", "agent", "-w", p, BOX, "git", "push", "origin",
-                        f"{src}:{s['ref']}"], timeout=180)
-                s["pusheado"] = r.returncode == 0
-                if r.returncode:
-                    s["errorPush"] = r.stderr.strip()[-200:]
-            else:
-                s["pusheado"] = False
-                s["errorPush"] = "caja caida: queda solo el ref local (sobrevive al reinicio, esta en el bind-mount)"
+            # push desde ADENTRO de la caja: ahi estan las credenciales. Ref nueva por ts: nunca force.
+            src = s["commit"]
+            r = sh([*EN_CAJA, "git", "-C", p, "push", "origin", f"{src}:{s['ref']}"], timeout=180)
+            s["pusheado"] = r.returncode == 0
+            if r.returncode:
+                s["errorPush"] = r.stderr.strip()[-200:]
             salvados.append(s)
         except BoxError as e:
             fallos.append({"path": p, "mensaje": e.mensaje})
