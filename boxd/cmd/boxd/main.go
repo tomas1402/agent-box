@@ -191,6 +191,7 @@ func main() {
 }
 
 func Ejecutar(args []string, stdout, stderr io.Writer) int {
+	voidStatus(args)
 	fs := flag.NewFlagSet("boxd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	jsonOut := fs.Bool("json", false, "one JSON object on stdout")
@@ -241,6 +242,10 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	if len(rest) == 0 {
 		fs.Usage()
 		return 2
+	}
+	cmdOut := stdout
+	if rest[0] == "reserve" { // stdout belongs to CMD, even when boxd fails before running it
+		stdout = stderr
 	}
 	if rest[0] == "version" {
 		return escribir(stdout, *jsonOut, "version", true, map[string]any{"version": version, "contrato": 1, "capacidades": capacidades}, nil)
@@ -309,7 +314,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	switch rest[0] {
 	case "reserve":
 		nodoCap.Mem = nodeMemory
-		return runReserve(ctx, *nodoCap, rest[1:], stdout, stderr)
+		return runReserve(ctx, *nodoCap, rest[1:], cmdOut, stderr)
 	case "box":
 		if len(rest) >= 2 && rest[1] == "remove" {
 			sub := flag.NewFlagSet("box remove", flag.ContinueOnError)

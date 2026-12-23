@@ -299,7 +299,8 @@ func (n Nodo) reservado(ctx context.Context, corr []ticket) int {
 	suma := 0
 	for _, t := range corr {
 		uso := 0
-		if n.Sensor != nil {
+		// An external reservation has no box to measure: it counts in full, on top of what it already uses.
+		if n.Sensor != nil && !strings.HasPrefix(t.WI, ExternalPrefix) {
 			if u, ok := n.Sensor.UsoMB(ctx, t.WI); ok {
 				uso = u
 			}

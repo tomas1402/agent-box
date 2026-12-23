@@ -52,6 +52,20 @@ if [ -f "$CONF" ]; then
     echo "Rename them as in config/box.env.nodo-a.example and run this again. Nothing was changed." >&2
     exit 2
   fi
+  gc=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?GC_APPLY=//p' "$CONF" | tail -1 | tr -d "\"' \t")
+  if [ -n "$gc" ] && [ "$gc" != --apply ]; then
+    echo "$CONF: GC_APPLY must be empty or --apply, not $gc: the watchdog would fail on every run. Nothing was changed." >&2
+    exit 2
+  fi
+fi
+BOXD_CONF="${BOXD_CONF_FILE:-/etc/agent-box/boxd.conf}"
+if [ -f "$BOXD_CONF" ]; then
+  viejas=$(grep -oE '^[[:space:]]*(aplicar|caja-cpus|caja-pids|cola-max-min|contenedor-clon|edicion-mb|enfriar-min|estado-dir|gates-paralelos|herramientas|imagen|margen-mb|nodo|pesado-mb|presupuesto-mb|push-como|raiz-worktrees|red|salida|usuario|vivas)[[:space:]]*=|^[[:space:]]*output[[:space:]]*=.*(ejecutar|registro).*|^[[:space:]]*push-as[[:space:]]*=.*actual.*' "$BOXD_CONF" | tr -d ' \t' | paste -sd' ' - || true)
+  if [ -n "$viejas" ]; then
+    echo "$BOXD_CONF still uses old names, and boxd would not start: $viejas" >&2
+    echo "Rename them as listed in boxd help and run this again. Nothing was changed." >&2
+    exit 2
+  fi
 fi
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 

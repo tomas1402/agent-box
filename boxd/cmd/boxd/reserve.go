@@ -10,7 +10,10 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"runtime"
+	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/tomas1402/agent-box/boxd/internal/reloj"
 )
@@ -47,6 +50,44 @@ func writeStatus(path string, s reserveStatus) error {
 		return err
 	}
 	return nil
+}
+
+// voidStatus marks the status file as not admitted before anything can fail, so a file from
+// an earlier run never says that CMD ran. It reads the raw arguments: the global options
+// have not been checked yet.
+func voidStatus(args []string) {
+	in := false
+	for i, a := range args {
+		if a == "--" {
+			return
+		}
+		if a == "reserve" {
+			in = true
+			continue
+		}
+		if !in {
+			continue
+		}
+		name, value, joined := strings.Cut(strings.TrimLeft(a, "-"), "=")
+		if !strings.HasPrefix(a, "-") || name != "status-file" {
+			continue
+		}
+		if !joined && i+1 < len(args) {
+			value = args[i+1]
+		}
+		if value != "" && value != "--" {
+			_ = writeStatus(value, reserveStatus{Code: "error", Reason: "boxd stopped before asking for room"})
+		}
+		return
+	}
+}
+
+// fromTerminal says whether boxd is in the foreground of a terminal, which already sends
+// Ctrl-C and Ctrl-\ to CMD too.
+func fromTerminal() bool {
+	var group int32
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, os.Stdin.Fd(), syscall.TIOCGPGRP, uintptr(unsafe.Pointer(&group)))
+	return errno == 0 && int(group) == syscall.Getpgrp()
 }
 
 // runReserve runs CMD on the host while its memory counts against the node's admission
@@ -89,7 +130,7 @@ func runReserve(ctx context.Context, node reloj.Nodo, args []string, stdout, std
 
 	// Registered before admitting, so a signal that arrives early still reaches CMD.
 	signals := make(chan os.Signal, 4)
-	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
+	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT)
 	defer signal.Stop(signals)
 
 	node.NoWait = true
@@ -115,6 +156,9 @@ func runReserve(ctx context.Context, node reloj.Nodo, args []string, stdout, std
 		fmt.Fprintln(stderr, "boxd: cannot write the status file, CMD not run:", err)
 		return exitError
 	}
+	runtime.LockOSThread() // the kernel ties the death signal to the thread that starts CMD
+	defer runtime.UnlockOSThread()
+	dieWithParent(cmd)
 	if err := cmd.Start(); err != nil {
 		return refuse(exitError, "error", err.Error())
 	}
@@ -123,6 +167,9 @@ func runReserve(ctx context.Context, node reloj.Nodo, args []string, stdout, std
 	for {
 		select {
 		case s := <-signals:
+			if (s == syscall.SIGINT || s == syscall.SIGQUIT) && fromTerminal() {
+				continue
+			}
 			_ = cmd.Process.Signal(s)
 		case err := <-done:
 			if cmd.ProcessState == nil {

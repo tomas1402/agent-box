@@ -112,7 +112,7 @@ func TestMedirRecortadoSinAbierta(t *testing.T) {
 	for i := range evs {
 		evs[i] = ev(base.Add(time.Duration(i)*time.Minute), "etapa", "codigo")
 	}
-	w := WI{ID: "9", Fase: Cerrado, Tracker: Tracker{Repo: "new-core"}, Eventos: evs}
+	w := WI{ID: "9", Fase: Cerrado, Tracker: Tracker{Repo: "repo-x"}, Eventos: evs}
 	m := Medir([]WI{w})
 	if !m.Items[0].Recortado || m.Recortados != 1 {
 		t.Fatalf("%+v rec=%d", m.Items[0], m.Recortados)

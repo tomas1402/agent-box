@@ -148,12 +148,12 @@ func TestReserveBinaryForwardsStdinAndSignals(t *testing.T) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
+	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
 		t.Run(strconv.Itoa(int(sig)), func(t *testing.T) {
 			// Sent to boxd only. The child reads a line from stdin, then waits for the signal.
 			cmd := exec.Command(bin, "--state-dir", dir, "reserve", "--id", "job-1", "--mem-mb", "1",
 				"--status-file", filepath.Join(dir, "status.json"), "--", "sh", "-c",
-				`trap 'kill $! 2>/dev/null; echo got; exit 9' INT TERM; read line; sleep 30 >/dev/null 2>&1 & echo "$line"; wait`)
+				`trap 'kill $! 2>/dev/null; echo got; exit 9' INT TERM HUP; read line; sleep 30 >/dev/null 2>&1 & echo "$line"; wait`)
 			cmd.Env = append(os.Environ(), "AGENT_BOX_CONF="+os.DevNull)
 			cmd.Stdin = strings.NewReader("ready\n")
 			stdout, err := cmd.StdoutPipe()
@@ -175,6 +175,46 @@ func TestReserveBinaryForwardsStdinAndSignals(t *testing.T) {
 			var exit *exec.ExitError
 			if err := cmd.Wait(); !errors.As(err, &exit) || exit.ExitCode() != 9 {
 				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Whatever stops boxd before admission, an old status file must not say that CMD ran.
+func TestReserveVoidsAnOldStatusFile(t *testing.T) {
+	fakeMemory(t, 8000, 8000)
+	conf := filepath.Join(t.TempDir(), "boxd.conf")
+	if err := os.WriteFile(conf, []byte("estado-dir=/x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		conf string
+		args []string
+	}{
+		"bad number":        {os.DevNull, []string{"reserve", "--status-file", "S", "--mem-mb", "abc", "--", "true"}},
+		"bad global option": {os.DevNull, []string{"--output", "foo", "reserve", "--status-file=S", "--mem-mb", "1", "--id", "a", "--", "true"}},
+		"old configuration": {conf, []string{"reserve", "--id", "a", "--mem-mb", "1", "--status-file", "S", "--", "true"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("AGENT_BOX_CONF", c.conf)
+			status := filepath.Join(t.TempDir(), "status.json")
+			if err := os.WriteFile(status, []byte(`{"admitted":true}`), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for i := range c.args {
+				if a := c.args[i]; a == "S" || a == "--status-file=S" {
+					c.args[i] = strings.TrimSuffix(a, "S") + status
+				}
+			}
+			var out, errOut bytes.Buffer
+			if code := Ejecutar(c.args, &out, &errOut); code == 0 {
+				t.Fatal("should have failed")
+			}
+			if s := readStatus(t, status); s.Admitted || s.Code != "error" {
+				t.Fatalf("old status kept: %+v", s)
+			}
+			if out.Len() > 0 {
+				t.Fatalf("stdout belongs to CMD: %s", out.String())
 			}
 		})
 	}

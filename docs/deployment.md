@@ -108,7 +108,9 @@ under the chosen name and adjust the limits.
 **Upgrading from v0.2.0 or older** needs `install.sh` once (the steps above), because command and option names
 in `boxd.conf` changed and the old updater cannot test this version. Several `box.env` variables were renamed
 too (for example `NODE`, `NETWORK`, `GC_APPLY`), and the installer does not overwrite an existing `box.env`:
-compare it with `config/box.env.<node>.example` and rename them by hand.
+compare it with `config/box.env.<node>.example` and rename them by hand. It stops before
+changing anything if it finds old names in `box.env` or `boxd.conf`. Recreate the shared box afterwards
+(`--recreate-box`): its own limits file is written when it is created.
 
 `agent-box-actualizar.timer` looks every 15 minutes for the latest version published in the repo named in
 `/etc/agent-box/actualizar.conf` and leaves `boxd`, `boxctl`, its modules and the updater itself at that

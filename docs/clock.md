@@ -385,6 +385,18 @@ Write credentials live in `supervisor.env` (mode 600, root), outside the box. bo
 image has no logged-in `gh` and no sudo is a design condition met by whoever builds the image; boxd does not
 check it. Without that cut the clock would be a signboard.
 
+## Memory for other programs: `reserve`
+
+`boxd reserve --id ID --mem-mb N --status-file PATH -- CMD` runs CMD on the host while N MB of the node's budget
+count as taken, so gates and other programs share the node. It never waits and never passes a queued gate.
+
+PATH says whether CMD ran: `{"admitted":true}`, or `{"admitted":false,"code":"...","reason":"..."}`. Read it instead
+of the exit code, because CMD can use the same numbers. If CMD did not run, boxd exits with 75 (`no_room`: try
+later), 69 (`never_fits`: more than the node has), 70 (`error`) or 2 (wrong arguments). Otherwise it exits with
+CMD's own code, or 128 plus the signal that stopped it.
+
+boxd passes INT, TERM, HUP and QUIT on to CMD. On Linux, CMD also gets TERM if boxd is killed.
+
 ## CPU and processes
 
 Each box is born with `--cpus` (the cores docker sees minus two; `--box-cpus`) and `--pids-limit` (4096;
