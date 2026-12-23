@@ -1,19 +1,20 @@
-# Contribuir
+# Contributing
 
-1. `make test` tiene que pasar. No necesita Docker ni red. Si en macOS `go test` a mano falla con
-   `missing LC_UUID`, agregá `-ldflags=-linkmode=external` (el `Makefile` ya lo hace).
-2. Si tocás `boxd`, corré también `make demo` (necesita Docker).
-3. Un cambio de comportamiento entra con su test. En `boxd` van junto al código (`*_test.go`); en
-   `boxctl`, en `tests/`.
-4. `boxctl` tiene un contrato JSON versionado (`docs/contrato.md` y `docs/contrato.schema.json`).
-   Agregar campos o verbos no lo rompe; cambiar el significado de uno existente, sí.
-5. Mensajes de commit en español, en presente, diciendo qué cambia para quien usa la herramienta.
+1. `make test` must pass. It needs neither Docker nor network. If running `go test` by hand on macOS fails
+   with `missing LC_UUID`, add `-ldflags=-linkmode=external` (the `Makefile` already does).
+2. If you touch `boxd`, also run `make demo` (needs Docker).
+3. A behavior change comes with its test. For `boxd` they live next to the code (`*_test.go`); for
+   `boxctl`, in `tests/`.
+4. `boxctl` has a versioned JSON contract (`docs/contract.md` and `docs/contrato.schema.json`).
+   Adding fields or verbs does not break it; changing the meaning of an existing one does.
+5. Commit messages in the present tense, saying what changes for whoever uses the tool.
 
-El código y los mensajes están en español. Los issues y PRs pueden ir en español o en inglés.
+Code, docs, commit messages, issues and PRs are in English. Existing identifiers and data fields in
+Spanish are being migrated.
 
-## Agnóstico siempre
+## Always agnostic
 
-agent-box no conoce ningún despliegue concreto. En el código, los tests, los docs, los commits y los
-PRs no van nombres de empresas, clientes, repos, máquinas, direcciones internas ni números de tickets
-reales: se usan `nodo-a`, `mi-org/mi-repo` o el work item `123`. Lo propio de cada uno vive afuera del
-repo, en `/etc/agent-box/`, `~/.config/agent-box/` y su harness.
+agent-box knows no specific deployment. Code, tests, docs, commits and PRs contain no names of
+companies, clients, repos, machines, internal addresses or real ticket numbers: use `nodo-a`,
+`mi-org/mi-repo` or work item `123`. Whatever is specific to you lives outside the repo, in
+`/etc/agent-box/`, `~/.config/agent-box/` and your harness.
