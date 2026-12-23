@@ -422,8 +422,12 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	// El orden importa: sin la rama arriba el PR no tiene esos commits, y el comentario
 	// va recien cuando hay PR, para que un reintento no lo duplique.
 	frenar := func(paso string, e error) (Informe, error) {
-		anotarFallo(&w, paso, ahora)
-		inf.Codigo, inf.Detalle, inf.Fase = paso, mensajeDe(e), w.Fase
+		if ctx.Err() != nil {
+			inf.Codigo, inf.Detalle, inf.Fase = CausaCancelada, canceledAt(paso), w.Fase
+		} else {
+			anotarFallo(&w, paso, ahora)
+			inf.Codigo, inf.Detalle, inf.Fase = paso, mensajeDe(e), w.Fase
+		}
 		w.evento(ahora, "salida", paso, inf.Detalle)
 		if err := st.Save(w); err != nil {
 			return inf, err
@@ -933,6 +937,9 @@ func Preparar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		inf.Gates = append(inf.Gates, GateInforme{Nombre: nombre, Exit: exit, Cola: cola})
 		if exit != 0 {
 			inf.Codigo = "setup_rojo"
+			if ctx.Err() != nil {
+				inf.Codigo, inf.Detalle = CausaCancelada, "boxd was told to stop during "+nombre
+			}
 			break
 		}
 	}
@@ -941,6 +948,11 @@ func Preparar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	}
 	cerrarCorrida(context.WithoutCancel(ctx), &w, &inf, "preparar", opt.ahora(), t0, tiempos, opt.Git, opt.ahora())
 	return inf, st.Save(w)
+}
+
+// canceledAt is the detail of a publish told to stop while writing outside. It is not a failure.
+func canceledAt(step string) string {
+	return "boxd was told to stop during " + step + ": what already went out stays there, repeat publish to finish"
 }
 
 // commitCambio recompara antes de salir: si la caja movió HEAD mientras corrían los gates, lo

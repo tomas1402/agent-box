@@ -352,7 +352,7 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 	}); ok && !v.swept {
 		v.swept = true
 		if n, _ := s.StopLeftGates(ctx, id); n > 0 {
-			v.w.evento(v.ahora(), "gate", "left_running", fmt.Sprintf("%d stopped before %s: the boxd that started it had died", n, nombre))
+			v.w.evento(v.ahora(), "gate", "left_running", fmt.Sprintf("%d cleaned up before %s: the boxd that started it had died", n, nombre))
 			v.guardar()
 		}
 	}

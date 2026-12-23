@@ -294,6 +294,9 @@ exit $e`
 // guionMatar mata el grupo de procesos del gate y espera a que no quede ninguno vivo (un
 // zombi no cuenta). Sale 0 solo si lo confirmó. $1 es el nonce.
 const guionMatar = `f="/tmp/.boxd-gate-$1"
+# Told to stop right at the start, the gate may not have written its group yet.
+t=0
+while [ ! -s "$f" ] && [ "$t" -lt 15 ]; do sleep 0.2; t=$((t+1)); done
 g=; read -r g _ 2>/dev/null < "$f"
 case "$g" in ''|*[!0-9]*|0|1) echo "the process group of the gate was not recorded"; exit 3 ;; esac
 command -v ps >/dev/null 2>&1 || { kill -KILL -- "-$g" 2>/dev/null; echo "the box has no ps: the signal was sent and cannot be confirmed"; exit 4; }
@@ -324,19 +327,19 @@ exit 1`
 
 // listLeftGates prints the nonce of every gate still running in the box. The file names the
 // script that started it, and that process has to carry the nonce: after a restart of the box the
-// numbers belong to someone else. A file with nobody behind it is removed.
+// numbers belong to someone else. A file with nobody behind it is removed and shown as "ended".
 const listLeftGates = `for f in /tmp/.boxd-gate-*; do
   [ -f "$f" ] || continue
   n=${f#/tmp/.boxd-gate-}; g=; w=
   read -r g w _ 2>/dev/null < "$f"
   case "$w" in ''|*[!0-9]*) continue ;; esac
-  if tr '\0' '\n' < "/proc/$w/cmdline" 2>/dev/null | grep -qxF -- "$n"; then echo "$n"; else rm -f "$f"; fi
+  if tr '\0' '\n' < "/proc/$w/cmdline" 2>/dev/null | grep -qxF -- "$n"; then echo "$n"; else rm -f "$f" && echo "ended"; fi
 done`
 
 var reNonce = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
 
 // StopLeftGates kills the gates a boxd that died (kill -9) left running in the box and returns
-// how many. The caller holds the lock of the work item: no other boxd has a gate there.
+// how many it cleaned up, counting those that had already ended by themselves. The caller holds the lock of the work item: no other boxd has a gate there.
 func (d Docker) StopLeftGates(ctx context.Context, id string) (int, error) {
 	out, err := d.salida(ctx, "exec", "-u", "root", "box-"+id, "bash", "-c", listLeftGates)
 	if err != nil {
@@ -344,6 +347,10 @@ func (d Docker) StopLeftGates(ctx context.Context, id string) (int, error) {
 	}
 	n := 0
 	for _, nonce := range strings.Fields(out) {
+		if nonce == "ended" {
+			n++
+			continue
+		}
 		if !reNonce.MatchString(nonce) {
 			continue
 		}

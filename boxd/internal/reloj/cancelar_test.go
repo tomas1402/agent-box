@@ -104,3 +104,56 @@ func TestCoolStopsGatesLeftByADeadBoxd(t *testing.T) {
 		t.Fatalf("%v %v %+v", err, c.ceiling, rs)
 	}
 }
+
+// cancelPush is told to stop in the middle of the push.
+type cancelPush struct {
+	*Registro
+	cancel context.CancelFunc
+}
+
+func (c cancelPush) Empujar(ctx context.Context, _ Empuje) error {
+	c.cancel()
+	return ctx.Err()
+}
+
+// Told to stop while pushing, three times over: it is not a failed publish and does not escalate.
+func TestPublishToldToStopWhilePushingDoesNotEscalate(t *testing.T) {
+	st, _ := preparar(t, cfgBueno)
+	for i := 0; i < 3; i++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		reg := &Registro{}
+		inf, err := Publicar(ctx, st, "123", Opciones{Aplicar: true, Perfil: PerfilPorDefecto(), Runner: Bash{}, Mem: &memFake{}, Sonda: SondaVacia{}, Salida: cancelPush{reg, cancel}})
+		w, _ := st.Load("123")
+		if err != nil || inf.Codigo != CausaCancelada || w.FallosSeguidos != 0 || w.Fase == Escalado || len(reg.Llamadas) != 0 {
+			t.Fatalf("%d: %v %+v fails=%d %s %v", i, err, inf, w.FallosSeguidos, w.Fase, reg.Llamadas)
+		}
+	}
+}
+
+// Told to stop between gates, nothing goes outside.
+func TestPublishToldToStopInAGateWritesNothingOutside(t *testing.T) {
+	st, _ := preparar(t, cfgBueno)
+	ctx, cancel := context.WithCancel(context.Background())
+	reg := &Registro{}
+	inf, err := Publicar(ctx, st, "123", Opciones{Aplicar: true, Perfil: PerfilPorDefecto(), Runner: &cancelRunner{cancel: cancel}, Mem: &memFake{}, Sonda: SondaVacia{}, Salida: reg})
+	w, _ := st.Load("123")
+	if err != nil || inf.Codigo != CausaCancelada || w.FallosSeguidos != 0 || len(reg.Llamadas) != 0 {
+		t.Fatalf("%v %+v %v", err, inf, reg.Llamadas)
+	}
+}
+
+// Told to stop before the gate wrote its process group: boxd waits for it instead of leaving it.
+func TestToldToStopBeforeTheGateIsRecorded(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dk, _ := dockerDeMentira(t, "running false 0")
+	for _, ms := range []int{1, 5, 20} {
+		wt := t.TempDir()
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Duration(ms)*time.Millisecond, cancel)
+		_, _, _ = EnCaja{Docker: dk, ID: "9"}.Run(ctx, wt, "test", "sleep 2; touch alive")
+		time.Sleep(2500 * time.Millisecond)
+		if _, err := os.Stat(filepath.Join(wt, "alive")); err == nil {
+			t.Fatalf("%d ms: the gate kept running", ms)
+		}
+	}
+}

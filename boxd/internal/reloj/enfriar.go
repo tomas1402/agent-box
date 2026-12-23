@@ -315,8 +315,8 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 					if e.EditMB > 0 {
 						_, _ = g.Aplicar(w.ID, e.EditMB, e.EditMB*2/3)
 					}
-					w.evento(ahora, "gate", "left_running", fmt.Sprintf("%d stopped: the boxd that started it had died", n))
-					r.Motivo = "stopped a gate left running by a boxd that died"
+					w.evento(ahora, "gate", "left_running", fmt.Sprintf("%d cleaned up: the boxd that started it had died", n))
+					r.Motivo = "cleaned up a gate left by a boxd that died"
 					if err := st.Save(w); err != nil {
 						r.Motivo = err.Error()
 					}
