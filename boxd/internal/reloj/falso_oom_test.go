@@ -117,23 +117,36 @@ func TestProjectsWithoutRepoDoNotShareWhatTheyLearn(t *testing.T) {
 	}
 }
 
-// The box is stopped while the gate waits in the queue: the events are older than the gate.
-func TestBoxTakenDownWhileQueuedIsNotAnOOM(t *testing.T) {
+// The box goes down while the gate waits in the queue, before the gate's own window. Taken down by
+// someone, it stays down; dead on its own, it is started and the gate runs. Neither is learned.
+func TestBoxDownWhileQueued(t *testing.T) {
 	esperasCortas(t)
-	st, _ := preparar(t, cfgConMem)
-	sen := &sensorForense{sensorPico: sensorPico{ooms: []int{0}}, fins: []FinCaja{corre, {Estado: "exited", Exit: 137}}}
-	rob := robustez(t, sen)
-	rob.Nodo.Dir = t.TempDir()
-	free := 1000
-	rob.Nodo.Mem = func() (int, int, error) { return 16000, free, nil }
-	rob.Nodo.AlertaPct = 100
-	rob.Nodo.Dormir = func(time.Duration) { free = 15000 }
-	starts := conRearranque(rob, nil)
-	run := &secuencia{rs: []resultado{{137, "Killed"}, {0, "ok"}}}
-	PasoCon(context.Background(), st, "123", "test", run, nil, ahoraFijo(), rob, &memAnotada{})
-	w, _ := st.Load("123")
-	if a := rob.Picos.Entrada(w, "test"); a.OOMMB != 0 || run.n != 0 || *starts != 0 || w.Fallo == nil || w.Fallo.Causa != CausaDetenida {
-		t.Fatalf("%+v runs=%d starts=%d %+v", a, run.n, *starts, w.Fallo)
+	for name, c := range map[string]struct {
+		fin          FinCaja
+		ev           EventosCaja
+		runs, starts int
+	}{
+		"taken": {FinCaja{Estado: "exited", Exit: 137}, EventosCaja{Killed: true, Murio: true, Exit: 137}, 0, 0},
+		"oom":   {muertaO, EventosCaja{OOM: true, Murio: true, Exit: 137}, 1, 1},
+	} {
+		st, _ := preparar(t, cfgConMem)
+		sen := &sensorConEventos{sensorForense: sensorForense{sensorPico: sensorPico{ooms: []int{0}}, fins: []FinCaja{corre, c.fin, corre}}, ev: c.ev}
+		rob := robustez(t, sen)
+		rob.Nodo.Dir = t.TempDir()
+		free := 1000
+		rob.Nodo.Mem = func() (int, int, error) { return 16000, free, nil }
+		rob.Nodo.AlertaPct = 100
+		rob.Nodo.Dormir = func(time.Duration) { free = 15000 }
+		starts := conRearranque(rob, nil)
+		run := &secuencia{rs: []resultado{{0, "ok"}}}
+		PasoCon(context.Background(), st, "123", "test", run, nil, ahoraFijo(), rob, &memAnotada{})
+		w, _ := st.Load("123")
+		if a := rob.Picos.Entrada(w, "test"); a.OOMMB != 0 || run.n != c.runs || *starts != c.starts {
+			t.Fatalf("%s: %+v runs=%d starts=%d %+v", name, a, run.n, *starts, w.Fallo)
+		}
+		if c.runs == 0 && (w.Fallo == nil || w.Fallo.Causa != CausaDetenida) {
+			t.Fatalf("%s: %+v", name, w.Fallo)
+		}
 	}
 }
 

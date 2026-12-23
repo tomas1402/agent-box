@@ -337,7 +337,7 @@ func (n Nodo) foto(ctx context.Context, corr, cola []ticket) Capacidad {
 
 // reachable is what a gate could get once the gates running now end: available memory plus what
 // their boxes use, minus the margin. What cannot be measured (an external reservation) counts in
-// full, so it may be too high: then aloneMax takes the request out of the queue. 0 without real memory figures.
+// full, so it may be too high while one runs. 0 without real memory figures.
 func (n Nodo) reachable(ctx context.Context) int {
 	if n.Dir == "" {
 		return 0

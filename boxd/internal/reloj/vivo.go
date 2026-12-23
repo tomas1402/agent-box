@@ -363,16 +363,24 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 		defer soltar()
 		// The wait can last an hour: a box taken down meanwhile would look like one that died in the gate.
 		if queued && forense != nil {
-			fin, ok := forense.Fin(ctx, id)
-			gone := ok && !fin.Corre()
-			if cron, has := sensor.(Cronista); !ok && has {
-				ev, _ := cron.Eventos(ctx, id, since, time.Now())
-				gone = ev.Killed && ev.Murio
-			}
-			if gone {
-				r := takenDown()
-				r.muerta, r.fin = true, fin
-				return r
+			if fin, ok := forense.Fin(ctx, id); !ok || !fin.Corre() {
+				var ev EventosCaja
+				if cron, has := sensor.(Cronista); has {
+					ev, _ = cron.Eventos(ctx, id, since, time.Now())
+				}
+				if ev.Killed && ev.Murio && !ev.OOM && !fin.OOMKilled {
+					r := takenDown()
+					r.muerta, r.fin = true, fin
+					return r
+				}
+				// It died on its own (an OOM of what the agent left running): same as before the queue.
+				if ok {
+					if err := v.rearrancar(ctx, nombre, fin); err != nil {
+						r := noCorrio("the box died in the queue (" + fin.String() + ") and could not be started: " + err.Error())
+						r.muerta, r.fin = true, fin
+						return r
+					}
+				}
 			}
 		}
 	}
