@@ -28,6 +28,47 @@ def plan(procs, usada=4, limite=12):
     return bx.planear_gc_procesos(BASE + procs, LIM, usada, limite)
 
 
+class AvisosDelVigia(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.archivo = Path(d.name, "run", "avisados.json")
+        p = mock.patch.object(bx, "AVISADOS", self.archivo)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def pasadas(self, pcts):
+        """Una pasada del vigia cada 30 s con esa memoria. Devuelve los porcentajes avisados."""
+        avisos, cfg = [], {**LIM, "WORKSPACE": "/ws", "MEM_GB": "12"}
+        a = argparse.Namespace(alcance="memoria", aplicar=False)
+        with mock.patch.object(bx, "leer_env", return_value=cfg), \
+                mock.patch.object(bx, "inspeccionar_caja", return_value={"x": 1}), \
+                mock.patch.object(bx, "leer_procesos", return_value=BASE), \
+                mock.patch.object(bx, "avisar", side_effect=lambda _c, al: avisos.append(al[0]["valor"])):
+            for i, pct in enumerate(pcts):
+                with mock.patch.object(bx, "mem_caja", return_value=(pct, 100)), \
+                        mock.patch.object(bx.time, "time", return_value=1e9 + 30 * i):
+                    bx.op_gc(a)
+        return avisos
+
+    def test_una_hora_en_alerta_son_dos_avisos_y_no_120(self):
+        self.assertEqual(self.pasadas([85] * 120), [85, 85])
+
+    def test_pasar_al_corte_avisa_en_el_momento(self):
+        self.assertEqual(self.pasadas([85, 85, 92, 92]), [85, 92])
+
+    def test_oscilar_alrededor_del_umbral_no_repite(self):
+        self.assertEqual(self.pasadas([85, 70] * 10), [85])
+
+    def test_sin_memoria_de_avisos_avisa_igual(self):
+        self.archivo.parent.mkdir()
+        for roto in ("{", "[]", '{"memoria-alerta": "x"}'):
+            self.archivo.write_text(roto)
+            self.assertTrue(bx.toca_avisar("memoria-alerta", {}))
+        self.archivo.write_text('{"memoria-alerta": 9e12}')  # el reloj del nodo volvio atras
+        self.assertTrue(bx.toca_avisar("memoria-alerta", {}))
+
+
 class GcProcesos(unittest.TestCase):
     def tipos(self, r):
         return [(a["tipo"], a["pid"]) for a in r["acciones"]]

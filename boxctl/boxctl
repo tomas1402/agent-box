@@ -41,6 +41,7 @@ VERSION = "0.1.0"
 
 BOX_ENV = Path("/etc/agent-box/box.env")
 LOG = Path("/var/log/agent-box.jsonl")
+AVISADOS = Path("/run/agent-box/avisados.json")  # se borra al reiniciar el nodo
 EGRESS = "/usr/local/sbin/agent-box-egress"
 WRAPPER = "/usr/local/bin/orca-agent-shell"
 NODOS_JSON = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "agent-box" / "nodos.json"
@@ -647,6 +648,28 @@ def dias_para_adelgazar(cfg: dict, pct: int) -> float:
     return min(dias, 1) if pct >= int(cfg.get("GC_DISCO_PCT", 80)) else dias
 
 
+def toca_avisar(clave: str, cfg: dict, momento: float | None = None) -> bool:
+    """El vigia pasa cada 30 s: la misma causa avisa una vez cada ALERTA_REPETIR_MIN. Si la memoria
+    de avisos no se puede leer o escribir, avisa igual: mejor uno de mas que uno perdido."""
+    momento = time.time() if momento is None else momento
+    try:
+        vistos = json.loads(AVISADOS.read_text())
+        ultimo = float(vistos.get(clave, 0))
+    except (OSError, ValueError, TypeError, AttributeError):
+        vistos, ultimo = {}, 0.0
+    if 0 <= momento - ultimo < float(cfg.get("ALERTA_REPETIR_MIN") or 30) * 60:
+        return False
+    vistos[clave] = momento
+    try:
+        AVISADOS.parent.mkdir(parents=True, exist_ok=True)
+        tmp = AVISADOS.with_suffix(".tmp")
+        tmp.write_text(json.dumps(vistos))
+        tmp.replace(AVISADOS)
+    except OSError:
+        pass
+    return True
+
+
 def op_gc(a) -> dict:
     cfg = leer_env(BOX_ENV)
     alc = a.alcance
@@ -657,7 +680,9 @@ def op_gc(a) -> dict:
         if alc == "memoria":  # el vigia (cada 30 s) solo corta por memoria; huerfanos/tiempo van cada 10 min
             plan["acciones"] = [x for x in plan["acciones"] if x["tipo"] in ("memoria-alta", "suite-ram")]
         res["procesos"] = plan
-        if plan["alerta"]:
+        # Pasar del corte es otra causa: avisa aunque el aviso de alerta sea reciente.
+        corte = plan["memPct"] >= int(cfg.get("MEM_CORTE_PCT", 90))
+        if plan["alerta"] and toca_avisar("memoria-corte" if corte else "memoria-alerta", cfg):
             avisar(cfg, [{"nivel": "alta", "que": "memoria-caja", "valor": plan["memPct"]}])
         if plan["acciones"] and not a.aplicar:
             bitacora("gc-plan", "dry-run", acciones=[{k: x[k] for k in ("tipo", "pid", "rssMb", "motivo")}
