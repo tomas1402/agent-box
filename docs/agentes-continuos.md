@@ -55,7 +55,7 @@ aprobada, también queda `simulada`. En esta versión **nada sale a otro sistema
 | Riesgo | Freno | Dónde se aplica |
 |---|---|---|
 | RAM del nodo | Techo por turno, sin swap; entra solo si alcanza la memoria real | `docker run`, `Nodo.Admitir` |
-| CPU y procesos | `--cpus` y `--pids-limit` obligatorios | `docker run` |
+| CPU y procesos | `--cpus` y `--pids-limit` obligatorios; `--cpu-shares` bajo, para que los gates vayan primero | `docker run` |
 | Disco del contenedor | Raíz de solo lectura, `/tmp` en memoria con tamaño fijo, sin montajes, imágenes con `VOLUME` rechazadas | `docker run`, alta |
 | Imagen cambiada | El alta fija el Id local; los turnos corren ese Id con `--pull never` | alta, `docker run` |
 | Salida enorme | `boxd` lee hasta un tope y mata el turno | lector de stdout |
@@ -63,6 +63,7 @@ aprobada, también queda `simulada`. En esta versión **nada sale a otro sistema
 | Contenedor huérfano | `tic` borra los de agentes sin turno vivo, también de baja, frenados o vencidos | `tic` |
 | Tormenta de eventos | Cola con tope; datos de hasta 64 KB ya guardados y 32 niveles; duplicados descartados | alta del evento |
 | Muchos agentes a la vez | Un turno por agente y `agentes-paralelos` por nodo | trabas de archivo |
+| Decisiones que nadie mira | Con 100 esperando OK, las nuevas se rechazan (`tope_pendientes`) y se avisa | estado |
 | Bucle de fallos | A los N fallos seguidos queda `frenado` hasta que una persona lo reanude | estado |
 | Propuestas fuera del mandato | A las `rechazosPorDia` queda `frenado` (`rechazos`) | estado |
 | Reloj que retrocede | Los contadores solo avanzan de día; más de 5 min atrás, no corre (`reloj_atras`) | estado |
@@ -114,7 +115,8 @@ que mandar el último hash a otro lado (parte 3).
 
 Una causa se da por avisada recién cuando el envío salió bien; si falla se reintenta, como mucho una
 vez por minuto. Los de auditoría rota o no escribible salen aunque no se pueda guardar el estado, y
-entonces pueden repetirse, uno por tic. Sin `aviso-cmd` no sale ninguno.
+entonces pueden repetirse, uno por tic. Si un envío falla, esa pasada no intenta los demás: quedan
+para la siguiente. Sin `aviso-cmd` no sale ninguno.
 
 Lo que falta también avisa: un agente que debía despertar y no despertó figura `atrasado`; y si el
 `tic` deja de correr, el vigía del nodo (`boxctl gc --alcance memoria`) avisa `agentes-detenidos`

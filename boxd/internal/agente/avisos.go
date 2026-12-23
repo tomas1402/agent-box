@@ -83,12 +83,22 @@ func (e *Estado) intento(causa string, ahora time.Time) {
 
 // encolar deja un aviso esperando salir, una vez por causa. El texto llega ya limpio: lo del
 // agente se guarda sin credenciales, y redactar de nuevo taparía la clave y el hash, que son
-// de boxd y hacen falta para aprobar.
+// de boxd y hacen falta para aprobar. Cada nivel tiene su lugar en la espera: muchas decisiones
+// no desalojan un problema. Lo que no entra se vuelve a derivar en la próxima pasada.
 func (c *cambio) encolar(nivel, causa, texto string) bool {
 	if slices.Contains(c.e.Avisadas, causa) || slices.ContainsFunc(c.e.PorAvisar, func(a Aviso) bool { return a.Causa == causa }) {
 		return false
 	}
-	c.e.PorAvisar = ultimos(append(c.e.PorAvisar, Aviso{Agente: c.e.ID, Duenio: c.m.Duenio, Nivel: nivel, Causa: causa, Texto: texto, TS: c.ahora.UTC().Format(time.RFC3339)}), porAvisarMax)
+	n := 0
+	for _, a := range c.e.PorAvisar {
+		if a.Nivel == nivel {
+			n++
+		}
+	}
+	if n >= porAvisarMax {
+		return false
+	}
+	c.e.PorAvisar = append(c.e.PorAvisar, Aviso{Agente: c.e.ID, Duenio: c.m.Duenio, Nivel: nivel, Causa: causa, Texto: texto, TS: c.ahora.UTC().Format(time.RFC3339)})
 	return true
 }
 
@@ -163,7 +173,9 @@ func (g Gestor) reservar(id string, vistos map[string]bool) (envio *Aviso, causa
 }
 
 // despachar manda lo que espera salir. La causa se marca como avisada recién cuando salió;
-// un envío que falla devuelve el lugar y se reintenta.
+// un envío que falla devuelve el lugar y se reintenta. Al primer fallo corta: un aviso-cmd
+// colgado cuesta un plazo por pasada, no uno por aviso. El que falló pasa al final, para que un
+// aviso que nunca sale no tape a los demás.
 func (g Gestor) despachar(id string) {
 	if g.AvisoCmd == "" || !g.escribible(id) {
 		return
@@ -186,6 +198,10 @@ func (g Gestor) despachar(id string) {
 					}
 					c.e.Hoy.AvisosFallos = ultimos(append(c.e.Hoy.AvisosFallos, a.Causa), porAvisarMax)
 				}
+				if i := slices.IndexFunc(c.e.PorAvisar, func(p Aviso) bool { return p.Causa == causa }); i >= 0 {
+					p := c.e.PorAvisar[i]
+					c.e.PorAvisar = append(slices.Delete(c.e.PorAvisar, i, i+1), p)
+				}
 				return c.guardar()
 			}
 			if err := c.anotar("aviso", map[string]any{"nivel": a.Nivel, "causa": a.Causa, "texto": a.Texto}); err != nil {
@@ -198,6 +214,9 @@ func (g Gestor) despachar(id string) {
 			}
 			return c.guardar()
 		})
+		if errEnvio != nil {
+			return
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/tomas1402/agent-box/boxd/internal/reloj"
@@ -137,6 +138,10 @@ func (g Gestor) resumen(id string) {
 // latidoCada: cada cuánto un tic que sigue corriendo lo vuelve a marcar.
 var latidoCada = time.Minute
 
+// sinAvanceMax: pasado este tiempo sin terminar nada, el tic deja de marcarse y el vigía avisa.
+// Es el plazo máximo de un turno (30 min) más lo que tarda en cerrarse.
+var sinAvanceMax = 35 * time.Minute
+
 // latir marca que el tic anda. El vigía del nodo mira la fecha de este archivo.
 func (g Gestor) latir() error {
 	dir := filepath.Join(g.raiz(), ".nodo")
@@ -165,6 +170,9 @@ func (g Gestor) Tic(ctx context.Context) ([]Paso, error) {
 	}
 	// Tic no vuelve hasta que la marca periódica terminó.
 	parar, parado := make(chan struct{}), make(chan struct{})
+	var avance atomic.Int64
+	avanzar := func() { avance.Store(time.Now().UnixNano()) }
+	avanzar()
 	t := time.NewTicker(latidoCada)
 	defer func() { t.Stop(); close(parar); <-parado }()
 	go func() {
@@ -174,7 +182,9 @@ func (g Gestor) Tic(ctx context.Context) ([]Paso, error) {
 			case <-parar:
 				return
 			case <-t.C:
-				_ = g.latir()
+				if time.Since(time.Unix(0, avance.Load())) < sinAvanceMax {
+					_ = g.latir()
+				}
 			}
 		}
 	}()
@@ -194,6 +204,7 @@ func (g Gestor) Tic(ctx context.Context) ([]Paso, error) {
 		}
 	}
 	for i, id := range ids {
+		avanzar()
 		p := &pasos[i]
 		p.ID = id
 		// Reconcilia, escribe las líneas debidas y frena lo que haya que frenar.
@@ -233,7 +244,7 @@ func (g Gestor) Tic(ctx context.Context) ([]Paso, error) {
 		lugar <- struct{}{}
 		wg.Add(1)
 		go func() {
-			defer func() { <-lugar; wg.Done() }()
+			defer func() { avanzar(); <-lugar; wg.Done() }()
 			res, err := g.Turno(ctx, p.ID)
 			p.Resultado = res
 			anotarError(p, err)

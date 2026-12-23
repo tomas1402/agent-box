@@ -26,6 +26,18 @@ const (
 	ultimasMax = 20
 )
 
+// pendientesMax: cuántas acciones pueden esperar a una persona. Con más, ya nadie las mira.
+const pendientesMax = 100
+
+func esperando(todas map[string]Accion) (n int) {
+	for _, a := range todas {
+		if a.Estado == EsperaOK {
+			n++
+		}
+	}
+	return n
+}
+
 // Propuesta es lo que contesta el turno. No es de confianza.
 type Propuesta struct {
 	Tipo   string            `json:"tipo"`
@@ -261,6 +273,9 @@ func (c *cambio) juzgar(turno int, props []Propuesta) ([]Accion, error) {
 		case c.e.Hoy.PorTipo[t.Tipo] >= t.PorDia:
 			codigo = "tope_tipo"
 			c.tocarTope("acciones:" + t.Tipo)
+		case t.Modo == ModoAprobar && esperando(guardadas) >= pendientesMax:
+			codigo = "tope_pendientes"
+			c.tocarTope("acciones que esperan OK")
 		}
 		switch {
 		case codigo != "":

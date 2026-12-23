@@ -82,6 +82,8 @@ func ArgsTurno(id string, n int, t TurnoCfg, runtime string) []string {
 		"--memory", mem, "--memory-swap", mem,
 		"--cpus", strconv.FormatFloat(t.CPUs, 'f', -1, 64),
 		"--pids-limit", strconv.Itoa(t.Pids),
+		// Peso bajo: si la CPU no alcanza, los gates (1024) van primero.
+		"--cpu-shares", "128",
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
 		"--user", "65534:65534", "--log-driver", "none", "--pull", "never"}
 	if runtime != "" {
