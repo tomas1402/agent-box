@@ -419,7 +419,10 @@ using 100 MB, a 5 GB gate was rejected or died by OOM with half the node free. N
    request is `picoMb` plus 30%, not exceeding `techoMb` (if it already passed with that, no more is needed,
    and a peak inflated by file cache does not make the request grow run after run). If it ever died from
    memory: `techoMb` when it passed with more than that, or twice `oomMb` while it has not passed. That way a
-   low learned peak corrects itself. The old format (one number per gate) is still read. To make a gate ask
+   low learned peak corrects itself. What is learned never asks for more than the node could give with none
+   of its gates running (what the harness declares, and the retry with double, are not touched). A harness that names no
+   repo or remote learns under a key made of its title prefix and hard gates, so one project does not move
+   another's numbers; changing the command of a hard gate starts that key over. The old format (one number per gate) is still read. To make a gate ask
    for less again, delete its entry from the file.
 2. **When it gets in.** If the host's `MemAvailable` (`/proc/meminfo`) minus `--margin-mb` (1 GB) minus what
    the already running gates asked for and do not use yet (request - `memory.current` of their box) is enough,
@@ -429,7 +432,9 @@ using 100 MB, a 5 GB gate was rejected or died by OOM with half the node free. N
    memory is enough for both. A light one only slips in if it leaves room for the first in the queue. boxd
    reports `queued, position N` (with the reason) on stderr and the heartbeat shows it in `cola`. After
    `--queue-max-min` (60) the gate turns red with cause `memoria` and a diagnosis. A boxd that dies while
-   waiting leaves no ticket: it is cleaned up by pid.
+   waiting leaves no ticket: it is cleaned up by pid. The first in the queue that asks for more than what is
+   free for 10 minutes with no gate running is never going to: it leaves with `no_entra`, cause `memoria`, and the ones
+   behind it get their turn.
 4. **The box is raised to what was asked** with `docker update` before the gate and goes back to the editing
    ceiling when done. boxd confirms with `docker inspect` (`HostConfig.Memory`) that the ceiling stuck. If
    the ceiling did not end up as asked, going up or down, the gate **does not run**: it turns red with cause
@@ -445,11 +450,14 @@ using 100 MB, a 5 GB gate was rejected or died by OOM with half the node free. N
 6. **Whether the box died** is known from `docker inspect` (`State.Status`, `State.OOMKilled`,
    `State.ExitCode`), before and after each gate. Under gVisor OOM kills the whole container and its cgroup
    disappears, so `oom_kill` in `memory.events` does not see it (it still holds with runc, where the container
-   survives). Also, on any red gate, whatever its exit and output, boxd reads the container's `oom` and `die`
-   events (`docker events --since --until`, which answers and exits) and repeats events and inspect in a loop
+   survives). Also, on any red gate, whatever its exit and output, boxd reads the container's `oom`, `die`
+   and `kill` events (`docker events --since --until`, which answers and exits) and repeats events and inspect in a loop
    until it finds an `oom`, a `die` or a container that is not running, or until 5 s are used up: docker may
    publish the event after the gate has returned. A `die` is a dead box even if inspect does not get to show
-   it, and an `oom` or a `die` with exit 137 is a memory cause. Only events strictly later (`timeNano`) than
+   it, and an `oom` or a `die` with exit 137 is a memory cause, unless docker got a `kill` for the container
+   and nothing else says OOM: then someone stopped or removed the box (cause `detenida`), nothing is learned
+   and neither that gate nor the ones left in the run restart it. The same goes for a box taken down while the
+   gate was in the queue. Only events strictly later (`timeNano`) than
    the start of that attempt count: the first attempt's OOM is not attributed to the retry. The cost: every
    red gate takes up to 5 s longer to return. A dead box is always restarted, with its DNS, retry or not: the
    following gates do not find "container is not running". What the setup or the agent left running inside
@@ -477,6 +485,7 @@ exit, duration, memory peak, cause and a one-line diagnosis.
 | `red` (network) | a network errno or message (`EAI_AGAIN`, `ECONNRESET`, `ETIMEDOUT`, "could not resolve host", NU1301) | retries once |
 | `codigo` (code) | red tests (jest, vitest, dotnet test, playwright, go test: names are extracted), compile or lint errors | no retry: "3 tests failed: X, Y, Z" |
 | `credencial` (credential) | 401/403 from npm or git, "Authentication failed" | no retry |
+| `detenida` (stopped) | docker got a stop, kill or rm that ended the box during the gate or its wait, with no `oom` event, `OOMKilled` or `oom_kill` | no retry, no restart, nothing learned |
 | `desconocida` (unknown) | none of the above | no retry |
 
 What boxd sees from outside the gate (docker, the cgroup, its own time limit cut) comes before any text in

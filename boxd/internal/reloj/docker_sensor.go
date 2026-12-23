@@ -146,6 +146,9 @@ type EventosCaja struct {
 	OOM   bool
 	Murio bool
 	Exit  int
+	// Killed: docker got a stop, kill or rm for the container. The kernel never sends one: with
+	// it, exit 137 is someone taking the box down, not a lack of memory.
+	Killed bool
 }
 
 // LeerEventos interpreta la salida de docker events con una línea JSON por evento y se
@@ -186,6 +189,8 @@ func LeerEventos(out string, desde time.Time) EventosCaja {
 		switch accion {
 		case "oom":
 			ev.OOM = true
+		case "kill":
+			ev.Killed = true
 		case "die":
 			ev.Murio = true
 			if n, err := strconv.Atoi(e.Actor.Attributes["exitCode"]); err == nil {
@@ -196,13 +201,13 @@ func LeerEventos(out string, desde time.Time) EventosCaja {
 	return ev
 }
 
-// Eventos pide a docker los eventos oom y die del contenedor entre desde y hasta. Con
+// Eventos pide a docker los eventos oom, die y kill del contenedor entre desde y hasta. Con
 // --until en el pasado docker contesta y sale: no queda escuchando.
 func (d Docker) Eventos(ctx context.Context, id string, desde, hasta time.Time) (EventosCaja, bool) {
 	// Segundos con fracción: --until no puede quedar en el futuro (docker esperaría).
 	sello := func(t time.Time) string { return fmt.Sprintf("%d.%09d", t.Unix(), t.Nanosecond()) }
 	out, err := d.salida(ctx, "events", "--since", sello(desde), "--until", sello(hasta),
-		"--filter", "container=box-"+id, "--filter", "event=oom", "--filter", "event=die", "--format", "{{json .}}")
+		"--filter", "container=box-"+id, "--filter", "event=oom", "--filter", "event=die", "--filter", "event=kill", "--format", "{{json .}}")
 	if err != nil {
 		return EventosCaja{}, false
 	}
