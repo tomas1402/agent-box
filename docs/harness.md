@@ -4,8 +4,7 @@ The harness is the JSON file that tells `boxd` what to run and what to require b
 out of a repo. It lives **outside** the repo being changed, so the agent cannot edit it. `boxd` copies it
 when it admits the work item; if you change it afterwards, run `box create` again.
 
-The old Spanish command names still work. Harness keys, error codes and values keep their original
-Spanish names.
+Harness keys, error codes and values keep their original Spanish names.
 
 Full examples: [`harness.node.json`](../examples/harness.node.json) and
 [`harness.node-mongo.json`](../examples/harness.node-mongo.json).
@@ -20,7 +19,7 @@ Everything else is optional.
 |---|---|
 | `setup[]` | Commands `boxd prepare` runs inside the box (install dependencies, warm caches) |
 | `gates[]` | `{name, cmd, hard, timeoutSec, memMb}`. Only the `hard` ones decide the outcome. Default `timeoutSec`: 1800. Without `memMb`, `boxd` asks for the peak of the last green run plus 30% |
-| `urgente` | `{gates, repro, excluir}`: the short gates of the [urgent lane](clock.md#urgent-lane). Without this key, `--urgent` is refused |
+| `urgente` | `{gates, repro, excluir}`: the short gates of the [urgent lane](clock.md#carril-urgente). Without this key, `--urgent` is refused |
 | `e2e.artifact` | JSON report (Playwright or jest) the e2e gate writes on every run. It is the evidence |
 | `reglas.testsConCodigo` | A branch that touches code touches tests or e2e |
 | `reglas.veredicto` | Review by someone who is not the author, on the exact commit |
@@ -62,7 +61,7 @@ boxd verdict --wi 123 --approve --by "ana"
 boxd verdict --wi 123 --reject --by "ana" --note "the empty list case is missing"
 ```
 
-In the [urgent lane](clock.md#urgent-lane) only `testsConCodigo` and `veredicto` apply, and the verdict is
+In the [urgent lane](clock.md#carril-urgente) only `testsConCodigo` and `veredicto` apply, and the verdict is
 required before taking the PR out of draft, not before opening it.
 
 ## E2e plan per acceptance criterion
@@ -92,7 +91,7 @@ Load thresholds, from lowest to highest priority: `boxd`'s (p95 under 1000 ms, 0
 the stack or run k6: the harness gate does; `boxd` validates the summary report
 (`{"p95Ms", "errorPct", "throughput", "tenants", "registros"}`, or k6's `--summary-export` with `tenants`
 and `registros` at the root). The full design is in
-[`clock.md`](clock.md#e2e-evidence-per-acceptance-criterion).
+[`clock.md`](clock.md#evidencia-e2e-por-criterio-de-aceptacion).
 
 ## Trackers
 

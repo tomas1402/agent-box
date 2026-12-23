@@ -4,8 +4,7 @@
 orchestrator scripts are wrappers: they have no logic of their own, they call `boxctl --json` and decide
 based on `ok` and `error.codigo` (error code). Formal schema: [`contrato.schema.json`](contrato.schema.json).
 
-The old Spanish command and flag names still work. JSON keys and stored values keep their original
-Spanish names.
+JSON keys and stored values keep their original Spanish names.
 
 ## Stability rules
 
