@@ -311,11 +311,12 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 			// The lock is free: a gate still running belongs to a boxd that died. It holds memory
 			// no one counts, so it is stopped and the box goes back to its editing ceiling.
 			if g, ok := e.Docker.(LeftGates); ok && aplicar {
-				if n, err := g.StopLeftGates(ctx, w.ID); n > 0 && err == nil {
+				if n, err := g.StopLeftGates(ctx, w.ID); err == nil && (n > 0 || w.Raised) {
+					w.Raised = false
 					if e.EditMB > 0 {
 						_, _ = g.Aplicar(w.ID, e.EditMB, e.EditMB*2/3)
 					}
-					w.evento(ahora, "gate", "left_running", fmt.Sprintf("%d cleaned up: the boxd that started it had died", n))
+					w.evento(ahora, "gate", "left_running", fmt.Sprintf("%d cleaned up and memory given back: the boxd that started it had died", n))
 					r.Motivo = "cleaned up a gate left by a boxd that died"
 					if err := st.Save(w); err != nil {
 						r.Motivo = err.Error()

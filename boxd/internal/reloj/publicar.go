@@ -965,6 +965,10 @@ func commitCambio(ctx context.Context, w *WI, inf *Informe, opt Opciones, fijo *
 	if e == nil && actual == fijo.SHA {
 		return false
 	}
+	if ctx.Err() != nil {
+		inf.Codigo, inf.Detalle, inf.Fase = CausaCancelada, "boxd was told to stop: nothing was published", w.Fase
+		return true
+	}
 	inf.Codigo = "sha_cambio"
 	inf.Detalle = "the commit pinned at the start is " + corto(fijo.SHA) + " and the worktree is now at " + o(corto(actual), "a state that could not be read") + ": the gates did not run on what was going to be published. Repeat publish (and the verdict, if the rule asks for it)"
 	w.evento(ahora, "salida", inf.Codigo, inf.Detalle)

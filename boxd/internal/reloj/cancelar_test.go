@@ -62,7 +62,7 @@ func TestStepToldToStopLearnsNothingAndLowersTheBox(t *testing.T) {
 	if err != nil || run.n != 1 || inf.Gates[0].Exit != exitCanceled || w.Fallo == nil || w.Fallo.Causa != CausaCancelada {
 		t.Fatalf("%v runs=%d %+v %+v", err, run.n, inf.Gates, w.Fallo)
 	}
-	if a := rob.Picos.Entrada(w, "test"); a != (Aprendido{}) || mem.maxes[len(mem.maxes)-1] != rob.PisoMB || len(rob.Nodo.leer("corriendo")) != 0 {
+	if a := rob.Picos.Entrada(w, "test"); a != (Aprendido{}) || w.Raised || mem.maxes[len(mem.maxes)-1] != rob.PisoMB || len(rob.Nodo.leer("corriendo")) != 0 {
 		t.Fatalf("%+v %v", a, mem.maxes)
 	}
 }
@@ -100,7 +100,18 @@ func TestCoolStopsGatesLeftByADeadBoxd(t *testing.T) {
 	release()
 	rs, err := e.Barrer(context.Background(), st, true, "")
 	w, _ := st.Load("123")
-	if err != nil || len(c.ceiling) != 1 || c.ceiling[0] != 1200 || rs[0].Enfriada || !hayEvento(w, "gate", "left_running") {
+	// The suite that boxd left ended by itself: only the raised ceiling remains.
+	w.Raised = true
+	if err := st.Save(w); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.Barrer(context.Background(), st, true, ""); err != nil || len(c.ceiling) != 2 {
+		t.Fatalf("%v %v", err, c.ceiling)
+	}
+	if w, _ = st.Load("123"); w.Raised {
+		t.Fatal("still marked as raised")
+	}
+	if err != nil || len(c.ceiling) != 2 || c.ceiling[0] != 1200 || rs[0].Enfriada || !hayEvento(w, "gate", "left_running") {
 		t.Fatalf("%v %v %+v", err, c.ceiling, rs)
 	}
 }

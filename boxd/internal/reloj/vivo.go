@@ -415,6 +415,8 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 	}
 	techo := 0
 	if v.rob != nil && v.mem != nil && necesita > 0 {
+		v.w.Raised = true
+		v.guardar()
 		// El bool de Aplicar no dice nada (docker nunca escribe memory.high): solo el error.
 		if _, err := v.mem.Aplicar(id, necesita, necesita*8/10); err != nil {
 			// Subiendo: sin el techo el gate correría con el de edición y moriría por memoria
@@ -583,6 +585,7 @@ func minEntero(a, b int) int {
 // cerrarCorrida anota el resumen de la corrida y deja la etapa como quedó el
 // worktree. Devuelve el WI listo para guardar.
 func cerrarCorrida(ctx context.Context, w *WI, inf *Informe, tipo string, inicio time.Time, t0 time.Time, tiempos map[string]int64, g Git, ahora time.Time) {
+	w.Raised = false
 	c := &Corrida{Tipo: tipo, Inicio: inicio.Format(time.RFC3339), MS: time.Since(t0).Milliseconds(), Codigo: inf.Codigo}
 	for i := range inf.Gates {
 		gi := &inf.Gates[i]
