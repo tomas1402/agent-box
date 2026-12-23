@@ -89,7 +89,8 @@ func ArgsTurno(id string, n int, t TurnoCfg, runtime string) []string {
 	if runtime != "" {
 		args = append(args, "--runtime", runtime)
 	}
-	return append(append(args, t.Imagen), t.Cmd...)
+	// Corre lo que dice el mandato, no el ENTRYPOINT ni el HEALTHCHECK que traiga la imagen.
+	return append(append(args, "--no-healthcheck", "--entrypoint", t.Cmd[0], t.Imagen), t.Cmd[1:]...)
 }
 
 func contenedor(id string, n int) string { return "turno-" + id + "-" + strconv.Itoa(n) }

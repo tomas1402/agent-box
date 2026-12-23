@@ -175,7 +175,7 @@ Todo campo es obligatorio salvo aclaración, un campo desconocido es un error y 
 | `topes.rechazosPorDia` | 1000 |
 | `acciones` (cada una con `porDia`) | 20 tipos, 20 campos, `porDia` 1000 |
 
-`turno.cmd` son los argumentos del contenedor: si la imagen declara `ENTRYPOINT`, se agregan a él.
+`turno.cmd` es lo que corre: el `ENTRYPOINT` y el `HEALTHCHECK` que declare la imagen no se usan.
 `boxd` no baja imágenes. Si la del alta se borra del nodo (por ejemplo por una limpieza), los turnos
 fallan con `imagen_ausente`: no gastan intentos del evento, pero suman a `fallosSeguidos`.
 

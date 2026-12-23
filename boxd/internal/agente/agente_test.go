@@ -254,7 +254,7 @@ func TestArgsDelDockerRun(t *testing.T) {
 	quiere := "run --rm -i --name turno-a-1 --label agent-box.agente=a --network none --read-only" +
 		" --tmpfs /tmp:rw,noexec,nosuid,size=8m --memory 64m --memory-swap 64m --cpus 0.5 --pids-limit 32" +
 		" --cpu-shares 128 --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --log-driver none --pull never --runtime runsc" +
-		" debian:bookworm-slim /bin/sh -c true"
+		" --no-healthcheck --entrypoint /bin/sh debian:bookworm-slim -c true"
 	if got := strings.Join(ArgsTurno("a", 1, b.mandato().Turno, "runsc"), " "); got != quiere {
 		t.Fatalf("\n%s\n%s", got, quiere)
 	}
