@@ -464,6 +464,12 @@ using 100 MB, a 5 GB gate was rejected or died by OOM with half the node free. N
    does not come back on its own; boxd says so in the diagnosis. It stays in the WI's events
    (`caja: rearrancada` or `no_arranca`: box restarted, or did not start).
 
+**Stopping boxd.** `step`, `prepare` and `publish` answer the first Ctrl-C, `kill` or closed session by killing
+the gate's process group in the box and lowering its ceiling before leaving; a second one ends boxd right away.
+With `kill -9` boxd cannot do it: the next gate of that box, or `boxd cool --apply` (every 5 minutes on a node),
+stops what was left running (event `gate: left_running`). It only touches gates boxd started, and only with the
+work item's lock free.
+
 `budget-mb` at 0 (the default) is physical RAM minus the margin; a fixed value still works as an override and
 is only used to validate the profile and as the total on a machine without `/proc/meminfo` (the Mac). Without
 `--docker` (the Mac, the tests) the old count by reservations still applies.
@@ -486,6 +492,7 @@ exit, duration, memory peak, cause and a one-line diagnosis.
 | `codigo` (code) | red tests (jest, vitest, dotnet test, playwright, go test: names are extracted), compile or lint errors | no retry: "3 tests failed: X, Y, Z" |
 | `credencial` (credential) | 401/403 from npm or git, "Authentication failed" | no retry |
 | `detenida` (stopped) | docker got a stop, kill or rm that ended the box during the gate or its wait, with no `oom` event, `OOMKilled` or `oom_kill` | no retry, no restart, nothing learned |
+| `cancelada` (cancelled) | boxd got Ctrl-C, `kill` or the end of the session during the gate | stops the gate inside the box, gives the memory back and publishes nothing; no retry, nothing learned, and it does not count as a failed publish |
 | `desconocida` (unknown) | none of the above | no retry |
 
 What boxd sees from outside the gate (docker, the cgroup, its own time limit cut) comes before any text in

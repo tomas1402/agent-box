@@ -286,7 +286,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		if vv.pedido > 0 {
 			inf.Memoria.Subio, inf.Memoria.BurstMB = true, vv.pedido
 		}
-		cerrarCorrida(ctx, &w, &inf, tipo, inicio, t0, tiempos, opt.Git, opt.ahora())
+		cerrarCorrida(context.WithoutCancel(ctx), &w, &inf, tipo, inicio, t0, tiempos, opt.Git, opt.ahora())
 		if fijo != nil && w.Corrida != nil {
 			w.Corrida.SHA = fijo.SHA
 		}
@@ -304,6 +304,14 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 			res.Preexisting = true
 		}
 		inf.Gates = append(inf.Gates, res)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	// Told to stop: nothing is written outside and it does not count as a failed publish.
+	if ctx.Err() != nil {
+		inf.Codigo, inf.Detalle, inf.Fase = CausaCancelada, "boxd was told to stop: nothing was published", w.Fase
+		return inf, nil
 	}
 	if opt.Urgente {
 		if primerFallo(inf.Gates) != "" || !commitCambio(ctx, &w, &inf, opt, fijo, opt.ahora()) {
@@ -322,6 +330,11 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	if primero == "" && codigoViaje != "" && codigoViaje != "esperando-persona" {
 		primero = codigoViaje
 		inf.Codigo = codigoViaje
+	}
+
+	if ctx.Err() != nil {
+		inf.Codigo, inf.Detalle, inf.Fase = CausaCancelada, "boxd was told to stop: nothing was published", w.Fase
+		return inf, nil
 	}
 
 	ruta, e2eCodigo := chequearE2E(w, inicio)
@@ -842,7 +855,7 @@ func PasoCon(ctx context.Context, st Store, id, gate string, run Runner, g Git, 
 		WI: id, Fase: w.Fase,
 		Gates: []GateInforme{{Nombre: gate, Exit: exit, Cola: cola, Preexisting: v.excusado(gate, exit)}},
 	}
-	cerrarCorrida(ctx, &w, &inf, "paso", ahora, t0, tiempos, g, ahora)
+	cerrarCorrida(context.WithoutCancel(ctx), &w, &inf, "paso", ahora, t0, tiempos, g, ahora)
 	if err := st.Save(w); err != nil {
 		return Informe{}, err
 	}
@@ -926,7 +939,7 @@ func Preparar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	if inf.Codigo == "" {
 		_ = os.Remove(marcaAdelgazado(w))
 	}
-	cerrarCorrida(ctx, &w, &inf, "preparar", opt.ahora(), t0, tiempos, opt.Git, opt.ahora())
+	cerrarCorrida(context.WithoutCancel(ctx), &w, &inf, "preparar", opt.ahora(), t0, tiempos, opt.Git, opt.ahora())
 	return inf, st.Save(w)
 }
 

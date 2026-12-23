@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -284,7 +285,7 @@ type EnCaja struct {
 const guionGate = `set -m
 bash -lc "$1" &
 p=$!
-echo "$p" > "/tmp/.boxd-gate-$2"
+echo "$p $$" > "/tmp/.boxd-gate-$2"
 wait "$p"
 e=$?
 rm -f "/tmp/.boxd-gate-$2"
@@ -293,7 +294,7 @@ exit $e`
 // guionMatar mata el grupo de procesos del gate y espera a que no quede ninguno vivo (un
 // zombi no cuenta). Sale 0 solo si lo confirmó. $1 es el nonce.
 const guionMatar = `f="/tmp/.boxd-gate-$1"
-g=$(cat "$f" 2>/dev/null)
+g=; read -r g _ 2>/dev/null < "$f"
 case "$g" in ''|*[!0-9]*|0|1) echo "the process group of the gate was not recorded"; exit 3 ;; esac
 command -v ps >/dev/null 2>&1 || { kill -KILL -- "-$g" 2>/dev/null; echo "the box has no ps: the signal was sent and cannot be confirmed"; exit 4; }
 # vivo: 0 queda alguno vivo, 1 no queda ninguno, 2 ps falló (no se sabe: no es "terminó").
@@ -321,8 +322,44 @@ done
 echo "processes of group $g are still alive"
 exit 1`
 
+// listLeftGates prints the nonce of every gate still running in the box. The file names the
+// script that started it, and that process has to carry the nonce: after a restart of the box the
+// numbers belong to someone else. A file with nobody behind it is removed.
+const listLeftGates = `for f in /tmp/.boxd-gate-*; do
+  [ -f "$f" ] || continue
+  n=${f#/tmp/.boxd-gate-}; g=; w=
+  read -r g w _ 2>/dev/null < "$f"
+  case "$w" in ''|*[!0-9]*) continue ;; esac
+  if tr '\0' '\n' < "/proc/$w/cmdline" 2>/dev/null | grep -qxF -- "$n"; then echo "$n"; else rm -f "$f"; fi
+done`
+
+var reNonce = regexp.MustCompile(`^[0-9]+-[0-9]+$`)
+
+// StopLeftGates kills the gates a boxd that died (kill -9) left running in the box and returns
+// how many. The caller holds the lock of the work item: no other boxd has a gate there.
+func (d Docker) StopLeftGates(ctx context.Context, id string) (int, error) {
+	out, err := d.salida(ctx, "exec", "-u", "root", "box-"+id, "bash", "-c", listLeftGates)
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, nonce := range strings.Fields(out) {
+		if !reNonce.MatchString(nonce) {
+			continue
+		}
+		if ok, detail := (EnCaja{Docker: d, ID: id}).matarGrupo(nonce); !ok {
+			return n, &Error{Codigo: "docker", Mensaje: "a gate left running in the box could not be stopped: " + detail}
+		}
+		n++
+	}
+	return n, nil
+}
+
 // PlazoMatar es cuánto espera boxd a que el grupo del gate termine después de matarlo.
 const PlazoMatar = 30 * time.Second
+
+// exitCanceled is the exit of a gate boxd was told to stop: over 123 it is a cut, not a red test.
+const exitCanceled = 130
 
 func (e EnCaja) Run(ctx context.Context, dir, _ string, cmd string) (int, string, error) {
 	nonce := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
@@ -333,15 +370,13 @@ func (e EnCaja) Run(ctx context.Context, dir, _ string, cmd string) (int, string
 	args = append(args, "box-"+e.ID, "bash", "-c", guionGate, "boxd-gate", cmd, nonce)
 	c := exec.CommandContext(ctx, e.Docker.bin(), args...)
 	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// Al vencer el plazo, matar el docker exec no mata lo que quedó adentro: primero se mata
+	// Al vencer el plazo, o si a boxd le piden que pare, matar el docker exec no mata lo que quedó adentro: primero se mata
 	// el grupo del gate en la caja y se confirma, después el cliente. Run no vuelve (y nadie
 	// devuelve la memoria) hasta que eso terminó.
 	mato, confirmado, detalle := false, false, ""
 	c.Cancel = func() error {
-		if ctx.Err() == context.DeadlineExceeded {
-			confirmado, detalle = e.matarGrupo(nonce)
-			mato = true
-		}
+		confirmado, detalle = e.matarGrupo(nonce)
+		mato = true
 		return c.Process.Kill()
 	}
 	c.WaitDelay = 5 * time.Second
@@ -352,9 +387,15 @@ func (e EnCaja) Run(ctx context.Context, dir, _ string, cmd string) (int, string
 	if err == nil {
 		return 0, cola, nil
 	}
-	if ctx.Err() == context.DeadlineExceeded {
+	if ctx.Err() != nil {
 		if !mato {
 			confirmado, detalle = e.matarGrupo(nonce)
+		}
+		if ctx.Err() == context.Canceled {
+			if confirmado {
+				return exitCanceled, cola + "\n[boxd] stopped by request: the processes of the gate ended", nil
+			}
+			return exitCanceled, cola + "\n[boxd] stopped by request; " + MarcaSinConfirmar + ": " + detalle, nil
 		}
 		if confirmado {
 			return 124, cola + "\n" + MarcaPlazo + ": its process group was killed and it was confirmed to have ended", nil
