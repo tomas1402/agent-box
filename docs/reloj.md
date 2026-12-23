@@ -401,6 +401,14 @@ caso `publicar` no corre ningun gate. Que la imagen de la caja no traiga `gh` lo
 es una condicion de diseño que cumple quien arma la imagen; boxd no lo comprueba. Sin ese corte
 el reloj seria un cartel.
 
+## CPU y procesos
+
+Cada caja nace con `--cpus` (los nucleos que ve docker menos dos; `--caja-cpus`) y `--pids-limit`
+(4096; `--caja-pids`). Una caja creada antes de que existieran esos techos los recibe en su proximo
+gate; si docker no los puede poner, boxd avisa por stderr y el gate corre igual. Los que una caja ya
+tiene no se pisan. El techo es por caja: varias a la vez pueden sumar mas que el nodo. No hay cuota
+de disco.
+
 ## RAM: admision por memoria real
 
 Hasta noviembre de 2026 boxd concedia el burst sumando los techos (`memory.max`) de las cajas
