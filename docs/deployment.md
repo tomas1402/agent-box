@@ -49,10 +49,10 @@ under the chosen name and adjust the limits.
 4. **Apply.**
 
    ```
-   sudo /tmp/agent-box/install.sh --node <node> --aplicar
+   sudo /tmp/agent-box/install.sh --node <node> --apply
    ```
 
-   Each step is skipped if it is already the same. With `--recrear-caja` it also recreates the box, and only if
+   Each step is skipped if it is already the same. With `--recreate-box` it also recreates the box, and only if
    there are no live agents (if there are, `boxctl box-restart` rejects with exit 6 and touches nothing).
 
    `install.sh` does not install `boxd`. Build it for the node (here, x86-64) and copy it, leaving the previous
@@ -99,18 +99,20 @@ under the chosen name and adjust the limits.
    sudo systemctl enable agent-box-egress.service  # reapplies at boot
    ```
 
-   It is applied in the `DOCKER-USER` chain, only to traffic coming in from the box's bridge (`RED_BRIDGE`): it
+   It is applied in the `DOCKER-USER` chain, only to traffic coming in from the box's bridge (`NETWORK_BRIDGE`): it
    does not touch the host's `INPUT` or `OUTPUT`, so it locks nobody out of the node. It cuts the LAN,
    `100.64.0.0/10` and link-local before applying the allowlist.
 
 ## Automatic updates
 
 **Upgrading from v0.2.0 or older** needs `install.sh` once (the steps above), because command and option names
-in `boxd.conf` changed and the old updater cannot test this version.
+in `boxd.conf` changed and the old updater cannot test this version. Several `box.env` variables were renamed
+too (for example `NODE`, `NETWORK`, `GC_APPLY`), and the installer does not overwrite an existing `box.env`:
+compare it with `config/box.env.<node>.example` and rename them by hand.
 
 `agent-box-actualizar.timer` looks every 15 minutes for the latest version published in the repo named in
 `/etc/agent-box/actualizar.conf` and leaves `boxd`, `boxctl`, its modules and the updater itself at that
-version. It ships off; turn it on with `install.sh --node <node> --aplicar --auto-actualizar`, or with
+version. It ships off; turn it on with `install.sh --node <node> --apply --auto-update`, or with
 `sudo systemctl enable --now agent-box-actualizar.timer`.
 
 **It cuts nothing.** `boxd` is not a service: each gate is a process that already has its binary open, and the
@@ -123,7 +125,7 @@ retry that version.
 
 ```
 sudo agent-box-actualizar             # what is installed and what is published; changes nothing
-sudo agent-box-actualizar --volver    # restores the previous one and discards the current one on this node
+sudo agent-box-actualizar --rollback    # restores the previous one and discards the current one on this node
 sudo systemctl disable --now agent-box-actualizar.timer
 ```
 
@@ -180,7 +182,7 @@ the list: the signature says you approved them.
 | Egress firewall and its allowlist | `/usr/local/sbin/agent-box-egress`, `/etc/agent-box/egress-allowlist.txt` |
 | Systemd units | `/etc/systemd/system/agent-box-*.service` and `.timer` |
 | Operations audit log (JSON, one per line) | `/var/log/agent-box.jsonl` |
-| Box docker network (fixed subnet and bridge) | `RED`, `RED_SUBNET`, `RED_BRIDGE` from `box.env` |
+| Box docker network (fixed subnet and bridge) | `NETWORK`, `NETWORK_SUBNET`, `NETWORK_BRIDGE` from `box.env` |
 | The box's persistent `~/.orca` | `ORCA_STATE` (owner `agent`, mode 700) |
 | Persistent `~/.claude` (if `CLAUDE_STATE` is set) | `CLAUDE_STATE` |
 | Files for inside the box | `$WORKSPACE/.agent-box/caja` |
@@ -197,14 +199,14 @@ the host network or iptables `INPUT`/`OUTPUT`, and does not touch other applicat
 
 ## GC and watchdog
 
-The GC timers start in **dry run**: with `GC_APLICAR=` empty in `box.env` they only read `ps` and write to the
+The GC timers start in **dry run**: with `GC_APPLY=` empty in `box.env` they only read `ps` and write to the
 audit log. `boxctl gc` covers orphan processes without a `claude` parent, suites that exceed `SUITE_MAX_MIN` or
 `SUITE_MAX_GB`, `/tmp`, dependencies and build output of idle worktrees (see "Slimming" in `contract.md`) and
-`seguro` (safe) worktrees. The watchdog (`gc --scope memoria`) alerts at `MEM_ALERTA_PCT` and cuts the largest
-suite at `MEM_CORTE_PCT`, because under gVisor the cgroup OOM kills the whole box.
+`seguro` (safe) worktrees. The watchdog (`gc --scope memory`) alerts at `MEM_ALERT_PCT` and cuts the largest
+suite at `MEM_CUT_PCT`, because under gVisor the cgroup OOM kills the whole box.
 
 To enable it: read the audit log (`sudo boxctl logs -n 200`, `gc-plan` entries) and, if what it would kill is
-correct, set `GC_APLICAR=--aplicar` in `/etc/agent-box/box.env`. To go back to dry run, leave it empty.
+correct, set `GC_APPLY=--apply` in `/etc/agent-box/box.env`. To go back to dry run, leave it empty.
 
 `boxctl salvage --apply` saves a snapshot of each dirty worktree in `refs/wip/<branch>/<ts>` and pushes it
 without force; `box-restart` always runs it first and stops if it fails.
@@ -213,7 +215,7 @@ without force; `box-restart` always runs it first and stops if it fails.
 
 ```
 sudo boxctl --json status            # deriva == [] (no drift) and node capacity
-sudo /tmp/agent-box/install.sh --node <node>     # report mode: everything "igual" (same), 0 changes
+sudo /tmp/agent-box/install.sh --node <node>     # report mode: everything "same", 0 changes
 systemctl list-timers 'agent-box-*'
 sudo boxctl firewall status
 ```
@@ -233,7 +235,7 @@ reachable, and a host outside the allowlist must not be.
   agent-box-vigia.timer agent-box-enfriar.timer`.
 - **Firewall**: `sudo boxctl firewall remove` (or wait for the auto-rollback if it was not confirmed) and
   `sudo rm /etc/agent-box/egress-habilitado`.
-- **Box network**: `sudo docker network rm <RED>` (with the box stopped).
+- **Box network**: `sudo docker network rm <NETWORK>` (with the box stopped).
 - **Config**: `box.env` is never overwritten; if it was edited, restore it by hand.
 - **Box**: `sudo boxctl box-restart` recreates it from `box.env`; the workspace, `ORCA_STATE` and
-  `CLAUDE_STATE` survive. If only DNS fails under gVisor, try `RED=bridge` in `box.env` and recreate.
+  `CLAUDE_STATE` survive. If only DNS fails under gVisor, try `NETWORK=bridge` in `box.env` and recreate.

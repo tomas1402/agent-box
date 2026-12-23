@@ -1,5 +1,5 @@
-# A vX.Y.Z tag runs the tests. It does not publish: a person builds, signs and uploads the version
-# with ops/publicar.sh, because nodes install it on their own, as root, and the key does not live on GitHub.
+# Un tag vX.Y.Z corre los tests. No publica: la version la compila, la firma y la sube una persona
+# con ops/publicar.sh, porque los nodos la instalan solos, como root, y la llave no vive en GitHub.
 name: release
 on:
   push:
@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - name: the tag must be on main
+      - name: el tag tiene que estar en main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/setup-go@v5
         with: {go-version: "1.22"}

@@ -68,7 +68,7 @@ agent-box takes those three things away from the agent:
 - **You know how long each box worked.** `boxd times` separates box hours, wall-clock hours and parallelism;
   idle stretches do not add up.
 - **What is not used gets freed.** An idle box is stopped and the worktree remains; on a node, the
-  dependencies and build output of idle worktrees can be deleted on their own (`GC_APLICAR`). Your code is not
+  dependencies and build output of idle worktrees can be deleted on their own (`GC_APPLY`). Your code is not
   touched.
 
 <a id="palabras-que-usa-este-readme"></a>
@@ -102,20 +102,20 @@ plus the image download the first time. You should see this:
 ```
 1. Work item 9001 is admitted and its box is created (image debian:bookworm-slim).
    box created: True
-   RAM ceiling while editing: 1200 MB
-   variables with credentials inside the box: 0
-2. publish runs the gates INSIDE the box, with the RAM raised for the run.
-   the gate saw: host=7f99c3a69140 ceiling=5368709120
-   RAM went up: True, and came back down: True
+   RAM limit while editing: 1200 MB
+   credential variables inside the box: 0
+2. publish runs the gates INSIDE the box, with RAM raised for the run.
+   the gate saw: host=7f99c3a69140 limit=5368709120
+   RAM raised: True, and lowered again: True
    result: ensayo_verde (dry run: the gates returned zero and nothing was written anywhere)
-   what it would have run with --output execute: az repos pr create ...
-   RAM ceiling after the run: 1200 MB
+   what --output execute would have run: az repos pr create ...
+   RAM limit after the run: 1200 MB
 3. A box with a token in its environment does not publish: the clock checks it before running anything.
    result: credencial_en_la_caja, gates run: 0
-4. The boxes are deleted.
+4. The boxes are removed.
 ```
 
-`make ayuda` lists the rest: `demo-etapas` (the same idea without Docker), `panel`, `test`, `install`.
+`make help` lists the rest: `demo-etapas` (the same idea without Docker), `panel`, `test`, `install`.
 
 <a id="tu-primer-work-item"></a>
 ## Your first work item
@@ -193,7 +193,7 @@ boxd --apply publish --wi 123
   ok    build                  exit 0       14 s
   ok    e2e                    exit 0       16 s
 
-ensayo_verde: the gates returned zero. Nothing was written to the tracker. [...] With --output execute it publishes for real.
+ensayo_verde: the gates exited zero. Nothing was written to the tracker. [...] --output execute publishes for real.
 ```
 
 Then the real output, which runs the gates again, pushes the branch, opens the PR and comments on the work

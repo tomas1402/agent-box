@@ -52,7 +52,7 @@ Exception: `clean --apply` from the Mac deletes the worktrees Orca knows about w
 | `maintenance` | yes | `discoPct, podables, cajasHuerfanas[{nombre, hace}]` (orphan boxes) | |
 | `logs [-n N]` | no | `lineas[]` (audit log objects) | |
 | `firewall status\|apply\|confirm\|remove\|verify\|refresh [--deadman S]` | yes (except status/verify) | `accion, salida[]` | `dependencia_faltante`, `error_interno` (verification failed) |
-| `gc [--scope memoria\|procesos\|disco\|todo] [--apply]` (memory, processes, disk, all) | with `--apply` | `alcance, aplicado, procesos?{memPct, alerta, acciones[{tipo: huerfano\|suite-tiempo\|suite-ram\|memoria-alta, pid, pids[], comm, args, rssMb, edadMin, motivo}]}, tmp?[], caches?[], adelgazados?{dias, aplicado, mb, recientes, ocupados[], fallos[{path, motivo}], worktrees[{path, mb, quietoDias, dirs}]}, worktrees?{podables, podados, salteados, fallos}` | |
+| `gc [--scope memory\|processes\|disk\|all] [--apply]` | with `--apply` | `alcance, aplicado, procesos?{memPct, alerta, acciones[{tipo: huerfano\|suite-tiempo\|suite-ram\|memoria-alta, pid, pids[], comm, args, rssMb, edadMin, motivo}]}, tmp?[], caches?[], adelgazados?{dias, aplicado, mb, recientes, ocupados[], fallos[{path, motivo}], worktrees[{path, mb, quietoDias, dirs}]}, worktrees?{podables, podados, salteados, fallos}` | |
 | `slim [--days N] [--apply] [--root DIR ...]` | with `--apply` | same as `gc.adelgazados` (slimmed) | With `--root` it runs on this machine, without it being a node |
 | `salvage [--apply]` | with `--apply` | `aplicado, ts, salvados[{path, rama, ref, commit?, pusheado, errorPush?}], fallos[], limpios` (saved, failures, clean) | |
 | `nodes` | no | `nodos[{nombre, habilitado, orcaEnvironment, alcanzable, estado \| error}]` (name, enabled, reachable) | `config_invalida` (nodos.json missing) |
@@ -82,12 +82,12 @@ Exception: `clean --apply` from the Mac deletes the worktrees Orca knows about w
 ## Capacity (a single formula)
 
 Implemented in `boxctl.capacidad()` and replicated in `caja/gate-lock.sh`; a test checks that they give
-the same result. Parameters in `box.env` (`AGENTE_GB`, `SUITE_GB`, `RESERVA_GB`, `SUITES_MIN/MAX`,
+the same result. Parameters in `box.env` (`AGENT_GB`, `SUITE_GB`, `RESERVE_GB`, `SUITES_MIN/MAX`,
 `WORKERS_MAX`).
 
 ```
-suitesCaben  = clamp(floor((MEM_GB - agentes*AGENTE_GB - RESERVA_GB) / SUITE_GB), SUITES_MIN, SUITES_MAX)
-workersCaben = max(0, min(WORKERS_MAX - agentes, floor((memLibreGb - SUITE_GB) / AGENTE_GB)))
+suitesCaben  = clamp(floor((MEM_GB - agentes*AGENT_GB - RESERVE_GB) / SUITE_GB), SUITES_MIN, SUITES_MAX)
+workersCaben = max(0, min(WORKERS_MAX - agentes, floor((memLibreGb - SUITE_GB) / AGENT_GB)))
 memLibreGb   = min(box limit - used by the box, host MemAvailable)
 ```
 
@@ -121,18 +121,18 @@ limit is invalid.
 - **Protected** (never killed, nor anything under them): PID 1, `claude`, `codex`, `docker-init`/`tini`,
   `sleep`, `sshd` and orcad (`.orca-remote/`).
 - **Orphan** (`huerfano`): hangs from PID 1 with nothing protected above it, its comm is in the candidate list
-  (node, jest, npm, mongod, chrome, dotnet, ...), it is older than `GC_HUERFANO_MIN`, and its cwd is NOT inside
+  (node, jest, npm, mongod, chrome, dotnet, ...), it is older than `GC_ORPHAN_MIN`, and its cwd is NOT inside
   the worktree of a live claude (this respects `npm run dev &`). Anything started with `docker exec` (ppid 0) is
   a live session, not an orphan.
 - **Suite**: the topmost process matching jest/vitest/`dotnet test`/`npm test`. It is cut (with its whole
   subtree) if it exceeds `SUITE_MAX_MIN` or if the subtree's RSS exceeds `SUITE_MAX_GB`.
-- **Memory**: at the box's `MEM_ALERTA_PCT`, it alerts (journal, audit log, `ALERTA_CMD`); at `MEM_CORTE_PCT`,
+- **Memory**: at the box's `MEM_ALERT_PCT`, it alerts (journal, audit log, `ALERT_CMD`); at `MEM_CUT_PCT`,
   it cuts the largest live suite (one per watchdog pass, every 30 s). The same cause alerts once every
-  `ALERTA_REPETIR_MIN` (30); going from alert to cut is a different cause and alerts immediately.
+  `ALERT_REPEAT_MIN` (30); going from alert to cut is a different cause and alerts immediately.
 - **Slimming**: in idle worktrees (and the box clones, never a main clone) it deletes what can be regenerated
   (`node_modules`, `bin`/`obj` next to a .NET project, `dist`, `build`, `.next`, package caches under `.caja/`).
   An idle worktree weighs about 1 GB and almost all of it is that, so it frees space without requiring the work
-  to be published. It requires git to ignore it and nothing versioned inside. Idle = `GC_CACHE_DIAS` days
+  to be published. It requires git to ignore it and nothing versioned inside. Idle = `GC_CACHE_DAYS` days
   without moving HEAD, touching files or installing; with the disk at `GC_DISCO_PCT` (80) or more, one day.
   It does not touch a worktree with a process inside, mounted in a running container, or lending its
   dependencies through a symlink; if it cannot tell whether it is in use, it does not delete. It leaves
@@ -167,15 +167,15 @@ have it, and the consumer can degrade without guessing.
   "cajas": [{
     "id": "12399", "fase": "trabajando", "worktree": "...", "actividad": {"...": "as before"},
     "fallo": {"gate": "test", "corrida": "publicar", "causa": "memoria",
-              "diagnostico": "Se quedó sin memoria dos veces: el gate pide 7,5 GB y el nodo tiene 4,1 libres",
+              "diagnostico": "Ran out of memory twice: ...",
               "salida": "<= 60 lines, credentials masked", "exit": 137, "duracionMs": 412000,
               "picoMb": 5120, "ts": "2026-11-19T20:10:00-03:00", "reintentos": 1,
               "pedidoMb": 7680, "tests": ["Suite › test"], "escalado": true},
     "enfriada": true, "enfriadaDesde": "2026-11-19T19:40:00-03:00",
-    "cola": {"posicion": 2, "motivo": "memoria: pide 4,9 GB y hay 2,0 GB libres",
+    "cola": {"posicion": 2, "motivo": "memory: ...",
              "desde": "2026-11-19T20:12:00-03:00", "gate": "test"},
     "quemada": true, "quemadaTs": "2026-11-19T21:00:00-03:00",
-    "quemaBloqueada": {"codigo": "cambios_sin_publicar", "motivo": "hay 2 archivos sin commitear ...",
+    "quemaBloqueada": {"codigo": "cambios_sin_publicar", "motivo": "...",
                        "ts": "2026-11-19T21:00:00-03:00"}
   }]
 }}
@@ -192,7 +192,7 @@ have it, and the consumer can degrade without guessing.
 | `cajas[].fallo` | object or absent | The box's last red gate (failure). Cleared when that gate passes. |
 | `fallo.gate` | string | Gate name (`setup:N` for the setup step of `prepare`). |
 | `fallo.causa` | string | Cause: `memoria` (memory), `red` (network), `timeout`, `credencial` (credential), `codigo` (code) or `desconocida` (unknown). |
-| `fallo.diagnostico` | string | One line, in Spanish, for a person. A gate that died from memory starts with `oom (gate X, techo Y MB)` (`techo`: ceiling). |
+| `fallo.diagnostico` | string | One line for a person. A gate that died from memory starts with `oom (gate X, limit Y MB)`. |
 | `fallo.salida` | string | Last 60 lines of output, with credentials masked (URL with a user, JWT, `key=value`, `Bearer`, long strings without `/`). |
 | `fallo.exit` | int | Exit code of the last attempt (-1 if it could not be run; 1 if there was no memory in the queue). |
 | `fallo.duracionMs`, `fallo.picoMb` | int | Duration of the last attempt and peak box memory in it: the gate's `memory.peak` if it could be isolated, otherwise the sampling without the inactive file cache (`picoMb` absent if it could not be measured). |
@@ -202,7 +202,7 @@ have it, and the consumer can degrade without guessing.
 | `fallo.pedidoMb`, `fallo.tests` | int, string[] | Memory given to the gate; red tests if the output is from jest, vitest, dotnet test, playwright or go test. |
 | `fallo.escalado` | bool | It will not fix itself (escalated): code, credential, unknown, timeout, memory or network twice, or memory that could not be retried (the ceiling cannot go up, the box did not start, the gate never ran). **This is the signal to notify.** It does not change `fase` (phase). |
 | `cajas[].enfriada`, `enfriadaDesde` | bool, string | The box was stopped for inactivity (cooled); the worktree remains. Any verb starts it. |
-| `cajas[].cola` | object or absent | The box's gate is waiting for room: `posicion` (1 = next), `motivo` (`memoria: ...`, `cpu: ...`, `turno: ...`), `desde` (since), `gate`. Read from the live tickets, not from the file. |
+| `cajas[].cola` | object or absent | The box's gate is waiting for room: `posicion` (1 = next), `motivo` (reason, a line of text), `desde` (since), `gate`. Read from the live tickets, not from the file. |
 | `cajas[].quemada`, `quemadaTs` | bool, string | The box was burned: this WI is a tombstone (`id`, `fase`, `pr`, events) and nothing of it remains on the node. |
 | `cajas[].modelo` | `clon` \| `viejo` | `clon`: the box mounts only its clone and delivers by bundle. `viejo` (old): it was created on a `git worktree` and has the clone's `.git` mounted writable; convert it with `boxd migrate`. A state without the field is reported as `viejo`. |
 | `cajas[].remoto` | string or absent | https URL of the repo `publish` pushes to. It comes from the harness or from `box create --remote` and is validated against the tracker; never from the clone. |

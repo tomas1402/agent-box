@@ -1,3 +1,3 @@
-# Where agent-box-actualizar takes versions from. It only installs those signed with a key in
-# /etc/agent-box/firmantes. If you do not maintain the original, point it at your fork and sign with your key.
+# De donde toma las versiones agent-box-actualizar. Solo instala las firmadas por una llave de
+# /etc/agent-box/firmantes. Si no sos quien mantiene el original, apuntalo a tu fork y firma con tu llave.
 repo=tomas1402/agent-box

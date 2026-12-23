@@ -31,8 +31,8 @@ You need four things. If one is missing, ask; do not invent it.
    validated by boxd and approved by an automated reviewer; without that, `boxd step` and `boxd publish` stop
    (if the harness has `reglas.planE2E`).
 4. **E2e first.** Write (or delegate) the plan's journeys, and run their gate with
-   `boxd step --wi ID --gate NAME`. Each journey has to fail (`ROJO`, red, on the gate line and
-   `paso: gate_rojo`), and for the right reason: read the end of the output boxd shows. boxd records per AC what
+   `boxd step --wi ID --gate NAME`. Each journey has to fail (`FAIL` on the gate line and
+   `gate_rojo`, red gate), and for the right reason: read the end of the output boxd shows. boxd records per AC what
    it saw in its steps; `publish` refuses (`sin_rojo_inicial`) if some AC never failed before passing. An e2e
    that never failed proves nothing.
    - **Each criterion, cited.** The title of each e2e test carries the id of the criterion it proves (`AC1`,
@@ -208,7 +208,7 @@ the same WI, `123-api` and `123-web` both hang from 123.
 | `credencial_en_la_caja` | The box has a token in its environment. Do not remove it yourself: report it |
 | `credencial_vencida`, `credencial_ausente`, `red_caida`, `preflight_error` (on `box create` or `prepare`) | Stop and give the person boxd's message as is. Do not continue some other way (ssh clone, tar, gates by hand), do not look for the credential and do not use `--skip-preflight` |
 | `presupuesto`, `en_curso` | Another run is using the RAM. Wait and retry |
-| `boxd: en cola, posición N` (queued, position N; stderr) | The node has no memory for the gate yet: boxd waits on its own. Do not cut it or run it by hand |
+| `boxd: queued, position N` (stderr) | The node has no memory for the gate yet: boxd waits on its own. Do not cut it or run it by hand |
 | Red gate with `fallo.causa` `memoria`, `red` or `timeout` | boxd already retried once. If `fallo.escalado`, give the person `fallo.diagnostico` as is (`boxd status --wi ID`) |
 | `caja_ausente` | The box container does not exist: report it, do not recreate it yourself |
 | `plan_sin_validar`, `plan_sin_veredicto`, `plan_rechazado`, `plan_cambiado` | The e2e plan is missing or changed: step 3 |
