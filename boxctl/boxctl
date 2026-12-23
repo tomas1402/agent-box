@@ -42,6 +42,8 @@ VERSION = "0.1.0"
 BOX_ENV = Path("/etc/agent-box/box.env")
 LOG = Path("/var/log/agent-box.jsonl")
 AVISADOS = Path("/run/agent-box/avisados.json")  # se borra al reiniciar el nodo
+BOXD_CONF = Path("/etc/agent-box/boxd.conf")
+TIC_MAX_S = 600  # sin marca de `boxd agente tic` en este lapso, los agentes estan detenidos
 EGRESS = "/usr/local/sbin/agent-box-egress"
 WRAPPER = "/usr/local/bin/orca-agent-shell"
 NODOS_JSON = Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "agent-box" / "nodos.json"
@@ -260,7 +262,7 @@ def op_estado(_a) -> dict:
         "suites": {"ocupadas": len(slots_ocupados()) if caja else 0},
         "deriva": deriva(cfg, caja, hash_env(BOX_ENV)),
     }
-    datos["alertas"] = alertas(cfg, datos)
+    datos["alertas"] = alertas(cfg, datos) + agentes_detenidos()
     return datos
 
 
@@ -608,6 +610,49 @@ def avisar(cfg: dict, al: list[dict]) -> None:
         sh(["sh", "-c", cfg["ALERTA_CMD"]], inp=txt, timeout=30)
 
 
+def estado_boxd() -> Path:
+    """El --estado-dir de boxd en este nodo (boxd.conf)."""
+    try:
+        for linea in BOXD_CONF.read_text().splitlines():
+            k, _, v = linea.partition("=")
+            if k.strip() == "estado-dir" and v.strip():
+                return Path(v.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+    return Path("/var/lib/agent-box/wi")
+
+
+def agente_activo(d: Path, momento: float) -> bool:
+    """Ni de baja, ni frenado, ni vencido. Lo que no se puede leer no cuenta."""
+    try:
+        e = json.loads((d / "estado.json").read_text())
+        if e.get("baja") or e.get("frenado"):
+            return False
+        vence = json.loads((d / "mandato.json").read_text())["venceEn"]
+        return _dt.datetime.fromisoformat(vence.replace("Z", "+00:00")).timestamp() > momento
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def agentes_detenidos(estado: Path | None = None, momento: float | None = None) -> list[dict]:
+    """Hay agentes activos y el timer que los despierta no dejo su marca hace TIC_MAX_S, o nunca.
+    Sin agentes activos no dice nada."""
+    momento = time.time() if momento is None else momento
+    raiz = (estado or estado_boxd()) / "agentes"
+    try:
+        if not any(agente_activo(d, momento) for d in raiz.iterdir() if not d.name.startswith(".")):
+            return []
+    except OSError:
+        return []
+    try:
+        quieto = momento - (raiz / ".nodo" / "ultimo-tic").stat().st_mtime
+    except OSError:
+        quieto = None
+    if quieto is not None and quieto <= TIC_MAX_S:
+        return []
+    return [{"nivel": "alta", "que": "agentes-detenidos", "valor": -1 if quieto is None else int(quieto // 60)}]
+
+
 def rutas_en_uso() -> list[str] | None:
     """cwd de los procesos de la caja compartida y worktrees montados en contenedores corriendo."""
     try:
@@ -674,6 +719,11 @@ def op_gc(a) -> dict:
     cfg = leer_env(BOX_ENV)
     alc = a.alcance
     res: dict = {"alcance": alc, "aplicado": bool(a.aplicar)}
+    # El vigia tambien mira que los agentes continuos sigan despertando.
+    if alc == "memoria":
+        detenidos = agentes_detenidos()
+        if detenidos and toca_avisar("agentes-detenidos", cfg):
+            avisar(cfg, detenidos)
     if alc in ("memoria", "procesos", "todo") and inspeccionar_caja():
         usada, limite = mem_caja()
         plan = planear_gc_procesos(leer_procesos(), cfg, usada, limite or float(cfg["MEM_GB"]))

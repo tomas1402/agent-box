@@ -39,7 +39,7 @@ Orca (`salteados[].motivo = gestionado-por-orca`) para no desincronizarlo.
 | Operacion | Cambia algo | Datos (resumen) | Errores tipicos |
 |---|---|---|---|
 | `version` | no | `version`, `contrato` | |
-| `estado` | no | `alertas[{nivel, que: memoria-caja\|swap-host\|zombies\|disco\|deriva, valor}], nodo, ts, host{carga[3], nproc, totalGb, disponibleGb, swapUsadoGb, discoPct}, caja{estado, runtime, init, memGb, cpus, memUsadaGb, zombies, creada} \| null, capacidad{suitesCaben, workersCaben, agentes, memCajaGb, memLibreGb}, suites{ocupadas}, deriva[{campo, esperado, actual}]` | `config_invalida`, `permiso` |
+| `estado` | no | `alertas[{nivel, que: memoria-caja\|swap-host\|zombies\|disco\|deriva\|agentes-detenidos, valor}], nodo, ts, host{carga[3], nproc, totalGb, disponibleGb, swapUsadoGb, discoPct}, caja{estado, runtime, init, memGb, cpus, memUsadaGb, zombies, creada} \| null, capacidad{suitesCaben, workersCaben, agentes, memCajaGb, memLibreGb}, suites{ocupadas}, deriva[{campo, esperado, actual}]` | `config_invalida`, `permiso` |
 | `suites` | no | `slots, ocupados[{slot, pid}], libres, agentes` | |
 | `limpiar [--aplicar]` | con `--aplicar` | `worktrees[{path, balde, tipo, rama, sucios, sinPush, inactivoDias, orca}], podables[], aplicado, podados[], salteados[]` | |
 | `podar <path>` | si | `podado{...}` | `worker_no_existe`, `operacion_invalida` (balde no seguro o fuera del workspace) |
