@@ -1,30 +1,30 @@
 ---
 name: operar-box
-description: Usar cuando haya que operar la box de agentes (nodos como nodo-a y nodo-b) — ver si un nodo esta sano, cuanta capacidad queda, elegir nodo para un worker, ver la cola de suites, liberar disco, reiniciar la caja o mirar la auditoria. Todo pasa por boxctl.
+description: Use when operating the agent box (nodes such as nodo-a and nodo-b) — checking whether a node is healthy, how much capacity is left, picking a node for a worker, viewing the suite queue, freeing disk, restarting the box or reading the audit log. Everything goes through boxctl. Also triggers on Spanish requests such as "cómo está el nodo", "liberá disco", "reiniciá la caja".
 ---
 
-# Operar la box de agentes
+# Operate the agent box
 
-Todo pasa por `boxctl` (contrato en `docs/contrato.md` del repo agent-box). Desde la maquina del operador, los
-verbos de nodo llevan `--nodo <nombre>` y se reenvian por ssh. Usar siempre `--json` y decidir por
-`ok` y `error.codigo`, nunca por el texto.
+Everything goes through `boxctl` (contract in `docs/contract.md` of the agent-box repo). From the operator's
+machine, node verbs take `--node <name>` and are forwarded over ssh. Always use `--json` and decide based on
+`ok` and `error.codigo` (error code), never on the text.
 
-| Quiero | Comando |
+| I want | Command |
 |---|---|
-| Qué se está trabajando, en qué repo, seguimiento | `boxctl panel --servir` (http://127.0.0.1:4319) o `boxctl --json panel` |
-| Salud y capacidad de todo el pool | `boxctl --json nodos` |
-| Un nodo (deriva de config incluida) | `boxctl --json --nodo nodo-a estado` |
-| Cola de suites | `boxctl --json --nodo nodo-a suites` |
-| Dónde lanzar un worker | `boxctl --json worker alta --repo <r> --rama <b>` (plan) y despues `--aplicar` |
-| Podar worktrees | `boxctl --json --nodo nodo-a limpiar` (dry-run) → leer baldes → `limpiar --aplicar` |
-| Reiniciar la caja | `boxctl --json --nodo nodo-a caja-reiniciar` (si hay agentes: `caja_ocupada`, exit 6) |
-| Auditoria | `boxctl --json --nodo nodo-a logs -n 50` |
+| What is being worked on, in which repo, tracking | `boxctl panel --serve` (http://127.0.0.1:4319) or `boxctl --json panel` |
+| Health and capacity of the whole pool | `boxctl --json nodes` |
+| One node (config drift included) | `boxctl --json --node nodo-a status` |
+| Suite queue | `boxctl --json --node nodo-a suites` |
+| Where to launch a worker | `boxctl --json worker create --repo <r> --branch <b>` (plan) and then `--apply` |
+| Prune worktrees | `boxctl --json --node nodo-a clean` (dry run) → read the buckets → `clean --apply` |
+| Restart the box | `boxctl --json --node nodo-a box-restart` (if there are agents: `caja_ocupada`, exit 6) |
+| Audit log | `boxctl --json --node nodo-a logs -n 50` |
 
-## Reglas
-- `caja_ocupada`: NO reintentar con `--forzar` sin OK explicito de quien opera: mata a los agentes vivos.
-- `capacidad_insuficiente`: no lanzar; informar `capacidad` de cada nodo y esperar.
-- `deriva` no vacia en `estado`: la caja no coincide con box.env. Se corrige con `caja-reiniciar`
-  cuando no haya agentes; avisar a quien opera en una linea.
-- Firewall (`firewall aplicar`): solo con OK de quien opera; queda con auto-rollback hasta `firewall confirmar`,
-  que va DESPUES de `firewall verificar` en verde.
-- Nunca pegar secretos. Los secretos van por `orca-secret-set` en el host, valor por stdin.
+## Rules
+- `caja_ocupada` (box busy): do NOT retry with `--force` without the operator's explicit OK: it kills the live agents.
+- `capacidad_insuficiente` (not enough capacity): do not launch; report each node's `capacidad` and wait.
+- `deriva` (drift) not empty in `status`: the box does not match box.env. It is fixed with `box-restart`
+  when there are no agents; tell the operator in one line.
+- Firewall (`firewall apply`): only with the operator's OK; it auto-rolls back until `firewall confirm`,
+  which comes AFTER `firewall verify` is green.
+- Never paste secrets. Secrets go through `orca-secret-set` on the host, value via stdin.

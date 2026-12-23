@@ -87,7 +87,7 @@ class Deriva(unittest.TestCase):
 
 class Contrato(unittest.TestCase):
     def test_codigos_y_exit_codes_coinciden_con_docs(self):
-        doc = (RAIZ / "docs" / "contrato.md").read_text()
+        doc = (RAIZ / "docs" / "contract.md").read_text()
         tabla = dict(re.findall(r"^\| `([a-z_]+)` \| (\d+) \|", doc, re.M))
         self.assertEqual({k: int(v) for k, v in tabla.items()}, bx.ERRORES)
 
