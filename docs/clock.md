@@ -327,7 +327,7 @@ su reporte JSON como artefacto. Una propuesta solo cuenta si su comando arranca 
 permitido, corrio en esta pasada y su artefacto es fresco y verde. Un viaje fijado que falla
 solo se perdona si una propuesta verde lo reemplaza y cubre los mismos criterios. Ojo: hoy el
 CLI no fija viajes (`caja alta` no lee el catalogo); el detalle esta en
-[libreria-e2e.md](libreria-e2e.md).
+[e2e-library.md](e2e-library.md).
 
 ## Evidencia e2e por criterio de aceptacion
 
@@ -612,7 +612,7 @@ conocida y `ls-remote` no lo ve).
 `boxctl panel` (y `boxctl panel --servir`) lee dos fuentes y no escribe nada: la herramienta
 que abre las sesiones (repo, rama, estado, terminales, seguimiento) y el directorio de estado
 de boxd (fase, etapa, repo, ultimo gate, lo que falta). `boxctl nodos` muestra la capacidad de
-cada nodo. Formato en [contrato.md](contrato.md).
+cada nodo. Formato en [contract.md](contract.md).
 
 El panel ordena cada caja en una de cuatro columnas, y de cada una sale sola:
 
