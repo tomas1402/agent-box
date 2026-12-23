@@ -1,0 +1,27 @@
+{
+  "proposito": "Proponer comentarios y etiquetas en los tickets nuevos de mi-org/mi-repo",
+  "duenio": "equipo-soporte",
+  "venceEn": "2027-01-31T00:00:00Z",
+  "cadenciaMin": 60,
+  "turno": {
+    "imagen": "mi-org/agente-tickets:1",
+    "cmd": ["/usr/local/bin/turno"],
+    "timeoutSec": 300,
+    "memMb": 512,
+    "cpus": 1,
+    "pids": 128,
+    "tmpMb": 64
+  },
+  "topes": {
+    "turnosPorDia": 48,
+    "accionesPorTurno": 3,
+    "accionesPorDia": 20,
+    "fallosSeguidos": 3,
+    "eventosEnCola": 100,
+    "avisosPorDia": 10
+  },
+  "acciones": [
+    {"tipo": "comentar", "modo": "aprobar", "porDia": 10, "campos": ["ticket", "texto"], "identidad": ["ticket"]},
+    {"tipo": "etiquetar", "modo": "ensayo", "porDia": 20, "campos": ["ticket", "etiqueta"], "identidad": ["ticket", "etiqueta"]}
+  ]
+}
