@@ -143,6 +143,9 @@ type Nodo struct {
 	// AlertaPct: uso de la memoria a partir del cual no entra una suite nueva.
 	// 0 usa AlertaPorDefectoPct.
 	AlertaPct int
+	// SinEspera: si no entra ya, Admitir vuelve con sin_lugar sin anotarse en la cola, y
+	// no pasa delante de ningún gate que espere. Lo usan los turnos de los agentes.
+	SinEspera bool
 }
 
 func (n Nodo) margen() int {
@@ -404,6 +407,9 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		if !turno && !pesado && c.LibresMB-necesitaMB >= cola[0].NecesitaMB {
 			turno = true
 		}
+		if n.SinEspera {
+			turno = len(cola) == 0
+		}
 		if entraMem && entraCPU && turno {
 			t := ticket{WI: id, Gate: gate, NecesitaMB: necesitaMB, Pid: n.pid(), Desde: n.ahora().Format(time.RFC3339)}
 			p, err := n.escribir("corriendo", id+"__"+gate+"__"+strconv.Itoa(n.pid()), t)
@@ -427,6 +433,10 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 			motivo = fmt.Sprintf("cpu: %d gates corriendo (tope %d)", len(corr), c.Slots)
 		default:
 			motivo = "turno: hay gates antes en la cola"
+		}
+		if n.SinEspera {
+			soltarLock()
+			return nil, &Error{Codigo: "sin_lugar", Mensaje: motivo}
 		}
 		if miTicket == "" {
 			t := ticket{WI: id, Gate: gate, NecesitaMB: necesitaMB, Pid: n.pid(), Desde: inicio.Format(time.RFC3339), Motivo: motivo}

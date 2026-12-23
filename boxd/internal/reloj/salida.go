@@ -1,6 +1,7 @@
 package reloj
 
 import (
+	"io"
 	"sync"
 	"unicode/utf8"
 )
@@ -16,6 +17,15 @@ type colaCircular struct {
 }
 
 func nuevaCola() *colaCircular { return &colaCircular{max: colaRunner} }
+
+// Cola guarda los últimos bytes de lo que se le escribe.
+type Cola interface {
+	io.Writer
+	String() string
+}
+
+// NuevaCola es la cola circular de los runners, para quien lea la salida de otro proceso.
+func NuevaCola(max int) Cola { return &colaCircular{max: max} }
 
 func (c *colaCircular) Write(p []byte) (int, error) {
 	c.mu.Lock()

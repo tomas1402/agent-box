@@ -235,3 +235,35 @@ func TestUnLectorSinLockNoBorraTickets(t *testing.T) {
 		t.Fatal("el lector sin lock lo borró")
 	}
 }
+
+func TestSinEsperaNoHaceColaNiPasaDelante(t *testing.T) {
+	disp := 9000
+	n := nodoDePrueba(t, &disp, map[int]bool{1: true})
+	n.Pid = 1
+	n.SinEspera = true
+	n.Dormir = func(time.Duration) { t.Fatal("sin espera no duerme") }
+	_, err := n.Admitir(context.Background(), "agente:a", "turno", 8500, nil)
+	if err == nil || err.(*Error).Codigo != "sin_lugar" {
+		t.Fatal(err)
+	}
+	if c := n.leer("cola"); len(c) != 0 {
+		t.Fatalf("no se anota en la cola: %v", c)
+	}
+	// Con un gate en la cola no entra, aunque sobre lugar para los dos.
+	if _, err := n.escribir("cola", "1__123__1", ticket{WI: "123", Gate: "test", NecesitaMB: 100, Pid: 1}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = n.Admitir(context.Background(), "agente:a", "turno", 100, nil)
+	if err == nil || err.(*Error).Codigo != "sin_lugar" || !strings.Contains(err.Error(), "cola") {
+		t.Fatal(err)
+	}
+	os.RemoveAll(filepath.Join(n.Dir, "cola"))
+	soltar, err := n.Admitir(context.Background(), "agente:a", "turno", 100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !n.Corriendo("agente:a") || n.Corriendo("a") {
+		t.Fatal("el turno cuenta aparte de los work items")
+	}
+	soltar()
+}
