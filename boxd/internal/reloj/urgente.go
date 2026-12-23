@@ -211,6 +211,10 @@ func gatesUrgentes(w WI) []Gate {
 func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, prov Proveedor, rama, sha string) {
 	ahora := opt.ahora()
 	frenar := func(paso, codigo, detalle string) {
+		if ctx.Err() != nil {
+			inf.Codigo, inf.Detalle, inf.Fase = CausaCancelada, canceledAt(paso), w.Fase
+			return
+		}
 		anotarFallo(w, paso, ahora)
 		inf.Codigo, inf.Detalle, inf.Fase = codigo, detalle, w.Fase
 	}

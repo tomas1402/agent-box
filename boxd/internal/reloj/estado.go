@@ -109,8 +109,10 @@ type WI struct {
 	Huecos         []string   `json:"huecos,omitempty"`
 	Esperando      []string   `json:"esperando,omitempty"`
 	FallosSeguidos int        `json:"fallosSeguidos"`
-	UltimoGate     string     `json:"ultimoGate,omitempty"`
-	UltimoPaso     string     `json:"ultimoPaso,omitempty"`
+	// Raised: a run raised the ceiling of the box and has not ended. With the lock free, its boxd died.
+	Raised     bool   `json:"raised,omitempty"`
+	UltimoGate string `json:"ultimoGate,omitempty"`
+	UltimoPaso string `json:"ultimoPaso,omitempty"`
 	// PR es la URL del pull request que dejo publicar; Comentado, el commit que ya se
 	// comento en el WI (un reintento sobre el mismo commit no vuelve a comentar).
 	PR        string `json:"pr,omitempty"`

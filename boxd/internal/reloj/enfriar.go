@@ -2,6 +2,7 @@ package reloj
 
 import (
 	"context"
+	"fmt"
 	"path"
 	"strings"
 	"time"
@@ -230,6 +231,12 @@ type Calefactor interface {
 	ProcesosDe(ctx context.Context, contenedor string) ([]string, error)
 }
 
+// LeftGates stops what a dead boxd left running in a box and lowers its ceiling.
+type LeftGates interface {
+	StopLeftGates(ctx context.Context, id string) (int, error)
+	Aplicar(id string, maxMB, highMB int) (bool, error)
+}
+
 type ResultadoEnfriar struct {
 	WI       string `json:"wi"`
 	Enfriada bool   `json:"enfriada"`
@@ -246,6 +253,8 @@ type Enfriador struct {
 	Umbral            time.Duration
 	ContenedorAgentes string
 	Ahora             func() time.Time
+	// EditMB is the ceiling a box goes back to after stopping a gate left running in it.
+	EditMB int
 }
 
 // Barrer revisa todas las cajas (o solo una). Sin aplicar dice qué haría.
@@ -298,6 +307,22 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 			if err != nil {
 				r.Motivo = err.Error()
 				return
+			}
+			// The lock is free: a gate still running belongs to a boxd that died. It holds memory
+			// no one counts, so it is stopped and the box goes back to its editing ceiling.
+			if g, ok := e.Docker.(LeftGates); ok && aplicar {
+				if n, err := g.StopLeftGates(ctx, w.ID); err == nil && (n > 0 || w.Raised) {
+					w.Raised = false
+					if e.EditMB > 0 {
+						_, _ = g.Aplicar(w.ID, e.EditMB, e.EditMB*2/3)
+					}
+					w.evento(ahora, "gate", "left_running", fmt.Sprintf("%d cleaned up and memory given back: the boxd that started it had died", n))
+					r.Motivo = "cleaned up a gate left by a boxd that died"
+					if err := st.Save(w); err != nil {
+						r.Motivo = err.Error()
+					}
+					return
+				}
 			}
 			if e.Git != nil {
 				a, err := Observar(ctx, e.Git, w, ahora)

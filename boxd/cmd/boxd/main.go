@@ -266,6 +266,12 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		return escribir(stdout, *jsonOut, operationName(rest), false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--push-as USER|current"})
 	}
 	ctx := context.Background()
+	switch rest[0] {
+	case "step", "publish", "prepare":
+		var stop func()
+		ctx, stop = untilTold(ctx)
+		defer stop()
+	}
 	ahora := time.Now()
 	dk := reloj.Docker{CPUs: *cajaCPUs, Pids: *cajaPids, Avisar: func(s string) { fmt.Fprintln(stderr, "boxd:", s) }}
 	nodoCap := &reloj.Nodo{Dir: capDir(*dir), MargenMB: *margenMB, Slots: *gatesParalelos, PesadoMB: *pesadoMB,
@@ -934,7 +940,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	case "resume":
 		return verboRetomar(ctx, st, dk, *conDocker, dnsLista, rest[1:], stdout, stderr, *jsonOut)
 	case "cool":
-		return verboEnfriar(ctx, st, obs, dk, nodoCap, *conDocker, *aplicar, *enfriarMin, *contClon, rest[1:], stdout, stderr, *jsonOut)
+		return verboEnfriar(ctx, st, obs, dk, nodoCap, *conDocker, *aplicar, *enfriarMin, perfil.EdicionMaxMB, *contClon, rest[1:], stdout, stderr, *jsonOut)
 	case "burn":
 		return verboQuemar(ctx, st, quemador, *conDocker, *aplicar, rest[1:], stdout, stderr, *jsonOut)
 	default:

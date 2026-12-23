@@ -18,6 +18,8 @@ const (
 	CausaDesconocida = "desconocida"
 	// CausaDetenida: the box was stopped or removed from outside while the gate ran.
 	CausaDetenida = "detenida"
+	// CausaCancelada: boxd was told to stop (Ctrl-C, kill, the ssh session closed) during the gate.
+	CausaCancelada = "cancelada"
 )
 
 // LineasFallo es cuánto de la salida de un gate rojo queda en el estado.

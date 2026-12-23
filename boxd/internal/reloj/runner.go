@@ -34,6 +34,9 @@ func (Bash) Run(ctx context.Context, dir, _nombre, cmd string) (int, string, err
 	if ctx.Err() == context.DeadlineExceeded {
 		return 124, cola + "\n" + MarcaPlazo + " and was cut off", nil
 	}
+	if ctx.Err() == context.Canceled {
+		return exitCanceled, cola + "\n[boxd] stopped by request", nil
+	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		return ee.ExitCode(), cola, nil

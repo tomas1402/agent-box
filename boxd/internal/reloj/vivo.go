@@ -80,6 +80,8 @@ type vivo struct {
 	tipo string
 	// taken: someone took the box down in this run. The gates left do not bring it back.
 	taken bool
+	// swept: this run already looked for gates left running by a boxd that died.
+	swept bool
 	// delNodo: gates cuyo rojo fue del nodo y no del código. La base no los excusa.
 	delNodo map[string]bool
 }
@@ -154,6 +156,19 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 		var rearranque error
 		if r.muerta && r.noCorrio == "" && !r.killed {
 			rearranque = v.rearrancar(ctx, nombre, r.fin)
+		}
+		if ctx.Err() != nil {
+			// boxd was told to stop: says nothing about the code or the node, and nothing is learned.
+			if v.delNodo == nil {
+				v.delNodo = map[string]bool{}
+			}
+			v.delNodo[nombre] = true
+			v.w.Fallo = &Fallo{Gate: nombre, Corrida: v.tipo, Causa: CausaCancelada, Exit: exitCanceled, DuracionMS: r.ms, PicoMB: r.pico,
+				TS: v.ahora().Format(time.RFC3339), Reintentos: intento, PedidoMB: necesita, Escalado: true,
+				Diagnostico: "boxd was told to stop during gate " + nombre + ": run it again to get a result",
+				Salida:      Redactar(ColaLineas(r.cola, LineasFallo))}
+			v.w.evento(v.ahora(), "fallo", CausaCancelada, v.w.Fallo.Diagnostico)
+			return exitCanceled, r.cola, nil
 		}
 		causa, tests := ClasificarGate(r.exit, r.cola, r.oom)
 		if r.admision != nil || r.sinTecho {
@@ -305,7 +320,7 @@ type corridaGate struct {
 // takenDown is the result of a gate whose box was stopped or removed before it could run.
 func takenDown() corridaGate {
 	r := noCorrio("the box was stopped or removed from outside")
-	r.killed = true
+	r.killed, r.exit = true, 137
 	return r
 }
 
@@ -324,8 +339,22 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 		forense, _ = sensor.(Forense)
 		medidor, _ = sensor.(MedidorPico)
 	}
+	if ctx.Err() != nil {
+		r := noCorrio("boxd was told to stop")
+		r.exit = exitCanceled
+		return r
+	}
 	if v.taken {
 		return takenDown()
+	}
+	if s, ok := sensor.(interface {
+		StopLeftGates(context.Context, string) (int, error)
+	}); ok && !v.swept {
+		v.swept = true
+		if n, _ := s.StopLeftGates(ctx, id); n > 0 {
+			v.w.evento(v.ahora(), "gate", "left_running", fmt.Sprintf("%d cleaned up before %s: the boxd that started it had died", n, nombre))
+			v.guardar()
+		}
 	}
 	// Un gate anterior (o un OOM entre verbos) pudo matar la caja: se levanta antes de correr.
 	if forense != nil {
@@ -386,6 +415,8 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 	}
 	techo := 0
 	if v.rob != nil && v.mem != nil && necesita > 0 {
+		v.w.Raised = true
+		v.guardar()
 		// El bool de Aplicar no dice nada (docker nunca escribe memory.high): solo el error.
 		if _, err := v.mem.Aplicar(id, necesita, necesita*8/10); err != nil {
 			// Subiendo: sin el techo el gate correría con el de edición y moriría por memoria
@@ -469,7 +500,7 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 	}
 	// Bajo gVisor el OOM mata el contenedor entero y el cgroup desaparece: lo único que
 	// queda es lo que docker anotó.
-	if sensor != nil && (r.exit != 0 || err != nil) {
+	if sensor != nil && (r.exit != 0 || err != nil) && ctx.Err() == nil {
 		f, ok, ev := v.forenseTrasElGate(ctx, sensor, t0)
 		switch {
 		case ok && !f.Corre():
@@ -554,6 +585,7 @@ func minEntero(a, b int) int {
 // cerrarCorrida anota el resumen de la corrida y deja la etapa como quedó el
 // worktree. Devuelve el WI listo para guardar.
 func cerrarCorrida(ctx context.Context, w *WI, inf *Informe, tipo string, inicio time.Time, t0 time.Time, tiempos map[string]int64, g Git, ahora time.Time) {
+	w.Raised = false
 	c := &Corrida{Tipo: tipo, Inicio: inicio.Format(time.RFC3339), MS: time.Since(t0).Milliseconds(), Codigo: inf.Codigo}
 	for i := range inf.Gates {
 		gi := &inf.Gates[i]
