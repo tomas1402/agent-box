@@ -48,19 +48,34 @@ func (a *Aprendido) UnmarshalJSON(b []byte) error {
 
 func (p Picos) ruta() string { return filepath.Join(p.Dir, "picos.json") }
 
+// projectKey tells apart the projects whose harness names no repo, by title prefix and hard gates.
+// Gates a single box adds (repro, journeys) are left out. With no hard gate there is nothing to
+// recognize the project by, and the box learns alone.
+func projectKey(w WI) string {
+	h, n := sha256.New(), 0
+	fmt.Fprintf(h, "%q\n", w.PRTitlePrefix)
+	for _, g := range w.Gates {
+		if g.Hard && !strings.HasPrefix(g.Nombre, "viaje:") {
+			fmt.Fprintf(h, "%q %q\n", g.Nombre, g.Cmd)
+			n++
+		}
+	}
+	if n == 0 {
+		return "-" + w.ID
+	}
+	return fmt.Sprintf("-%x", h.Sum(nil)[:4])
+}
+
 func claveGate(w WI, gate string) string {
 	repo := w.Tracker.Repo
 	if repo == "" {
-		// Without a repo, the project's own gates tell it apart: what one project learns does not
-		// move another. Gates a single box adds (repro, journeys) are left out.
-		h := sha256.New()
-		for _, g := range w.Gates {
-			if !g.Hard || strings.HasPrefix(g.Nombre, "viaje:") {
-				continue
-			}
-			fmt.Fprintf(h, "%q %q\n", g.Nombre, g.Cmd)
-		}
-		repo = fmt.Sprintf("-%x", h.Sum(nil)[:4])
+		repo = w.Tracker.Remote
+	}
+	if repo == "" {
+		repo = w.Remoto
+	}
+	if repo == "" {
+		repo = projectKey(w)
 	}
 	return repo + "|" + gate
 }

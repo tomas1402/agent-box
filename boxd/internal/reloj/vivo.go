@@ -78,6 +78,8 @@ type vivo struct {
 	pedido int
 	// tipo: paso, publicar o preparar (va al Fallo).
 	tipo string
+	// taken: someone took the box down in this run. The gates left do not bring it back.
+	taken bool
 	// delNodo: gates cuyo rojo fue del nodo y no del código. La base no los excusa.
 	delNodo map[string]bool
 }
@@ -119,15 +121,11 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 		necesita = Necesidad(*v.w, nombre, v.rob.BurstMB, v.rob.PisoMB, v.rob.Picos)
 		tope, origen = v.rob.tope()
 		// What was learned never asks for more than the node can give once its gates end: it would
-		// wait forever at the head of the queue. What the harness declares is respected.
+		// wait forever at the head of the queue. What the harness declares and the retry with
+		// double are not touched.
 		if v.rob.Nodo != nil {
-			if r := v.rob.Nodo.reachable(ctx); r > 0 && (tope <= 0 || r < tope) {
-				if base := Necesidad(*v.w, nombre, v.rob.BurstMB, v.rob.PisoMB, Picos{}); necesita > r {
-					necesita = minEntero(necesita, maxInt(base, r))
-				}
-				if necesita <= r {
-					tope, origen = r, "what the node has free with no gate running"
-				}
+			if r := v.rob.Nodo.reachable(ctx); r > 0 && necesita > r {
+				necesita = minEntero(necesita, maxInt(Necesidad(*v.w, nombre, v.rob.BurstMB, v.rob.PisoMB, Picos{}), r))
 			}
 		}
 		if tope > 0 && necesita > tope {
@@ -162,6 +160,7 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 			causa = CausaMemoria
 		}
 		if r.killed {
+			v.taken = true
 			causa, tests = CausaDetenida, nil
 		}
 		// El plazo confirmado por boxd gana, aunque además haya habido un OOM: un gate que
@@ -229,7 +228,7 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 		switch {
 		case r.admision != nil:
 			f.Diagnostico = "There was no memory for the gate: " + r.admision.Mensaje
-		case r.noCorrio != "":
+		case r.noCorrio != "" && !r.killed:
 			f.Diagnostico = "Gate " + nombre + " did not run: " + r.noCorrio
 		case r.oom:
 			f.Diagnostico = diagnosticoOOM(nombre, techo, r, intento, libres, rearranque)
@@ -237,7 +236,7 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 				f.Diagnostico += ". It also exceeded its time limit: not retrying"
 			}
 		case causa == CausaDetenida:
-			f.Diagnostico = "The box was stopped or removed during gate " + nombre + ": it is not a lack of memory and boxd neither restarts it nor retries"
+			f.Diagnostico = "The box was stopped or removed from outside before gate " + nombre + " ended: it is not a lack of memory and boxd neither restarts it nor retries"
 		default:
 			f.Diagnostico = Diagnosticar(*f, libres)
 			if r.muerta {
@@ -303,6 +302,13 @@ type corridaGate struct {
 	killed bool
 }
 
+// takenDown is the result of a gate whose box was stopped or removed before it could run.
+func takenDown() corridaGate {
+	r := noCorrio("the box was stopped or removed from outside")
+	r.killed = true
+	return r
+}
+
 func noCorrio(motivo string) corridaGate {
 	return corridaGate{exit: 1, cola: "[boxd] the gate did not run: " + motivo, noCorrio: motivo}
 }
@@ -318,6 +324,9 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 		forense, _ = sensor.(Forense)
 		medidor, _ = sensor.(MedidorPico)
 	}
+	if v.taken {
+		return takenDown()
+	}
 	// Un gate anterior (o un OOM entre verbos) pudo matar la caja: se levanta antes de correr.
 	if forense != nil {
 		if fin, ok := forense.Fin(ctx, id); ok && !fin.Corre() {
@@ -329,7 +338,9 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 		}
 	}
 	if v.rob != nil && v.rob.Nodo != nil {
+		queued, since := false, time.Now()
 		soltar, err := v.rob.Nodo.Admitir(ctx, id, nombre, necesita, func(c *EnCola) {
+			queued = true
 			v.w.Cola = c
 			v.guardar()
 			if v.rob.Avisar != nil {
@@ -350,6 +361,20 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 		// El runner no vuelve de un plazo vencido hasta matar el grupo del gate y confirmar
 		// (o agotar la espera): la reserva del nodo se suelta recién ahí.
 		defer soltar()
+		// The wait can last an hour: a box taken down meanwhile would look like one that died in the gate.
+		if queued && forense != nil {
+			fin, ok := forense.Fin(ctx, id)
+			gone := ok && !fin.Corre()
+			if cron, has := sensor.(Cronista); !ok && has {
+				ev, _ := cron.Eventos(ctx, id, since, time.Now())
+				gone = ev.Killed && ev.Murio
+			}
+			if gone {
+				r := takenDown()
+				r.muerta, r.fin = true, fin
+				return r
+			}
+		}
 	}
 	techo := 0
 	if v.rob != nil && v.mem != nil && necesita > 0 {
@@ -446,7 +471,8 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 			// llegó a mostrarla (o alguien ya lo arrancó de nuevo).
 			r.muerta, r.fin = true, FinCaja{Estado: "exited", OOMKilled: ev.OOM, Exit: ev.Exit, PorEventos: true}
 		}
-		r.killed = ev.Killed && !ev.OOM && !r.fin.OOMKilled && !r.oom
+		// A signal the box survives (HUP) is not this: it has to be dead.
+		r.killed = ev.Killed && (r.muerta || ev.Murio) && !ev.OOM && !r.fin.OOMKilled && !r.oom
 		if !r.killed && ((r.muerta && r.fin.OOM()) || ev.OOM || (ev.Murio && ev.Exit == 137)) {
 			r.oom = true
 		}

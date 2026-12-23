@@ -105,9 +105,101 @@ func TestProjectsWithoutRepoDoNotShareWhatTheyLearn(t *testing.T) {
 	if p.Entrada(b, "e2e").OOMMB != 0 {
 		t.Fatal("shared between projects")
 	}
+	c, d := a, a
+	c.Tracker.Remote, d.PRTitlePrefix = "https://example.com/c.git", "[d] "
+	if p.Entrada(c, "e2e").OOMMB != 0 || p.Entrada(d, "e2e").OOMMB != 0 || p.Entrada(WI{ID: "7"}, "e2e") != p.Entrada(WI{ID: "8"}, "e2e") {
+		t.Fatal("shared between projects with the same commands")
+	}
 	// Another box of the same project, with its own extra gate, does share it.
 	a.Gates = append(a.Gates, Gate{Nombre: "repro", Cmd: "x"}, Gate{Nombre: "viaje:9", Cmd: "y", Hard: true})
 	if p.Entrada(a, "e2e").OOMMB != 8192 {
 		t.Fatal("lost within the project")
+	}
+}
+
+// The box is stopped while the gate waits in the queue: the events are older than the gate.
+func TestBoxTakenDownWhileQueuedIsNotAnOOM(t *testing.T) {
+	esperasCortas(t)
+	st, _ := preparar(t, cfgConMem)
+	sen := &sensorForense{sensorPico: sensorPico{ooms: []int{0}}, fins: []FinCaja{corre, {Estado: "exited", Exit: 137}}}
+	rob := robustez(t, sen)
+	rob.Nodo.Dir = t.TempDir()
+	free := 1000
+	rob.Nodo.Mem = func() (int, int, error) { return 16000, free, nil }
+	rob.Nodo.AlertaPct = 100
+	rob.Nodo.Dormir = func(time.Duration) { free = 15000 }
+	starts := conRearranque(rob, nil)
+	run := &secuencia{rs: []resultado{{137, "Killed"}, {0, "ok"}}}
+	PasoCon(context.Background(), st, "123", "test", run, nil, ahoraFijo(), rob, &memAnotada{})
+	w, _ := st.Load("123")
+	if a := rob.Picos.Entrada(w, "test"); a.OOMMB != 0 || run.n != 0 || *starts != 0 || w.Fallo == nil || w.Fallo.Causa != CausaDetenida {
+		t.Fatalf("%+v runs=%d starts=%d %+v", a, run.n, *starts, w.Fallo)
+	}
+}
+
+// The gates left in the same run do not bring back the box someone took down.
+func TestNextGateDoesNotRestartTheBox(t *testing.T) {
+	esperasCortas(t)
+	st, _ := preparar(t, cfgConMem)
+	w, _ := st.Load("123")
+	sen := &sensorConEventos{sensorForense: sensorForense{sensorPico: sensorPico{ooms: []int{0}}, fins: []FinCaja{corre, {Estado: "exited", Exit: 137}}},
+		ev: EventosCaja{Killed: true, Murio: true, Exit: 137}}
+	rob := robustez(t, sen)
+	starts := conRearranque(rob, nil)
+	run := &secuencia{rs: []resultado{{137, "Killed"}, {0, "ok"}}}
+	v := &vivo{st: st, w: &w, dentro: run, ahora: ahoraFijo, tiempos: map[string]int64{}, rob: rob, mem: &memAnotada{}, tipo: "publicar"}
+	v.Run(context.Background(), "", "test", "x")
+	exit, _, _ := v.Run(context.Background(), "", "lint", "x")
+	if exit == 0 || run.n != 1 || *starts != 0 || w.Fallo.Causa != CausaDetenida {
+		t.Fatalf("exit=%d runs=%d starts=%d %+v", exit, run.n, *starts, w.Fallo)
+	}
+}
+
+// A signal the box survives does not hide a red test.
+func TestSignalThatDoesNotKillTheBoxIsIgnored(t *testing.T) {
+	esperasCortas(t)
+	st, _ := preparar(t, cfgConMem)
+	sen := &sensorConEventos{sensorForense: sensorForense{sensorPico: sensorPico{ooms: []int{0}}, fins: []FinCaja{corre}}, ev: EventosCaja{Killed: true}}
+	rob := robustez(t, sen)
+	PasoCon(context.Background(), st, "123", "test", &secuencia{rs: []resultado{{1, "Tests: 1 failed"}}}, nil, ahoraFijo(), rob, &memAnotada{})
+	w, _ := st.Load("123")
+	if w.Fallo == nil || w.Fallo.Causa != CausaCodigo {
+		t.Fatalf("%+v", w.Fallo)
+	}
+}
+
+// A hot node with room is load that goes down: the gate keeps waiting.
+func TestHotNodeDoesNotEmptyTheQueue(t *testing.T) {
+	now := time.Unix(1765700000, 0)
+	start := now
+	n := Nodo{Dir: t.TempDir(), Slots: 4, MaxEspera: time.Hour, Pid: os.Getpid(), Ahora: func() time.Time { return now },
+		Mem: func() (int, int, error) {
+			if now.Sub(start) > 30*time.Minute {
+				return 16000, 9000, nil
+			}
+			return 16000, 2900, nil
+		},
+		Dormir: func(time.Duration) { now = now.Add(time.Minute) }}
+	release, err := n.Admitir(context.Background(), "1", "lint", 1200, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	release()
+}
+
+// A declared gate still retries with double even when the node is short of memory right now.
+func TestDeclaredGateRetriesWithDouble(t *testing.T) {
+	st, _ := preparar(t, cfgConMem)
+	sen := &sensorForense{sensorPico: sensorPico{ooms: []int{0}}, fins: []FinCaja{corre, muertaO, corre}}
+	rob := robustez(t, sen)
+	conRearranque(rob, nil)
+	rob.Nodo.Dir = t.TempDir()
+	free := 6000
+	rob.Nodo.Mem = func() (int, int, error) { return 16000, free, nil }
+	rob.Nodo.Dormir = func(time.Duration) { free = 15000 }
+	mem := &memAnotada{}
+	PasoCon(context.Background(), st, "123", "test", &secuencia{rs: []resultado{{1, noCorre}, {0, "ok"}}}, nil, ahoraFijo(), rob, mem)
+	if len(mem.maxes) < 2 || mem.maxes[1] != 8192 {
+		t.Fatalf("%v", mem.maxes)
 	}
 }
