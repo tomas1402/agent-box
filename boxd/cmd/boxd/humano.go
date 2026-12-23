@@ -21,6 +21,8 @@ func humano(w io.Writer, op string, ok bool, datos any, codigo, mensaje string) 
 		d = pre
 	}
 	switch {
+	case strings.HasPrefix(op, "agente"):
+		humanoAgente(w, op, ok, d)
 	case d["chequeos"] != nil:
 		chequeos(w, d["chequeos"].([]any))
 		if ok {

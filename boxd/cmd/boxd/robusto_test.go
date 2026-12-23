@@ -23,7 +23,7 @@ func jsonDe(t *testing.T, b []byte) map[string]any {
 func TestVersionDiceSusCapacidades(t *testing.T) {
 	var out bytes.Buffer
 	Ejecutar([]string{"--json", "version"}, &out, &bytes.Buffer{})
-	if !strings.Contains(out.String(), `"capacidades":["preflight","fallo","capacidad","cola","enfriar","quemar","harness","quieta"]`) {
+	if !strings.Contains(out.String(), `"capacidades":["preflight","fallo","capacidad","cola","enfriar","quemar","harness","quieta","agentes"]`) {
 		t.Fatal(out.String())
 	}
 }

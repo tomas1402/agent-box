@@ -129,7 +129,7 @@ tope es invalido.
 (`{"contrato": 1, "ok": true, "operacion": "latido", "datos": {...}}`). Mismas reglas de
 estabilidad que arriba: los campos de esta seccion se **agregan**, ninguno existente cambia, y
 todos los nuevos son `omitempty` (si no estan, no hay nada que avisar). `boxd --json version`
-trae `capacidades` (`["preflight","fallo","capacidad","cola","enfriar","quemar","harness","quieta"]`): un binario
+trae `capacidades` (`["preflight","fallo","capacidad","cola","enfriar","quemar","harness","quieta","agentes"]`): un binario
 viejo no la tiene y el consumidor puede degradar sin adivinar.
 
 ```json

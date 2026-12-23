@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/tomas1402/agent-box/boxd/internal/agente"
 	"github.com/tomas1402/agent-box/boxd/internal/reloj"
 )
 
@@ -84,10 +85,19 @@ Verbos
   conciliar --wi ID deja listo un WI con gates verdes que freno al salir y cuyo PR ya existe
   comentar --wi ID --informe JSON
                     vuelve a dejar el comentario de un publicar
+  agente alta --id ID --mandato ARCHIVO | baja --id ID
+                    un agente continuo (simulación): vive hasta venceEn y corre de a turnos
+                    descartables, sin red. Sin --aplicar solo valida
+  agente evento --id ID --clave K --archivo F     encola un evento (hasta 64 KB)
+  agente turno --id ID | agente tic               corre un turno, o todos los que tocan;
+                    exigen --docker --aplicar
+  agente estado --id ID | agente lista | agente auditoria --id ID
+  agente frenar --id ID --motivo TEXTO | agente reanudar --id ID --quien NOMBRE
+  agente aprobar|rechazar --id ID --accion CLAVE --hash H --quien NOMBRE
   version
 
 Los verbos que crean, borran o publican (caja alta, caja baja, preparar, publicar, quemar,
-enfriar) no hacen nada sin --aplicar: muestran lo que harían. paso y los de lectura corren siempre.
+enfriar, y agente alta, turno, tic y baja) no hacen nada sin --aplicar: muestran lo que harían. paso y los de lectura corren siempre.
 --sin-preflight es solo para tests u offline: queda anotado en los eventos del WI.
 Con --docker, cada gate pide su memoria (memMb del harness, o el pico aprendido + 30 %, o
 --burst-mb) y entra si la memoria REAL disponible del host menos --margen-mb alcanza; si no,
@@ -199,6 +209,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	supEnv := fs.String("supervisor-env", "/etc/agent-box/supervisor.env", "credenciales de escritura, fuera de la caja")
 	contClon := fs.String("contenedor-clon", "", "contenedor donde los agentes clonan y hacen fetch: el preflight chequea ahi la credencial del clon, con --usuario. Vacio: en el host, como el dueño del worktree")
 	pushComo := fs.String("push-como", "", "usuario que corre git push en publicar (vacio = quien corrio sudo, o el dueño del worktree; actual = el que corre boxd)")
+	agentesParalelos := fs.Int("agentes-paralelos", 1, "turnos de agentes a la vez en este nodo")
+	avisoCmd := fs.String("aviso-cmd", "", "ejecutable que recibe por stdin cada aviso de un agente, en JSON (sin shell, 10 s de plazo)")
 	fs.Bool("version", false, "igual que el verbo version")
 	if err := cargarConf(fs); err != nil {
 		fmt.Fprintln(stderr, err)
@@ -286,6 +298,12 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch rest[0] {
+	case "agente":
+		g := agente.Gestor{Dir: *dir, Docker: dk.Bin, Runtime: *runtime, Nodo: *nodoCap, Paralelos: *agentesParalelos, AvisoCmd: *avisoCmd}
+		if *conDocker {
+			g.Nodo.Sensor = dk
+		}
+		return verboAgente(ctx, g, *aplicar, *conDocker, rest[1:], stdout, stderr, *jsonOut)
 	case "caja":
 		if len(rest) >= 2 && rest[1] == "baja" {
 			sub := flag.NewFlagSet("baja", flag.ContinueOnError)
