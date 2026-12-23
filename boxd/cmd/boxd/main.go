@@ -191,6 +191,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	conDocker := fs.Bool("docker", false, "crear la caja y correr los gates adentro, con docker")
 	imagen := fs.String("imagen", "", "imagen de la caja")
 	runtime := fs.String("runtime", "", "runtime de docker: runsc para gVisor, runc para el común. Vacío usa el que tenga docker por defecto")
+	cajaCPUs := fs.String("caja-cpus", "", "techo de CPU de cada caja, en núcleos (4 o 3.5). Vacío: los que ve docker menos dos")
+	cajaPids := fs.Int("caja-pids", reloj.PidsPorDefecto, "techo de procesos e hilos de cada caja")
 	red := fs.String("red", "", "red de docker de la caja")
 	dns := fs.String("dns", "", "servidores DNS de la caja, IPs separadas por comas (1.1.1.1,9.9.9.9). boxd escribe el resolv.conf de la caja; hace falta con gVisor en una red propia, donde el resolvedor de docker no responde")
 	usuario := fs.String("usuario", "", "usuario que corre los gates adentro de la caja")
@@ -238,7 +240,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	st := reloj.Store{Dir: *dir, Workspace: reloj.WorkspaceDeBoxEnv(rutaBoxEnv)}
 	ctx := context.Background()
 	ahora := time.Now()
-	dk := reloj.Docker{}
+	dk := reloj.Docker{CPUs: *cajaCPUs, Pids: *cajaPids, Avisar: func(s string) { fmt.Fprintln(stderr, "boxd:", s) }}
 	nodoCap := &reloj.Nodo{Dir: capDir(*dir), MargenMB: *margenMB, Slots: *gatesParalelos, PesadoMB: *pesadoMB,
 		MaxEspera: time.Duration(*colaMaxMin) * time.Minute, PresupuestoMB: perfil.PresupuestoMB}
 	// Robustez solo con docker: admisión por memoria real, techo por gate, pico y reintento.

@@ -22,6 +22,12 @@ const EtiquetaWI = "agent-box.wi"
 // inspecciona y corre los gates adentro. Bin se puede cambiar en los tests.
 type Docker struct {
 	Bin string
+	// CPUs y Pids: el techo de cada caja. Vacío y cero toman el default (CPUsPorDefecto con los
+	// núcleos que ve docker, PidsPorDefecto): ninguna caja queda sin techo.
+	CPUs string
+	Pids int
+	// Avisar recibe lo que no frena al gate pero alguien tiene que ver. Nil no avisa.
+	Avisar func(string)
 }
 
 func (d Docker) bin() string {
@@ -110,6 +116,13 @@ func (d Docker) Crear(ctx context.Context, s Spec) error {
 		}
 		return d.aplicarDNS(ctx, s)
 	}
+	cpus, pids := d.topes(ctx)
+	if s.CPUs == "" {
+		s.CPUs = cpus
+	}
+	if s.Pids <= 0 {
+		s.Pids = pids
+	}
 	if _, err := d.salida(ctx, ArgsDockerRun(s)...); err != nil {
 		return err
 	}
@@ -162,6 +175,7 @@ func (d Docker) Baja(ctx context.Context, id string) error {
 // El bool no dice si salió bien: docker no escribe memory.high, así que es siempre falso.
 // El único fracaso es el error.
 func (d Docker) Aplicar(id string, maxMB, _ int) (bool, error) {
+	d.asegurarTopes(context.Background(), id)
 	args := ArgsDockerUpdate("box-"+id, maxMB)
 	if _, err := d.salida(context.Background(), args[1:]...); err != nil {
 		return false, err

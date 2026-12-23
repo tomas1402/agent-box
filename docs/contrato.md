@@ -104,7 +104,8 @@ tope es invalido.
 - **Suite**: el proceso de mas arriba que matchea jest/vitest/`dotnet test`/`npm test`. Se corta (con todo
   su subarbol) si pasa `SUITE_MAX_MIN` o si el RSS del subarbol pasa `SUITE_MAX_GB`.
 - **Memoria**: al `MEM_ALERTA_PCT` de la caja, alerta (journal, bitacora, `ALERTA_CMD`); al `MEM_CORTE_PCT`,
-  corta la suite viva mas grande (una por pasada del vigia, cada 30 s).
+  corta la suite viva mas grande (una por pasada del vigia, cada 30 s). La misma causa avisa una vez cada
+  `ALERTA_REPETIR_MIN` (30); pasar de la alerta al corte es otra causa y avisa en el momento.
 - **Adelgazar**: en los worktrees quietos (y los clones de las cajas, nunca un clon principal) borra lo que se regenera (`node_modules`, `bin`/`obj` al lado de un
   proyecto .NET, `dist`, `build`, `.next`, caches de paquetes de `.caja/`). Un worktree quieto pesa ~1 GB y casi
   todo es eso, asi que libera sin pedir que el trabajo este publicado. Exige que git lo ignore y que no haya
