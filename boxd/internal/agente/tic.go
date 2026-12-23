@@ -163,11 +163,12 @@ func (g Gestor) Tic(ctx context.Context) ([]Paso, error) {
 	if err := g.latir(); err != nil {
 		return nil, err
 	}
-	parar := make(chan struct{})
-	defer close(parar)
+	// Tic no vuelve hasta que la marca periódica terminó.
+	parar, parado := make(chan struct{}), make(chan struct{})
+	t := time.NewTicker(latidoCada)
+	defer func() { t.Stop(); close(parar); <-parado }()
 	go func() {
-		t := time.NewTicker(latidoCada)
-		defer t.Stop()
+		defer close(parado)
 		for {
 			select {
 			case <-parar:
