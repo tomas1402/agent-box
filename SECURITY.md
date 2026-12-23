@@ -10,6 +10,9 @@
   más fuerte. agent-box no agrega aislamiento propio.
 - El worktree y el `.git` del clon se montan con escritura. Un agente puede reescribir la historia
   local de ese repo.
+- Un nodo con actualización automática solo instala versiones firmadas por una llave que está en el
+  nodo y no en GitHub. Con la cuenta sola no se instala nada: hace falta que la persona que
+  firma apruebe el cambio, así que tiene que leer lo que `ops/publicar.sh` le muestra.
 - El firewall de salida (`host/firewall`) es opcional y filtra por lista de dominios. No inspecciona
   contenido.
 

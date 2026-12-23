@@ -1,5 +1,5 @@
-# Un tag vX.Y.Z publica una version. Los nodos con agent-box-actualizar la instalan solos, como
-# root: por eso no sale una version por cada merge a main.
+# Un tag vX.Y.Z corre los tests. No publica: la version la compila, la firma y la sube una persona
+# con ops/publicar.sh, porque los nodos la instalan solos, como root, y la llave no vive en GitHub.
 name: release
 on:
   push:
@@ -19,16 +19,3 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.11"}
       - run: make test
-  publicar:
-    needs: tests
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: {go-version: "1.22"}
-      - run: ops/armar-release.sh "$GITHUB_REF_NAME"
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --generate-notes
-        env:
-          GH_TOKEN: ${{ github.token }}

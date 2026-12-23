@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -38,7 +39,18 @@ def paquete(archivos):
     return b.getvalue()
 
 
+def crear_llave(ruta):
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "prueba", "-f", str(ruta)], check=True)
+    return ruta
+
+
 class Actualizar(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        t = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(t.cleanup)
+        cls.llave, cls.ajena = (crear_llave(Path(t.name) / n) for n in ("buena", "ajena"))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -46,6 +58,10 @@ class Actualizar(unittest.TestCase):
         self.m = m = cargar()
         m.BIN, m.DATOS, m.LOG = d / "bin", d / "datos", d / "log"
         m.CONF, m.BOXD_CONF = d / "actualizar.conf", d / "boxd.conf"
+        m.FIRMANTES = d / "firmantes"
+        m.FIRMANTES.write_text('agent-box-release namespaces="agent-box-release" '
+                               + self.llave.with_suffix(".pub").read_text())
+        self.firmar_con, self.namespace, self.firma = self.llave, "agent-box-release", None
         m.BIN.mkdir()
         (d / "wi").mkdir()
         (d / "wi" / "1.json").write_text("{}")
@@ -66,7 +82,23 @@ class Actualizar(unittest.TestCase):
 
     def bajar(self, url):
         self.pedidos.append(url)
-        return json.dumps(self.manifest).encode() if url.endswith("manifest.json") else self.datos
+        manifest = json.dumps(self.manifest).encode()
+        if url.endswith("manifest.json"):
+            return manifest
+        if url.endswith("manifest.json.sig"):
+            return self.firma if self.firma is not None else self.firmar(manifest)
+        return self.datos
+
+    def firmar(self, datos):
+        return subprocess.run(["ssh-keygen", "-Y", "sign", "-f", str(self.firmar_con), "-n", self.namespace],
+                              input=datos, capture_output=True, check=True).stdout
+
+    def rechaza(self, motivo):
+        with self.assertRaisesRegex(self.m.Falla, motivo):
+            self.m.actualizar(True)
+        self.quedo_lo_viejo()
+        self.assertFalse([u for u in self.pedidos if u.endswith(".tar.gz")])
+        self.assertEqual(self.m.memoria().get("descartadas", []), [])
 
     def publicar(self, version, **cambios):
         archivos = {"boxd": boxd(version), "boxctl": "nuevo = 1\n", "agent-box-actualizar": "nada = 1\n",
@@ -96,7 +128,52 @@ class Actualizar(unittest.TestCase):
     def test_sin_aplicar_no_toca_nada(self):
         self.assertEqual(self.m.actualizar(False)["resultado"], "hay_version_nueva")
         self.quedo_lo_viejo()
-        self.assertEqual(len(self.pedidos), 1)
+        self.assertFalse([u for u in self.pedidos if u.endswith(".tar.gz")])
+
+    def test_firma_de_otra_llave(self):
+        self.firmar_con = self.ajena
+        self.rechaza("no esta firmada")
+
+    def test_firma_hecha_para_otra_cosa(self):
+        self.namespace = "git"
+        self.rechaza("no esta firmada")
+
+    def test_manifest_cambiado_despues_de_firmar(self):
+        self.firma = self.firmar(json.dumps(self.manifest).encode())
+        self.publicar("v0.9.0")
+        self.rechaza("no esta firmada")
+
+    def test_firma_vacia_o_basura(self):
+        for self.firma in (b"", b"cualquier cosa"):
+            with self.subTest(self.firma):
+                self.rechaza("no esta firmada")
+
+    def test_no_lee_el_manifest_antes_de_verificarlo(self):
+        self.m.bajar = lambda url: b"no es json"
+        self.rechaza("no esta firmada")
+
+    def test_volver_no_repone_un_actualizador_que_no_mira_firmas(self):
+        for viejo, queda in (("sin firmas = 1\n", "nada = 1\n"), ("def verificar_firma(): pass\n",) * 2):
+            with self.subTest(viejo):
+                self.poner("boxd", boxd("v0.1.0"))
+                self.poner("agent-box-actualizar", viejo)
+                self.m.recordar(descartadas=[])
+                self.m.actualizar(True)
+                self.m.volver()
+                self.assertEqual(self.m.version_de(self.m.BIN / "boxd"), "v0.1.0")
+                self.assertEqual(self.leer("agent-box-actualizar"), queda)
+
+    def test_version_sin_firma(self):
+        def sin_firma(url, bajar=self.bajar):
+            if url.endswith(".sig"):
+                raise urllib.error.HTTPError(url, 404, "no", {}, None)
+            return bajar(url)
+        self.m.bajar = sin_firma
+        self.rechaza("no trae firma")
+
+    def test_nodo_sin_firmantes_no_instala(self):
+        self.m.FIRMANTES.unlink()
+        self.rechaza("falta .*firmantes")
 
     def test_nunca_baja_de_version(self):
         self.publicar("v0.0.9")
