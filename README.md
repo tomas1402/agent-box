@@ -9,8 +9,7 @@
 </p>
 
 > **Status: alpha.** Its author uses it daily to open real PRs, but the interface still changes. Some data
-> fields, identifiers and messages are still in Spanish, and [`docs/clock.md`](docs/clock.md) has not been
-> translated yet.
+> fields, identifiers and messages are still in Spanish.
 
 [Get started](#get-started-in-5-minutes) ·
 [First work item](#your-first-work-item) ·
@@ -235,7 +234,7 @@ boxd --apply --output execute publish --wi 123             # all gates, takes it
 
 The harness has to declare `urgente`. If the branch touches authentication, permissions, payments or migration
 files, `boxd` refuses; it decides by path, so the review is still needed. Details and limits in
-[`docs/clock.md`](docs/clock.md#carril-urgente).
+[`docs/clock.md`](docs/clock.md#urgent-lane).
 
 <a id="usarlo-con-un-agente"></a>
 ## Using it with an agent
@@ -288,7 +287,7 @@ restarting. It assumes a Linux node with systemd. To install one: [`docs/deploym
 | Document | What for |
 |---|---|
 | [`docs/harness.md`](docs/harness.md) | Writing the harness: keys, rules, e2e plan, trackers, old debt |
-| [`docs/clock.md`](docs/clock.md) | How `boxd` decides: verbs, states, urgent lane, memory, board (still in Spanish) |
+| [`docs/clock.md`](docs/clock.md) | How `boxd` decides: verbs, states, urgent lane, memory, board |
 | [`docs/deployment.md`](docs/deployment.md) | Installing or updating a Linux node |
 | [`docs/contract.md`](docs/contract.md) | The JSON of `boxctl` and of the `boxd` heartbeat, to integrate them |
 | [`docs/e2e-library.md`](docs/e2e-library.md) | The e2e journey catalog (design, partly not implemented) |
