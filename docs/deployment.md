@@ -1,60 +1,62 @@
-# Instalar agent-box en un nodo Linux
+# Installing agent-box on a Linux node
 
-Un nodo es una maquina Linux donde corre la caja de agentes: un contenedor con techo de memoria,
-CPU y procesos, al que caen las sesiones SSH del usuario `agent`. `install.sh` lo deja instalado
-de forma idempotente y con backup. Este documento sirve para el primer nodo y para actualizarlo.
+A node is a Linux machine where the agents' box runs: a container with memory, CPU and process limits, where
+the `agent` user's SSH sessions land. `install.sh` installs it idempotently and with a backup. This document
+is for the first node and for updating it.
 
-Convencion: `<nodo>` es el nombre del nodo (`[a-z0-9-]+`, por ejemplo `nodo-a`). Tiene que existir
-`config/box.env.<nodo>.example` en el repo; los ejemplos incluidos son `nodo-a` y `nodo-b`. Para
-un nodo nuevo, copiar uno de los dos con el nombre elegido y ajustar los limites.
+File paths and `box.env` variables keep their original Spanish names.
 
-## Requisitos
+Convention: `<node>` is the node's name (`[a-z0-9-]+`, for example `nodo-a`). `config/box.env.<node>.example`
+must exist in the repo; the included examples are `nodo-a` and `nodo-b`. For a new node, copy one of them
+under the chosen name and adjust the limits.
 
-- Ubuntu 24.04 (otra version solo da un aviso), con acceso root (`sudo`).
-- Paquetes: `docker`, `python3`, `jq`, `curl`, `ipset`, `iptables`, `getent`, `sha256sum`,
-  `systemd-run` y `rsync`. El modo informe avisa cuales faltan.
-- Un usuario `agent` en el host (su uid tiene que coincidir con `AGENT_UID` al buildear la imagen).
-- Si `RUNTIME=runsc` en `box.env`: gVisor registrado en docker (`runsc install` y reiniciar
-  docker). El instalador avisa si no esta.
-- La imagen de la caja (`IMAGE` en `box.env`) construida en el nodo. `install.sh` no la buildea:
-  `docker build --build-arg AGENT_UID=$(id -u agent) -t <IMAGE> image/` (ver `image/Dockerfile`,
-  que es un ejemplo de caja completa para adaptar).
-- Para operarlo a distancia: un alias ssh del usuario admin del nodo (no el de `agent`), por
-  ejemplo `nodo-a-admin`, y `config/nodos.json.example` copiado a
-  `~/.config/agent-box/nodos.json` en la maquina del operador.
+## Requirements
 
-## Pasos
+- Ubuntu 24.04 (another version only gives a warning), with root access (`sudo`).
+- Packages: `docker`, `python3`, `jq`, `curl`, `ipset`, `iptables`, `getent`, `sha256sum`, `systemd-run` and
+  `rsync`. Report mode says which are missing.
+- An `agent` user on the host (its uid must match `AGENT_UID` when building the image).
+- If `RUNTIME=runsc` in `box.env`: gVisor registered in docker (`runsc install` and restart docker). The
+  installer warns if it is not.
+- The box image (`IMAGE` in `box.env`) built on the node. `install.sh` does not build it:
+  `docker build --build-arg AGENT_UID=$(id -u agent) -t <IMAGE> image/` (see `image/Dockerfile`, an example of
+  a complete box to adapt).
+- To operate it remotely: an ssh alias for the node's admin user (not `agent`'s), for example `nodo-a-admin`,
+  and `config/nodos.json.example` copied to `~/.config/agent-box/nodos.json` on the operator's machine.
 
-1. **Copiar el repo al nodo** (sin git en el nodo), desde la maquina del operador:
+## Steps
+
+1. **Copy the repo to the node** (no git on the node), from the operator's machine:
 
    ```
    rsync -a --delete ./ nodo-a-admin:/tmp/agent-box/
    ```
 
-2. **Modo informe** (no escribe nada). En el nodo:
+2. **Report mode** (writes nothing). On the node:
 
    ```
-   sudo /tmp/agent-box/install.sh --node <nodo>
+   sudo /tmp/agent-box/install.sh --node <node>
    ```
 
-   Imprime, por cada paso, que existe, que difiere y que "haria", mas los avisos (paquetes
-   faltantes, runtime, red con otra subred). Revisarlo entero antes de seguir.
+   It prints, for each step, what exists, what differs and what it "would do", plus warnings (missing
+   packages, runtime, network with another subnet). Review all of it before continuing.
 
-3. **Revisar los limites.** Si ya existe `/etc/agent-box/box.env`, el instalador no lo pisa (es
-   del operador): muestra el diff contra el ejemplo. Si no existe, lo crea desde
-   `config/box.env.<nodo>.example`. Ajustar `MEM_GB`, `CPUS`, `WORKERS_MAX`, `GIT_NAME` y
-   `GIT_EMAIL` a la maquina antes de crear la caja. `box.env` es la unica fuente de limites.
+3. **Review the limits.** If `/etc/agent-box/box.env` already exists, the installer does not overwrite it (it
+   belongs to the operator): it shows the diff against the example. If it does not exist, it creates it from
+   `config/box.env.<node>.example`. Adjust `MEM_GB`, `CPUS`, `WORKERS_MAX`, `GIT_NAME` and `GIT_EMAIL` to the
+   machine before creating the box. `box.env` is the only source of limits.
 
-4. **Aplicar.**
+4. **Apply.**
 
    ```
-   sudo /tmp/agent-box/install.sh --node <nodo> --aplicar
+   sudo /tmp/agent-box/install.sh --node <node> --aplicar
    ```
 
-   Cada paso se saltea si ya esta igual. Con `--recrear-caja` ademas recrea la caja, y solo si
-   no hay agentes vivos (si los hay, `boxctl caja-reiniciar` rechaza con exit 6 y no toca nada).
+   Each step is skipped if it is already the same. With `--recrear-caja` it also recreates the box, and only if
+   there are no live agents (if there are, `boxctl box-restart` rejects with exit 6 and touches nothing).
 
-   `install.sh` no instala `boxd`. Se compila para el nodo (acá, x86-64) y se copia dejando el anterior al lado:
+   `install.sh` does not install `boxd`. Build it for the node (here, x86-64) and copy it, leaving the previous
+   one next to it:
 
    ```
    (cd boxd && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \
@@ -63,174 +65,175 @@ un nodo nuevo, copiar uno de los dos con el nombre elegido y ajustar los limites
    ssh nodo-a-admin 'sudo cp -a /usr/local/bin/boxd /usr/local/bin/boxd.bak; sudo install -m 755 /tmp/boxd /usr/local/bin/boxd; boxd version'
    ```
 
-   `boxd` y `boxctl` se actualizan juntos: `boxctl` borra dependencias de worktrees quietos y es
-   `boxd` el que avisa que hay que correr `preparar` (`sin_dependencias`). Sus opciones en el nodo van
-   en `/etc/agent-box/boxd.conf`.
+   `boxd` and `boxctl` are updated together: `boxctl` deletes dependencies from idle worktrees and `boxd` is the
+   one that says `prepare` must be run (`sin_dependencias`, missing dependencies). Their options on the node go
+   in `/etc/agent-box/boxd.conf`.
 
-   Con la actualizacion automatica prendida (seccion siguiente) este paso solo hace falta la
-   primera vez.
+   With automatic updates on (next section) this step is only needed the first time.
 
-5. **Secretos.** El valor entra por stdin, nunca por argumento. La caja los toma al proximo
-   `boxctl caja-reiniciar`. Antes, crear el directorio:
-   `sudo install -d -m 750 -o root -g agent /etc/orca-agent`. Despues:
+5. **Secrets.** The value goes in through stdin, never as an argument. The box picks them up at the next
+   `boxctl box-restart`. First, create the directory:
+   `sudo install -d -m 750 -o root -g agent /etc/orca-agent`. Then:
 
    ```
    gh auth token | ssh nodo-a-admin sudo orca-secret-set GH_TOKEN
    ```
 
-6. **Hook de cola de suites dentro de la caja** (opcional): activa `gate-lock.sh` y el hook
-   `cola-suites.sh` para el usuario `agent` de la caja. Desde la maquina del operador:
+6. **Suite queue hook inside the box** (optional): enables `gate-lock.sh` and the `cola-suites.sh` hook for
+   the box's `agent` user. From the operator's machine:
 
    ```
    ssh nodo-a 'bash -s' < caja/instalar-en-caja.sh
    ```
 
-   Solo afecta a sesiones de Claude Code que arranquen despues.
+   It only affects Claude Code sessions started afterwards.
 
-7. **Firewall de egress** (paso propio, no lo hace `install.sh`). Mejor sin agentes, porque corta
-   lo que no este en `config/egress-allowlist.txt`:
+7. **Egress firewall** (a step of its own; `install.sh` does not do it). Better with no agents, because it cuts
+   whatever is not in `config/egress-allowlist.txt`:
 
    ```
-   sudo boxctl firewall aplicar --deadman 600     # auto-rollback a los 10 minutos
-   sudo boxctl firewall verificar
-   sudo boxctl firewall confirmar                  # solo si verificar dio todo ok
+   sudo boxctl firewall apply --deadman 600     # auto-rollback after 10 minutes
+   sudo boxctl firewall verify
+   sudo boxctl firewall confirm                  # only if verify was all ok
    sudo touch /etc/agent-box/egress-habilitado
-   sudo systemctl enable agent-box-egress.service  # reaplica al arrancar
+   sudo systemctl enable agent-box-egress.service  # reapplies at boot
    ```
 
-   Se aplica en la cadena `DOCKER-USER`, solo al trafico que entra desde el bridge de la caja
-   (`RED_BRIDGE`): no toca `INPUT` ni `OUTPUT` del host, asi que no deja a nadie afuera del nodo.
-   Corta la LAN, `100.64.0.0/10` y link-local antes de aplicar la allowlist.
+   It is applied in the `DOCKER-USER` chain, only to traffic coming in from the box's bridge (`RED_BRIDGE`): it
+   does not touch the host's `INPUT` or `OUTPUT`, so it locks nobody out of the node. It cuts the LAN,
+   `100.64.0.0/10` and link-local before applying the allowlist.
 
-## Actualizacion automatica
+## Automatic updates
 
-`agent-box-actualizar.timer` busca cada 15 minutos la ultima version publicada en el repo que dice
-`/etc/agent-box/actualizar.conf` y deja `boxd`, `boxctl`, sus modulos y el propio actualizador en
-esa version. Viene apagado; se prende con `install.sh --node <nodo> --aplicar --auto-actualizar`, o
-con `sudo systemctl enable --now agent-box-actualizar.timer`.
+**Upgrading from v0.2.0 or older** needs `install.sh` once (the steps above), because command and option names
+in `boxd.conf` changed and the old updater cannot test this version.
 
-**No corta nada.** `boxd` no es un servicio: cada gate es un proceso que ya tiene abierto su
-binario, y el reemplazo es un rename. No para ni recrea cajas.
+`agent-box-actualizar.timer` looks every 15 minutes for the latest version published in the repo named in
+`/etc/agent-box/actualizar.conf` and leaves `boxd`, `boxctl`, its modules and the updater itself at that
+version. It ships off; turn it on with `install.sh --node <node> --aplicar --auto-actualizar`, or with
+`sudo systemctl enable --now agent-box-actualizar.timer`.
 
-Antes de instalar verifica la firma, compara el sha256 del paquete y corre la version nueva contra una copia del estado
-del nodo: tiene que ver las mismas cajas que la instalada. Despues la vuelve a probar en su lugar.
-Si algo falla, repone la anterior, lo anota en `/var/log/agent-box.jsonl` y no reintenta esa version.
+**It cuts nothing.** `boxd` is not a service: each gate is a process that already has its binary open, and the
+replacement is a rename. It does not stop or recreate boxes.
+
+Before installing it verifies the signature, compares the package's sha256 and runs the new version against a
+copy of the node's state: it must see the same boxes as the installed one. Afterwards it tests it again in
+place. If anything fails, it restores the previous one, records it in `/var/log/agent-box.jsonl` and does not
+retry that version.
 
 ```
-sudo agent-box-actualizar             # que hay instalado y que hay publicado; no cambia nada
-sudo agent-box-actualizar --volver    # repone la anterior y descarta la actual en este nodo
+sudo agent-box-actualizar             # what is installed and what is published; changes nothing
+sudo agent-box-actualizar --volver    # restores the previous one and discards the current one on this node
 sudo systemctl disable --now agent-box-actualizar.timer
 ```
 
-**Que no toca**: `box.env`, `boxd.conf`, los harness, las herramientas, `orca-agent-shell`, la
-allowlist, el firewall, la imagen, las unidades systemd y las cajas de modelo viejo (`boxd migrar`).
-Si una version necesita algo de eso, sus notas lo dicen y va con `install.sh`.
+**What it does not touch**: `box.env`, `boxd.conf`, the harnesses, the tools, `orca-agent-shell`, the
+allowlist, the firewall, the image, the systemd units and old-model boxes (`boxd migrate`). If a version needs
+any of that, its notes say so and it goes through `install.sh`.
 
-**En quien confia**: en las llaves de `/etc/agent-box/firmantes`, no en la cuenta de GitHub. Se firma
-el `manifest.json`, que trae la version y el sha256 de cada paquete. Una version sin firma, o firmada
-con otra llave, no se instala, y sin ese archivo no se instala ninguna. Quien tome la cuenta puede
-frenar las versiones nuevas, o dejar a un nodo atrasado en una vieja que vos firmaste; para meter algo suyo necesita que lo apruebes al firmar. Si mantenes tu propio fork, usa tu llave.
+**Who it trusts**: the keys in `/etc/agent-box/firmantes` (signers), not the GitHub account. What is signed is
+`manifest.json`, which carries the version and the sha256 of each package. A version without a signature, or
+signed with another key, is not installed, and without that file none is installed. Whoever takes over the
+account can stop new versions, or leave a node stuck on an old one you signed; to slip something of their own in
+they need you to approve it when signing. If you maintain your own fork, use your key.
 
-La llave se crea una vez, **con clave** y en la maquina de quien publica (nunca en GitHub ni en un
-nodo):
+The key is created once, **with a passphrase** and on the publisher's machine (never on GitHub or on a node):
 
 ```
 ssh-keygen -t ed25519 -C agent-box-release -f ~/.ssh/agent-box-release
 ```
 
-y su parte publica se pone en cada nodo:
+and its public part is put on each node:
 
 ```
 echo "agent-box-release namespaces=\"agent-box-release\" $(cat ~/.ssh/agent-box-release.pub)" |
   ssh nodo-a 'sudo tee /etc/agent-box/firmantes'
 ```
 
-Para cambiarla, se agrega la nueva en otra linea, se publica con ella y se borra la vieja. El
-actualizador de `v0.2.0` y anteriores no mira la firma: la exige desde la version siguiente.
+To change it, add the new one on another line, publish with it and delete the old one. The updater of `v0.2.0`
+and earlier does not check the signature: it requires it from the next version on.
 
-**Antes de publicar la primera version firmada, pone `firmantes` en todos los nodos.** La instalan
-igual, pero el que no lo tenga queda en esa version, con un error cada 15 minutos en
-`/var/log/agent-box.jsonl`, hasta que lo pongas. Despues confirma que quedo el actualizador nuevo:
-`grep -c verificar_firma /usr/local/bin/agent-box-actualizar`. Da 0 si la instalacion fallo y
-`v0.2.0` repuso el suyo.
+**Before publishing the first signed version, put `firmantes` on all nodes.** They install it anyway, but one
+that does not have it stays on that version, with an error every 15 minutes in `/var/log/agent-box.jsonl`,
+until you add it. Then confirm the new updater is in place:
+`grep -c verificar_firma /usr/local/bin/agent-box-actualizar`. It gives 0 if the installation failed and
+`v0.2.0` restored its own.
 
-**Publicar una version**:
+**Publishing a version**:
 
-1. Un tag `vX.Y.Z` sobre `main`. El workflow `release` corre los tests; no publica nada.
-2. `ops/publicar.sh vX.Y.Z`, en la maquina que tiene la llave. Muestra los commits y archivos que
-   entran desde la ultima version firmada, pide confirmacion, compila desde el tag, firma y publica.
-   La primera vez no hay una firmada: lleva el commit desde el que revisar, `ops/publicar.sh vX.Y.Z <commit>`.
+1. A `vX.Y.Z` tag on `main`. The `release` workflow runs the tests; it publishes nothing.
+2. `ops/publicar.sh vX.Y.Z`, on the machine that has the key. It shows the commits and files coming in since the
+   last signed version, asks for confirmation, builds from the tag, signs and publishes. The first time there is
+   no signed one: it takes the commit to review from, `ops/publicar.sh vX.Y.Z <commit>`.
 
-Un merge a `main`, o un tag sin el paso 2, no llega a los nodos. Antes de confirmar, mira los commits
-de la lista: la firma dice que los aprobaste.
+A merge to `main`, or a tag without step 2, does not reach the nodes. Before confirming, look at the commits in
+the list: the signature says you approved them.
 
-## Que deja instalado y donde
+## What gets installed and where
 
-| Que | Donde |
+| What | Where |
 |---|---|
-| Limites del nodo (no se pisa si existe) | `/etc/agent-box/box.env` |
-| CLI y shell de agentes | `/usr/local/bin/boxctl` y sus módulos (`disco.py`, `shipeo.py`), `orca-agent-shell`, `orca-secret-set` |
-| Actualizador y de donde toma las versiones | `/usr/local/bin/agent-box-actualizar`, `/etc/agent-box/actualizar.conf`; versiones anteriores en `/var/lib/agent-box/actualizar` |
-| Llaves que pueden firmar una version (se pone a mano) | `/etc/agent-box/firmantes` |
-| Firewall de egress y su allowlist | `/usr/local/sbin/agent-box-egress`, `/etc/agent-box/egress-allowlist.txt` |
-| Unidades systemd | `/etc/systemd/system/agent-box-*.service` y `.timer` |
-| Bitacora de operaciones (JSON, una por linea) | `/var/log/agent-box.jsonl` |
-| Red docker de la caja (subred y bridge fijos) | `RED`, `RED_SUBNET`, `RED_BRIDGE` de `box.env` |
-| `~/.orca` persistente de la caja | `ORCA_STATE` (dueño `agent`, modo 700) |
-| `~/.claude` persistente (si `CLAUDE_STATE` esta definido) | `CLAUDE_STATE` |
-| Archivos para adentro de la caja | `$WORKSPACE/.agent-box/caja` |
-| Backups de lo reemplazado | `/root/backups-agent-box/<fecha-hora>/` |
+| Node limits (not overwritten if present) | `/etc/agent-box/box.env` |
+| CLI and agent shell | `/usr/local/bin/boxctl` and its modules (`disco.py`, `shipeo.py`), `orca-agent-shell`, `orca-secret-set` |
+| Updater and where it takes versions from | `/usr/local/bin/agent-box-actualizar`, `/etc/agent-box/actualizar.conf`; previous versions in `/var/lib/agent-box/actualizar` |
+| Keys that may sign a version (added by hand) | `/etc/agent-box/firmantes` |
+| Egress firewall and its allowlist | `/usr/local/sbin/agent-box-egress`, `/etc/agent-box/egress-allowlist.txt` |
+| Systemd units | `/etc/systemd/system/agent-box-*.service` and `.timer` |
+| Operations audit log (JSON, one per line) | `/var/log/agent-box.jsonl` |
+| Box docker network (fixed subnet and bridge) | `RED`, `RED_SUBNET`, `RED_BRIDGE` from `box.env` |
+| The box's persistent `~/.orca` | `ORCA_STATE` (owner `agent`, mode 700) |
+| Persistent `~/.claude` (if `CLAUDE_STATE` is set) | `CLAUDE_STATE` |
+| Files for inside the box | `$WORKSPACE/.agent-box/caja` |
+| Backups of what was replaced | `/root/backups-agent-box/<date-time>/` |
 
-Timers habilitados: `agent-box-mantenimiento` (04:00, limpieza de imagenes y cache),
-`agent-box-egress-refresh` (re-resuelve la allowlist), `agent-box-gc` (procesos, cada 10 min),
-`agent-box-gc-disco` (04:30), `agent-box-vigia` (memoria, cada 30 s) y `agent-box-enfriar`
-(cada 5 min: `boxd enfriar --aplicar` para las cajas de WI sin actividad real hace
-`enfriar-min` minutos; el worktree queda y cualquier verbo de boxd la vuelve a arrancar).
+Enabled timers: `agent-box-mantenimiento` (04:00, image and cache cleanup), `agent-box-egress-refresh`
+(re-resolves the allowlist), `agent-box-gc` (processes, every 10 min), `agent-box-gc-disco` (04:30),
+`agent-box-vigia` (memory watchdog, every 30 s) and `agent-box-enfriar` (every 5 min: `boxd cool --apply` stops
+the WI boxes without real activity for `cool-min` minutes; the worktree stays and any boxd verb starts it
+again).
 
-`install.sh` **no** aplica el firewall, no toca secretos, no buildea la imagen, no toca la red
-del host ni `INPUT`/`OUTPUT` de iptables, y no toca otras aplicaciones del host.
+`install.sh` does **not** apply the firewall, does not touch secrets, does not build the image, does not touch
+the host network or iptables `INPUT`/`OUTPUT`, and does not touch other applications on the host.
 
-## GC y vigia
+## GC and watchdog
 
-Los timers del GC arrancan en **dry-run**: con `GC_APLICAR=` vacio en `box.env` solo leen `ps`
-y escriben en la bitacora. `boxctl gc` cubre procesos huerfanos sin padre `claude`, suites que
-pasan `SUITE_MAX_MIN` o `SUITE_MAX_GB`, `/tmp`, dependencias y compilados de worktrees
-quietos (ver "Adelgazar" en `contrato.md`) y worktrees `seguro`. El vigia (`gc --alcance memoria`) alerta al `MEM_ALERTA_PCT` y corta la suite mas
-grande al `MEM_CORTE_PCT`, porque bajo gVisor el OOM del cgroup mata la caja entera.
+The GC timers start in **dry run**: with `GC_APLICAR=` empty in `box.env` they only read `ps` and write to the
+audit log. `boxctl gc` covers orphan processes without a `claude` parent, suites that exceed `SUITE_MAX_MIN` or
+`SUITE_MAX_GB`, `/tmp`, dependencies and build output of idle worktrees (see "Slimming" in `contract.md`) and
+`seguro` (safe) worktrees. The watchdog (`gc --scope memoria`) alerts at `MEM_ALERTA_PCT` and cuts the largest
+suite at `MEM_CORTE_PCT`, because under gVisor the cgroup OOM kills the whole box.
 
-Para activarlo: leer la bitacora (`sudo boxctl logs -n 200`, entradas `gc-plan`) y, si lo que
-mataria es correcto, poner `GC_APLICAR=--aplicar` en `/etc/agent-box/box.env`. Para volver a
-dry-run, dejarlo vacio.
+To enable it: read the audit log (`sudo boxctl logs -n 200`, `gc-plan` entries) and, if what it would kill is
+correct, set `GC_APLICAR=--aplicar` in `/etc/agent-box/box.env`. To go back to dry run, leave it empty.
 
-`boxctl salvar --aplicar` guarda un snapshot de cada worktree sucio en `refs/wip/<rama>/<ts>` y
-lo empuja sin force; `caja-reiniciar` lo corre siempre antes y frena si falla.
+`boxctl salvage --apply` saves a snapshot of each dirty worktree in `refs/wip/<branch>/<ts>` and pushes it
+without force; `box-restart` always runs it first and stops if it fails.
 
-## Verificar
+## Verifying
 
 ```
-sudo boxctl --json estado            # deriva == [] y capacidad del nodo
-sudo /tmp/agent-box/install.sh --node <nodo>     # modo informe: todo "igual", 0 cambios
+sudo boxctl --json status            # deriva == [] (no drift) and node capacity
+sudo /tmp/agent-box/install.sh --node <node>     # report mode: everything "igual" (same), 0 changes
 systemctl list-timers 'agent-box-*'
-sudo boxctl firewall estado
+sudo boxctl firewall status
 ```
 
-Desde la maquina del operador, con `nodos.json` configurado: `boxctl --json --nodo <nodo> estado`
-y `boxctl --json nodos`. Una suite lanzada con `gate-lock.sh test auto -- <comando>` adentro de la
-caja debe esperar turno segun la RAM libre. Con el firewall activo, adentro de la caja debe
-resolver y alcanzar `api.github.com` y no alcanzar un host fuera de la allowlist.
+From the operator's machine, with `nodos.json` configured: `boxctl --json --node <node> status` and
+`boxctl --json nodes`. A suite launched with `gate-lock.sh test auto -- <command>` inside the box must wait its
+turn according to free RAM. With the firewall active, inside the box `api.github.com` must resolve and be
+reachable, and a host outside the allowlist must not be.
 
-## Volver atras
+## Rolling back
 
-- **Binarios, scripts y unidades**: restaurar desde `/root/backups-agent-box/<fecha-hora>/`
-  (`sudo cp -a /root/backups-agent-box/<fecha-hora>/usr/local/bin/* /usr/local/bin/`, lo mismo
-  para `/etc/systemd/system`) y `sudo systemctl daemon-reload`.
+- **Binaries, scripts and units**: restore from `/root/backups-agent-box/<date-time>/`
+  (`sudo cp -a /root/backups-agent-box/<date-time>/usr/local/bin/* /usr/local/bin/`, the same for
+  `/etc/systemd/system`) and `sudo systemctl daemon-reload`.
 - **Timers**: `sudo systemctl disable --now agent-box-mantenimiento.timer
   agent-box-egress-refresh.timer agent-box-gc.timer agent-box-gc-disco.timer
   agent-box-vigia.timer agent-box-enfriar.timer`.
-- **Firewall**: `sudo boxctl firewall quitar` (o esperar el auto-rollback si no se confirmo) y
+- **Firewall**: `sudo boxctl firewall remove` (or wait for the auto-rollback if it was not confirmed) and
   `sudo rm /etc/agent-box/egress-habilitado`.
-- **Red de la caja**: `sudo docker network rm <RED>` (con la caja detenida).
-- **Config**: `box.env` nunca se pisa; si se edito, se restaura a mano.
-- **Caja**: `sudo boxctl caja-reiniciar` la recrea desde `box.env`; el workspace, `ORCA_STATE` y
-  `CLAUDE_STATE` sobreviven. Si falla solo el DNS bajo gVisor, probar `RED=bridge` en
-  `box.env` y recrear.
+- **Box network**: `sudo docker network rm <RED>` (with the box stopped).
+- **Config**: `box.env` is never overwritten; if it was edited, restore it by hand.
+- **Box**: `sudo boxctl box-restart` recreates it from `box.env`; the workspace, `ORCA_STATE` and
+  `CLAUDE_STATE` survive. If only DNS fails under gVisor, try `RED=bridge` in `box.env` and recreate.
