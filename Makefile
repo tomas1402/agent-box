@@ -4,7 +4,7 @@ PREFIX  ?= $(HOME)/.local
 # En macOS, Go 1.22 con el linker interno genera binarios sin LC_UUID que dyld rechaza.
 LINKMODE := $(if $(filter Darwin,$(shell uname -s)),-linkmode=external,)
 
-.PHONY: build test demo demo-etapas panel install clean ayuda
+.PHONY: build test demo demo-etapas demo-agente panel install clean ayuda
 
 ayuda: ## esta lista
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | sed -E 's/:.*## /\t/' | expand -t 14
@@ -21,6 +21,9 @@ demo: build ## una caja real en Docker: la crea, corre un gate adentro, sube y b
 
 demo-etapas: build ## sin Docker: como boxd deduce la etapa (codigo, tests, e2e, gates) y frena un segundo publicar
 	bash ops/demo-etapas.sh
+
+demo-agente: build ## un agente continuo simulado con Docker: turnos sin red, aprobacion, plazo y auditoria
+	bash ops/demo-agente.sh
 
 panel: build ## el tablero de cajas en http://127.0.0.1:4319
 	python3 boxctl/boxctl panel --servir

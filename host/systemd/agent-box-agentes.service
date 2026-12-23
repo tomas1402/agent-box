@@ -1,0 +1,7 @@
+[Unit]
+Description=Corre los turnos de los agentes continuos que tocan (boxd agente tic)
+
+[Service]
+Type=oneshot
+# Las opciones (estado-dir, runtime, aviso-cmd, agentes-paralelos) salen de /etc/agent-box/boxd.conf.
+ExecStart=/usr/local/bin/boxd --json --docker --aplicar agente tic
