@@ -131,7 +131,7 @@ type WI struct {
 	Sesiones    []Sesion `json:"sesiones,omitempty"`
 	Actualizado string   `json:"actualizado"`
 
-	// Lo que sigue es el contrato del latido para el plugin de avisos (docs/contrato.md).
+	// Lo que sigue es el contrato del latido para el plugin de avisos (docs/contract.md).
 	// Fallo: el último gate rojo, legible. Se borra cuando ese gate pasa.
 	Fallo *Fallo `json:"fallo,omitempty"`
 	// Enfriada: la caja se paró por inactividad; el worktree queda y cualquier verbo la

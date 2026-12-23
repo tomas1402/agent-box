@@ -26,7 +26,7 @@ const LineasFallo = 60
 const colaRunner = 16 * 1024
 
 // Fallo es el último gate rojo de la caja, legible sin entrar al nodo. Lo lee el plugin
-// de avisos en `boxd latido --json` (ver docs/contrato.md, "Contrato del latido").
+// de avisos en `boxd latido --json` (ver docs/contract.md).
 type Fallo struct {
 	Gate string `json:"gate"`
 	// Corrida: paso, publicar o preparar. Un rojo de paso puede ser buscado (rojo antes de

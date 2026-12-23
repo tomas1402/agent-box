@@ -42,11 +42,21 @@ while [ $# -gt 0 ]; do
   esac
 done
 [[ "$NODO" =~ ^[a-z0-9-]+$ ]] || { echo "missing --node <name> (only [a-z0-9-])" >&2; exit 2; }
+CONF="${BOX_ENV_FILE:-/etc/agent-box/box.env}"
+# A box.env from before the English names would leave the firewall and the GC without values. Stop before
+# touching anything: the node keeps running the version it has.
+if [ -f "$CONF" ]; then
+  viejas=$(grep -oE '^[[:space:]]*(export[[:space:]]+)?(NODO|RED|RED_SUBNET|RED_BRIDGE|LAN_BLOQUEADA|AGENTE_GB|RESERVA_GB|GC_HUERFANO_MIN|MEM_ALERTA_PCT|MEM_CORTE_PCT|GC_TMP_DIAS|GC_CACHE_DIAS|GC_DISCO_PCT|ALERTA_CMD|ALERTA_REPETIR_MIN|GC_APLICAR)=' "$CONF" | tr -d '= \t' | sed 's/^export//' | paste -sd' ' - || true)
+  if [ -n "$viejas" ]; then
+    echo "$CONF still uses old key names: $viejas" >&2
+    echo "Rename them as in config/box.env.nodo-a.example and run this again. Nothing was changed." >&2
+    exit 2
+  fi
+fi
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 
 TS=$(date +%Y%m%d-%H%M%S)
 BK=/root/backups-agent-box/$TS
-CONF=/etc/agent-box/box.env
 EJEMPLO="$REPO/config/box.env.$NODO.example"
 [ -f "$EJEMPLO" ] || { echo "$EJEMPLO does not exist (copy config/box.env.nodo-a.example under that name)" >&2; exit 2; }
 cambios=0; avisos=0
