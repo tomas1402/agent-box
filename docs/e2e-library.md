@@ -1,42 +1,43 @@
-# Libreria de e2e
+# E2e library
 
-Diseño de un catalogo de viajes e2e por repo, que el reloj ([reloj.md](reloj.md)) usa para
-decidir que pruebas tiene que correr un work item (WI) antes de poder salir como PR.
+Design of a catalog of e2e journeys (`viajes`) per repo, which the clock ([clock.md](clock.md)) uses to
+decide which tests a work item (WI) has to run before it can go out as a PR.
 
-**Estado de implementacion**
+File names, JSON keys, values and error codes keep their original Spanish names.
 
-| Parte | Estado |
+**Implementation status**
+
+| Part | Status |
 |---|---|
-| Formato de `e2e/catalogo.json` y de `e2e/propuestas/<wi>.json` | En el codigo (`boxd/internal/reloj/catalogo.go`) |
-| Matcheo de criterios contra el catalogo (`Matchear`) y fijado de viajes en el estado (`PinCatalogo`) | En el codigo y con tests, **no expuesto en el CLI**: `caja alta` no lee el catalogo ni los criterios del WI |
-| Ejecucion de propuestas y viajes fijados dentro de `publicar` | En el codigo (`aplicarViajes`) |
-| Runners permitidos, evidencia fresca y verde, reporte de Playwright y jest | En el codigo |
-| Modo `browse` (browser real del operador por MCP) | Diseño. No hay integracion con ninguna herramienta de browser |
-| `boxd viaje listar --wi <id>` y la opcion `--catalogo` | No implementado |
-| Indice generado `e2e-index.json` con todos los catalogos | No implementado |
+| Format of `e2e/catalogo.json` and `e2e/propuestas/<wi>.json` (catalog and proposals) | In the code (`boxd/internal/reloj/catalogo.go`) |
+| Matching criteria against the catalog (`Matchear`) and pinning journeys in the state (`PinCatalogo`) | In the code and tested, **not exposed in the CLI**: `box create` reads neither the catalog nor the WI's criteria |
+| Running proposals and pinned journeys inside `publish` | In the code (`aplicarViajes`) |
+| Allowed runners, fresh and green evidence, Playwright and jest report | In the code |
+| `browse` mode (the operator's real browser over MCP) | Design. No integration with any browser tool |
+| `boxd viaje listar --wi <id>` (list journeys) and the `--catalogo` option | Not implemented |
+| Generated `e2e-index.json` with all the catalogs | Not implemented |
 
-## Por que un catalogo
+## Why a catalog
 
-Una herramienta de browser con MCP (un servidor mas una extension del navegador, con las
-sesiones y logins del operador) permite que el agente navegue, pero no es un catalogo de
-pruebas: no elige viajes segun los criterios de aceptacion, no los versiona y no frena un
-`publicar`. Ademas, montar adentro de la caja el perfil de un navegador real es lo contrario
-del corte de credenciales del reloj: el agente heredaria cada sesion abierta. Una allowlist de
-sitios limita a donde navega la pestaña, no lo que el JavaScript de esa pagina llama despues.
+A browser tool with MCP (a server plus a browser extension, with the operator's sessions and logins) lets the
+agent browse, but it is not a test catalog: it does not pick journeys from the acceptance criteria, does not
+version them and does not block a `publish`. Also, mounting a real browser's profile inside the box is the
+opposite of the clock's credential cut: the agent would inherit every open session. A site allowlist limits
+where the tab navigates, not what that page's JavaScript calls afterwards.
 
-## Dos modos, un catalogo
+## Two modes, one catalog
 
-| Modo | Donde corre | Cuando | Que prueba `publicar` |
+| Mode | Where it runs | When | What `publish` checks |
 |---|---|---|---|
-| `headless` | Playwright (u otro runner permitido) en la caja, contra la app local, con fixtures | Siempre. Es el gate desatendido | Exit 0 y el artefacto reescrito en esa corrida |
-| `browse` | Browser real del operador; la caja solo habla MCP | El viaje necesita una sesion real | Diseño: video o HAR de esa corrida. Si el browser pide intervencion humana, el WI queda `esperando-persona`: ni verde ni rojo |
+| `headless` | Playwright (or another allowed runner) in the box, against the local app, with fixtures | Always. It is the unattended gate | Exit 0 and the artifact rewritten in that run |
+| `browse` | The operator's real browser; the box only speaks MCP | The journey needs a real session | Design: video or HAR of that run. If the browser asks for human intervention, the WI stays `esperando-persona` (waiting for a person): neither green nor red |
 
-En el codigo, `Matchear` fija solo los viajes `headless`; un criterio que solo cubre un viaje
-`browse` queda como `esperando`, y uno que nadie cubre queda como hueco.
+In the code, `Matchear` pins only `headless` journeys; a criterion only a `browse` journey covers is left as
+`esperando` (waiting), and one nobody covers is left as a gap.
 
-## Donde viven los archivos
+## Where the files live
 
-Uno por repo, commiteados:
+One per repo, committed:
 
 ```
 <repo>/e2e/catalogo.json
@@ -44,63 +45,59 @@ Uno por repo, commiteados:
 <repo>/e2e/evidencia/<viaje>/journey.json
 ```
 
-No hay un repo central ni una base donde se junten. Un WI se prueba contra el catalogo del repo
-en el que esta el worktree. Si el recorrido cruza dos apps, el viaje vive en el repo del WI y el
-comando pega a la otra app por URL.
+There is no central repo or database where they are gathered. A WI is tested against the catalog of the repo
+the worktree is in. If the path crosses two apps, the journey lives in the WI's repo and the command hits the
+other app by URL.
 
-## El archivo
+## The file
 
-`e2e/catalogo.json` tiene una lista `viajes`. Campos que lee el codigo: `id`, `ac` (ids de los
-criterios de aceptacion que demuestra), `modo` (`headless` o `browse`), `cmd` (lo que ejecuta
-`publicar`), `artefacto` (ruta, relativa al worktree, de la evidencia) y, en las propuestas,
-`reemplaza` (id del viaje que sustituye).
+`e2e/catalogo.json` has a `viajes` list. Fields the code reads: `id`, `ac` (ids of the acceptance criteria it
+demonstrates), `modo` (`headless` or `browse`), `cmd` (what `publish` runs), `artefacto` (path of the
+evidence, relative to the worktree) and, in proposals, `reemplaza` (replaces: id of the journey it substitutes).
 
 ```json
 {
   "viajes": [
     {
-      "id": "usuario-sin-permiso-no-edita",
+      "id": "user-without-permission-cannot-edit",
       "ac": ["AC1"],
       "modo": "headless",
-      "cmd": "npx playwright test e2e/usuario-sin-permiso-no-edita.spec.ts",
-      "artefacto": "e2e/evidencia/usuario-sin-permiso-no-edita/journey.json"
+      "cmd": "npx playwright test e2e/user-without-permission-cannot-edit.spec.ts",
+      "artefacto": "e2e/evidencia/user-without-permission-cannot-edit/journey.json"
     }
   ]
 }
 ```
 
-Un viaje de `npx playwright ...` deja su reporte JSON de Playwright en `artefacto` (el reloj
-agrega `--reporter=json`; el spec no se toca).
+An `npx playwright ...` journey leaves its Playwright JSON report in `artefacto` (the clock adds
+`--reporter=json`; the spec is not touched).
 
-## Que se fija y que se puede agregar
+## What gets pinned and what can be added
 
-Diseño de `caja alta` (la funcion existe, el CLI aun no la llama):
+Design of `box create` (the function exists, the CLI does not call it yet):
 
-- Criterio ya cubierto: el `cmd` de ese viaje se copia al estado del host como gate duro
-  (`viaje:<id>`). El agente puede editar el spec, pero `publicar` corre la copia: no puede
-  cambiarla por `exit 0`.
-- Criterio sin viaje: queda un hueco. `publicar` no sale verde hasta que una propuesta lo cubra
-  y haya corrido en esa misma pasada (`ac_sin_viaje`).
-- Viaje que el WI tiene que cambiar: el viejo se corre igual. La propuesta trae `reemplaza` con
-  el id. El viejo puede fallar solo si el nuevo paso y cubre los mismos criterios.
+- Criterion already covered: that journey's `cmd` is copied to the host state as a hard gate (`viaje:<id>`).
+  The agent can edit the spec, but `publish` runs the copy: it cannot be swapped for `exit 0`.
+- Criterion without a journey: a gap remains. `publish` does not go green until a proposal covers it and has
+  run in that same pass (`ac_sin_viaje`).
+- Journey the WI has to change: the old one still runs. The proposal carries `reemplaza` with the id. The old
+  one may fail only if the new one passed and covers the same criteria.
 
-Una propuesta (la escribe el agente en `e2e/propuestas/<wi>.json`) cuenta solo si se cumplen
-las cuatro, y el codigo ya lo verifica en `publicar`:
+A proposal (written by the agent in `e2e/propuestas/<wi>.json`) counts only if all four hold, and the code
+already checks this in `publish`:
 
-1. El `cmd` arranca con un runner permitido: `npx playwright`, `npx jest`, `npm run e2e`,
-   `npm run test:e2e` o `dotnet test`. Comandos con `exit 0` o `touch` se rechazan
-   (`viaje_cmd`).
-2. Corrio durante este `publicar` y dio cero (`propuesta_roja` si no).
-3. El artefacto se reescribio en esa corrida y esta verde: reporte de Playwright sin tests
-   fallidos, inestables ni salteados; reporte de jest sin fallidos, pendientes ni `todo`; o un
-   journey propio con todos los pasos en `ok: true`. Un `touch` no alcanza.
-4. Esta en el catalogo del worktree (`catalogo_sin_propuesta`): lo incorpora el PR, no un
-   proceso aparte. El diff del catalogo en el PR es el registro de que cambio.
+1. The `cmd` starts with an allowed runner: `npx playwright`, `npx jest`, `npm run e2e`, `npm run test:e2e`
+   or `dotnet test`. Commands with `exit 0` or `touch` are rejected (`viaje_cmd`).
+2. It ran during this `publish` and returned zero (`propuesta_roja` otherwise).
+3. The artifact was rewritten in that run and is green: a Playwright report without failed, flaky or skipped
+   tests; a jest report without failed, pending or `todo` ones; or an own journey file with every step
+   `ok: true`. A `touch` is not enough.
+4. It is in the worktree's catalog (`catalogo_sin_propuesta`): the PR brings it in, not a separate process.
+   The catalog diff in the PR is the record of what changed.
 
-## Modo browse: diseño pendiente
+## Browse mode: pending design
 
-Un viaje `browse` que se queda esperando intervencion humana no vence solo: `publicar`
-respondera `esperando-persona` y no abrira el PR. El codigo ya distingue ese resultado, pero no
-hay integracion con ninguna herramienta de browser. La caja seria cliente MCP de un servidor
-que corre donde estan los logins, con allowlist del origen de dev de esa app, y sin montar el
-perfil ni las cookies del navegador.
+A `browse` journey waiting for human intervention does not expire on its own: `publish` will answer
+`esperando-persona` and will not open the PR. The code already distinguishes that result, but there is no
+integration with any browser tool. The box would be an MCP client of a server running where the logins are,
+with an allowlist for that app's dev origin, and without mounting the browser's profile or cookies.
