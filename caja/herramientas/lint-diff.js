@@ -11,7 +11,7 @@ const git = (...a) => execFileSync('git', a, { encoding: 'utf8', maxBuffer: 64 *
 const archivos = git('diff', '--name-only', '--diff-filter=ACMR', base, '--', '*.ts')
   .split('\n').filter((f) => f && !/^(frontend|cli)\//.test(f));
 if (!archivos.length) {
-  console.log('lint: el diff no toca .ts de backend');
+  console.log('lint: the diff does not touch backend .ts files');
   process.exit(0);
 }
 
@@ -47,6 +47,6 @@ for (const r of JSON.parse(crudo)) {
     } else viejos++;
   }
 }
-if (fuera.length) console.log(`lint: ${[...new Set(fuera)].length} archivo(s) fuera del tsconfig de eslint, sin revisar: ${[...new Set(fuera)].join(', ')}`);
-console.log(`lint: ${propios} error(es) en lineas de esta rama; ${viejos} de deuda previa en archivos tocados (no frenan)`);
+if (fuera.length) console.log(`lint: ${[...new Set(fuera)].length} file(s) outside the eslint tsconfig, not checked: ${[...new Set(fuera)].join(', ')}`);
+console.log(`lint: errors in lines of this branch: ${propios}; pre-existing debt in touched files: ${viejos} (does not block)`);
 process.exit(propios ? 1 : 0);

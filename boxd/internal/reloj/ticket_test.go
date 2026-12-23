@@ -16,14 +16,14 @@ func TestNumeroTicketSaleDelAltaODelId(t *testing.T) {
 			t.Errorf("%q ticket %q: %q, quiero %q", c.id, c.ticket, g, c.quiero)
 		}
 	}
-	if ValidarTicket("12; rm") == nil || ValidarTicket("abc") == nil || ValidarTicket(SinTicket) != nil || ValidarTicket("12") != nil {
+	if ValidarTicket("12; rm") == nil || ValidarTicket("abc") == nil || ValidarTicket("none") != nil || ValidarTicket(SinTicket) == nil || ValidarTicket("12") != nil {
 		t.Fatal("ValidarTicket")
 	}
 }
 
 func TestSinTicketPublicaPRSinTocarElTracker(t *testing.T) {
 	st, _ := preparar(t, cfgBueno)
-	if err := FijarTicket(st, "123", SinTicket); err != nil {
+	if err := FijarTicket(st, "123", "none"); err != nil {
 		t.Fatal(err)
 	}
 	reg := &Registro{}
@@ -34,7 +34,7 @@ func TestSinTicketPublicaPRSinTocarElTracker(t *testing.T) {
 	if n := llamadasCon(reg, "--work-items") + llamadasCon(reg, "az boards") + llamadasCon(reg, "/wit/"); n != 0 {
 		t.Fatalf("no tiene que tocar el work item: %v", reg.Llamadas)
 	}
-	if llamadasCon(reg, "Gates corridos por el reloj") != 1 {
+	if llamadasCon(reg, "Gates run by the clock") != 1 {
 		t.Fatalf("sin work item el resultado de los gates va en el PR: %v", reg.Llamadas)
 	}
 	if _, err := Comentar(ctxFondo(), st, "123", inf, Opciones{Salida: reg}); err == nil {

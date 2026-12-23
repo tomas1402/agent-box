@@ -157,7 +157,7 @@ func TestImportarDejaElCommitEnElRepoDeBoxdYElPushSaleDeAhi(t *testing.T) {
 	os.WriteFile(filepath.Join(wt, ".git", "config"), []byte("[basura\n"), 0o644)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	sal := SalidaAz{PushComo: "actual"}
+	sal := SalidaAz{PushComo: "current"}
 	if err := sal.Empujar(ctx, Empuje{Repo: repo, URL: urlRemotoPrueba, Tracker: w.Tracker, SHA: sha, Rama: "feature/123", Worktree: wt}); err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +583,7 @@ func TestElRemotoSaleDelHarnessYNuncaDelClon(t *testing.T) {
 	for _, url := range []string{suyo, "file://" + suyo, "ssh://git@dev.azure.com/acme/Demo/_git/repo-demo", "http://dev.azure.com/acme/Demo/_git/repo-demo",
 		"https://evil.example/acme/Demo/_git/repo-demo", "https://dev.azure.com/acme/Demo/_git/otro-repo", "https://u:clave@dev.azure.com/acme/Demo/_git/repo-demo",
 		"https://dev.azure.com/acme/Demo/repo-demo", "ext::sh -c x", "--receive-pack=x", ""} {
-		err := SalidaAz{PushComo: "actual"}.Empujar(ctx, Empuje{Repo: st.Repo("123"), URL: url, Tracker: tracker, SHA: sha, Rama: "feature/123", Worktree: wt})
+		err := SalidaAz{PushComo: "current"}.Empujar(ctx, Empuje{Repo: st.Repo("123"), URL: url, Tracker: tracker, SHA: sha, Rama: "feature/123", Worktree: wt})
 		if err == nil {
 			t.Fatalf("%q: el push tenía que negarse", url)
 		}

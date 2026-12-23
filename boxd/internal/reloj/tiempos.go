@@ -169,7 +169,7 @@ func faseTerminada(f Fase) bool { return f == Listo || f == Cerrado }
 func medirUno(w WI) crudo {
 	repo := w.Tracker.Repo
 	if repo == "" {
-		repo = "(sin repo)"
+		repo = "(no repo)"
 	}
 	tramos := unir(append(deSesiones(w.Sesiones), deEventos(w.Eventos)...))
 	return crudo{

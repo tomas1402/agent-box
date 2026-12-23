@@ -6,8 +6,8 @@
 #   gate-lock.sh test auto -- npx jest --maxWorkers=2
 #
 # Slots (se recalculan en cada vuelta de la espera):
-#   techo   = min(tope, clamp(floor((MEM - agentes*AGENTE_GB - RESERVA_GB) / SUITE_GB), SUITES_MIN, SUITES_MAX))
-#   por RAM = ocupados + floor((MemAvailable - RESERVA_GB) / SUITE_GB)      (RAM libre REAL, no una constante)
+#   techo   = min(tope, clamp(floor((MEM - agentes*AGENT_GB - RESERVE_GB) / SUITE_GB), SUITES_MIN, SUITES_MAX))
+#   por RAM = ocupados + floor((MemAvailable - RESERVE_GB) / SUITE_GB)      (RAM libre REAL, no una constante)
 #   slots   = clamp(por RAM, 1, techo)          -> la primera suite siempre entra (sin inanicion)
 # MEM y MemAvailable salen de `free -m` (bajo gVisor = la caja); agentes = procesos claude/codex
 # (pgrep por nombre exacto: gate-lock es bash, no se cuenta a si mismo). Limites: /etc/agent-box/limites.env,
@@ -18,18 +18,18 @@
 # el kernel suelta solo si el proceso muere (sin slots huerfanos). Sin flock (macOS) cae a mkdir +
 # pid con recuperacion por rename atomico.
 # El comando corre con oom_score_adj=1000 (choom, si existe): si algo tiene que morir, que sea la suite.
-# Bajo gVisor el efecto no esta confirmado; el corte real lo hace `boxctl gc --alcance memoria`.
+# Bajo gVisor el efecto no esta confirmado; el corte real lo hace `boxctl gc --scope memory`.
 #
 # Exit: el del comando; 75 si vence GATE_LOCK_TIMEOUT (default 1800 s); 2 si el tope es invalido.
 set -uo pipefail
 
-GRUPO="${1:?grupo}"; TOPE="${2:?tope o auto}"; shift 2; [ "${1:-}" = "--" ] && shift
-[ "$#" -gt 0 ] || { echo "gate-lock: falta el comando" >&2; exit 2; }
-case "$TOPE" in auto) ;; ''|*[!0-9]*) echo "gate-lock: tope invalido: $TOPE (numero o auto)" >&2; exit 2 ;; esac
+GRUPO="${1:?group}"; TOPE="${2:?cap or auto}"; shift 2; [ "${1:-}" = "--" ] && shift
+[ "$#" -gt 0 ] || { echo "gate-lock: missing command" >&2; exit 2; }
+case "$TOPE" in auto) ;; ''|*[!0-9]*) echo "gate-lock: invalid cap: $TOPE (a number or auto)" >&2; exit 2 ;; esac
 BASE="/tmp/harness-gate-lock/$GRUPO"; mkdir -p "$BASE" 2>/dev/null; chmod 1777 "$BASE" 2>/dev/null || true
 TIMEOUT="${GATE_LOCK_TIMEOUT:-1800}"; t0=$(date +%s)
 
-AGENTE_GB=0.6; SUITE_GB=4; RESERVA_GB=1; SUITES_MIN=1; SUITES_MAX=3
+AGENT_GB=0.6; SUITE_GB=4; RESERVE_GB=1; SUITES_MIN=1; SUITES_MAX=3
 LIMITES=/etc/agent-box/limites.env
 # shellcheck disable=SC1090
 [ -r "$LIMITES" ] && . "$LIMITES"
@@ -42,7 +42,7 @@ medir() {
   if ! command -v free >/dev/null 2>&1; then echo "$SUITES_MAX -1 0"; return; fi
   read -r mem_mb disp_mb < <(free -m | awk '/^Mem:/{print $2, $7}')
   agentes=$(pgrep -c -x 'claude|codex' 2>/dev/null || true); agentes=${agentes:-0}
-  num=$(( mem_mb * 10 / 1024 - agentes * $(decimas "$AGENTE_GB") - $(decimas "$RESERVA_GB") ))
+  num=$(( mem_mb * 10 / 1024 - agentes * $(decimas "$AGENT_GB") - $(decimas "$RESERVE_GB") ))
   if [ "$num" -lt 0 ]; then s=0; else s=$(( num / $(decimas "$SUITE_GB") )); fi
   [ "$s" -lt "$SUITES_MIN" ] && s=$SUITES_MIN
   [ "$s" -gt "$SUITES_MAX" ] && s=$SUITES_MAX
@@ -50,8 +50,8 @@ medir() {
   echo "$s $(( ${disp_mb:-0} * 10 / 1024 )) $pct"
 }
 
-# GATE_LOCK_SIN_FLOCK=1 fuerza el modo sin flock aunque exista (para probar los dos modos en Linux).
-TIENE_FLOCK=0; [ -z "${GATE_LOCK_SIN_FLOCK:-}" ] && command -v flock >/dev/null 2>&1 && TIENE_FLOCK=1
+# GATE_LOCK_NO_FLOCK=1 fuerza el modo sin flock aunque exista (para probar los dos modos en Linux).
+TIENE_FLOCK=0; [ -z "${GATE_LOCK_NO_FLOCK:-}" ] && command -v flock >/dev/null 2>&1 && TIENE_FLOCK=1
 alive() { kill -0 "$1" 2>/dev/null; }
 
 ocupado() {  # ocupado <i>: exit 0 si el slot i esta tomado
@@ -73,8 +73,8 @@ slots() {
   if [ "$disp" -lt 0 ]; then echo "$techo 0 0"; return; fi     # sin free (Mac): solo techo
   for i in $(seq 1 "$techo"); do ocupado "$i" && ocupados=$((ocupados+1)); done
   # Al aviso, las que ya corren siguen. Ninguna suite nueva toma slot, ni la primera.
-  if [ "${pct:-0}" -ge "${MEM_ALERTA_PCT:-80}" ]; then echo "$ocupados 1 $pct"; return; fi
-  libres=$(( (disp - $(decimas "$RESERVA_GB")) / $(decimas "$SUITE_GB") )); [ "$libres" -lt 0 ] && libres=0
+  if [ "${pct:-0}" -ge "${MEM_ALERT_PCT:-80}" ]; then echo "$ocupados 1 $pct"; return; fi
+  libres=$(( (disp - $(decimas "$RESERVE_GB")) / $(decimas "$SUITE_GB") )); [ "$libres" -lt 0 ] && libres=0
   s=$(( ocupados + libres )); [ "$s" -lt 1 ] && s=1; [ "$s" -gt "$techo" ] && s=$techo
   echo "$s 0 ${pct:-0}"
 }
@@ -113,13 +113,13 @@ while :; do
   [ -n "$mine" ] && break
   if [ $(( $(date +%s) - t0 )) -ge "$TIMEOUT" ]; then
     if [ "$ALERTA" = 1 ]; then
-      echo "gate-lock: caja al ${PCT}% (aviso ${MEM_ALERTA_PCT:-80}%); ninguna suite nueva entra" >&2
+      echo "gate-lock: box at ${PCT}% (alert ${MEM_ALERT_PCT:-80}%); no new suite gets in" >&2
     fi
-    echo "gate-lock: timeout esperando slot de '$GRUPO' ($S slots por RAM)" >&2; exit 75
+    echo "gate-lock: timed out waiting for a '$GRUPO' slot ($S slots by RAM)" >&2; exit 75
   fi
   sleep "${GATE_LOCK_POLL:-5}"
 done
-echo "gate-lock: slot-$mine/$S de $GRUPO tomado (espera $(( $(date +%s) - t0 )) s)" >&2
+echo "gate-lock: slot-$mine/$S of $GRUPO taken (waited $(( $(date +%s) - t0 )) s)" >&2
 if [ "$TIENE_FLOCK" = 0 ]; then trap 'rm -r -f -- "$BASE/slot-$mine"' EXIT INT TERM; fi
 correr "$@"; rc=$?
 exit $rc

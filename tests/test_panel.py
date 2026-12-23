@@ -83,7 +83,7 @@ class Proyeccion(unittest.TestCase):
         finally:
             httpd.shutdown()
             hilo.join(timeout=2)
-        self.assertIn(b"Cajas", html)
+        self.assertIn(b"Boxes", html)
         self.assertEqual(api["sesiones"][0]["repo"], "frontends")
 
 
@@ -171,16 +171,16 @@ class PrsPorAprobar(unittest.TestCase):
         falta = bx.BoxError("dependencia_faltante", "no esta instalado: az")
         with mock.patch.object(bx, "sh", side_effect=falta):
             f = bx.leer_prs_repo(("azure", ORG, "P", "r"))
-        self.assertEqual((f["ok"], f["error"], f["prs"]), (False, "no esta instalado az", []))
+        self.assertEqual((f["ok"], f["error"], f["prs"]), (False, "az is not installed", []))
         with mock.patch.object(bx, "sh", return_value=cp(rc=1, err="ERROR: Please run 'az login' to setup account.")):
             f = bx.leer_prs_repo(("azure", ORG, "P", "r"))
         self.assertFalse(f["ok"])
-        self.assertEqual(f["error"], "sin sesion (az login)")
+        self.assertEqual(f["error"], "not signed in (az login)")
         with mock.patch.object(bx, "sh", return_value=cp(rc=1, err="boom token=abc123secret")):
             f = bx.leer_prs_repo(("github", "", "", "o/r"))
         self.assertNotIn("abc123secret", f["error"])
         with mock.patch.object(bx, "sh", return_value=cp(out="no es json")):
-            self.assertEqual(bx.leer_prs_repo(("github", "", "", "o/r"))["error"], "respuesta ilegible")
+            self.assertEqual(bx.leer_prs_repo(("github", "", "", "o/r"))["error"], "unreadable response")
 
     def test_asocia_caja_y_pr_por_rama(self):
         trk = {"provider": "azure", "repo": "repo-x", "orgUrl": ORG, "project": "P"}
@@ -234,14 +234,14 @@ class SugerenciasDeNodos(unittest.TestCase):
         cajas = [{"id": "12399", "nodo": "nodo-a", "cola": {"posicion": 2, "motivo": "memoria: pide 4,9 GB"}},
                  {"id": "12400", "nodo": "nodo-a"}]
         av = bx.sugerencias_de_nodos(nodos, cajas)
-        self.assertEqual(av, ["box-12399 en cola en nodo-a (posicion 2); nodo-b tiene 7,9 GB libres: "
-                              "el trabajo nuevo puede ir ahi (worker alta --nodo nodo-b)"])
+        self.assertEqual(av, ["box-12399 queued on nodo-a (position 2); nodo-b has 7.9 GB free: "
+                              "new work can go there (worker create --node nodo-b)"])
 
     def test_sin_otro_nodo_mejor_solo_dice_la_cola(self):
         nodos = [{"nombre": "nodo-a", "alcanzable": True, "capacidad": {"libresMb": 900}},
                  {"nombre": "nodo-b", "alcanzable": True, "capacidad": {"libresMb": 1200}}]
         av = bx.sugerencias_de_nodos(nodos, [{"id": "1", "nodo": "nodo-a", "cola": {"posicion": 1, "motivo": "cpu"}}])
-        self.assertEqual(av, ["box-1 en cola en nodo-a (posicion 1): cpu"])
+        self.assertEqual(av, ["box-1 queued on nodo-a (position 1): cpu"])
 
     def test_nodos_viejos_sin_capacidad_no_rompen(self):
         self.assertEqual(bx.sugerencias_de_nodos([{"nombre": "nodo-b", "alcanzable": True}], []), [])

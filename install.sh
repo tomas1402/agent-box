@@ -1,79 +1,103 @@
 #!/usr/bin/env bash
-# Instalador idempotente de un nodo de la box de agentes. Corre EN el nodo, como root.
+# Idempotent installer for an agent box node. Runs ON the node, as root.
 #
-#   sudo ./install.sh --node <nombre>                  (= --check) solo informa, no escribe nada
-#   sudo ./install.sh --node <nombre> --aplicar        instala/actualiza lo que difiere, con backup
-#   sudo ./install.sh --node <nombre> --aplicar --recrear-caja   ademas recrea la caja (solo sin agentes)
+#   sudo ./install.sh --node <name>                  (= --check) only reports, writes nothing
+#   sudo ./install.sh --node <name> --apply          installs/updates what differs, with backup
+#   sudo ./install.sh --node <name> --apply --recreate-box   also recreates the box (only with no agents)
 #
-# <nombre> es cualquier nombre valido ([a-z0-9-]+) con un config/box.env.<nombre>.example en el repo
-# (ejemplos incluidos: nodo-a, nodo-b).
+# <name> is any valid name ([a-z0-9-]+) with a config/box.env.<name>.example in the repo
+# (included examples: nodo-a, nodo-b).
 #
-# Copiar el repo al nodo desde la Mac (sin git en el nodo):
+# Copy the repo to the node from the Mac (no git on the node):
 #   rsync -a --delete ./ nodo-a-admin:/tmp/agent-box/ && ssh nodo-a-admin sudo /tmp/agent-box/install.sh --node nodo-a
 #
-# Que hace con --aplicar (cada paso se saltea si ya esta igual):
-#   1. /etc/agent-box/box.env: lo crea desde config/box.env.<nodo>.example si NO existe. Si existe,
-#      nunca lo pisa (es del operador): muestra el diff contra el ejemplo.
-#   2. Binarios y scripts (boxctl, orca-agent-shell, orca-secret-set, agent-box-egress, unidades
-#      systemd, allowlist): backup del anterior en /root/backups-agent-box/<ts>/ y reemplazo.
-#   3. Red docker RED con subred y nombre de bridge fijos (para el firewall).
-#   4. ORCA_STATE (~/.orca persistente de la caja), dueño agent.
-#   5. Archivos para adentro de la caja en $WORKSPACE/.agent-box/caja (gate-lock y los hooks);
-#      se activan con caja/instalar-en-caja.sh, paso aparte (ver docs/despliegue.md).
-#   6. Timers: agent-box-mantenimiento (04:00) y agent-box-egress-refresh, GC y vigia.
-#   7. --auto-actualizar: prende el timer que instala solo cada version nueva de boxd y boxctl
-#      (apagado por defecto; ver "Actualizacion automatica" en docs/despliegue.md).
-#   8. --recrear-caja: boxctl caja-reiniciar (rechaza con agentes vivos: exit 6).
-# NO hace: aplicar el firewall (paso propio con auto-rollback), tocar secretos, buildear la imagen,
-# tocar red del host, INPUT/OUTPUT de iptables, ni otras aplicaciones del host.
+# What --apply does (each step is skipped if already the same):
+#   1. /etc/agent-box/box.env: creates it from config/box.env.<node>.example if it does NOT exist. If it
+#      exists, it is never overwritten (it belongs to the operator): shows the diff against the example.
+#   2. Binaries and scripts (boxctl, orca-agent-shell, orca-secret-set, agent-box-egress, systemd
+#      units, allowlist): backup of the previous one in /root/backups-agent-box/<ts>/ and replacement.
+#   3. Docker network NETWORK with a fixed subnet and bridge name (for the firewall).
+#   4. ORCA_STATE (persistent ~/.orca of the box), owned by agent.
+#   5. Files for the inside of the box in $WORKSPACE/.agent-box/caja (gate-lock and the hooks);
+#      activated with caja/instalar-en-caja.sh, a separate step (see docs/deployment.md).
+#   6. Timers: agent-box-mantenimiento (04:00) and agent-box-egress-refresh, GC and watchdog.
+#   7. --auto-update: enables the timer that installs every new boxd and boxctl version on its own
+#      (off by default; see docs/deployment.md).
+#   8. --recreate-box: boxctl box-restart (refuses with live agents: exit 6).
+# It does NOT: apply the firewall (its own step with auto-rollback), touch secrets, build the image,
+# touch host networking, iptables INPUT/OUTPUT, or other host applications.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NODO=""; MODO=check; RECREAR=0; AUTO=0
 while [ $# -gt 0 ]; do
   case "$1" in
-    --node) NODO="${2:?nombre del nodo}"; shift 2 ;;
+    --node) NODO="${2:?node name}"; shift 2 ;;
     --check|--dry-run) MODO=check; shift ;;
-    --aplicar) MODO=aplicar; shift ;;
-    --recrear-caja) RECREAR=1; shift ;;
-    --auto-actualizar) AUTO=1; shift ;;
+    --apply) MODO=apply; shift ;;
+    --recreate-box) RECREAR=1; shift ;;
+    --auto-update) AUTO=1; shift ;;
     -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
-    *) echo "argumento desconocido: $1" >&2; exit 2 ;;
+    *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-[[ "$NODO" =~ ^[a-z0-9-]+$ ]] || { echo "falta --node <nombre> (solo [a-z0-9-])" >&2; exit 2; }
-[ "$(id -u)" = 0 ] || { echo "correr con sudo" >&2; exit 1; }
+[[ "$NODO" =~ ^[a-z0-9-]+$ ]] || { echo "missing --node <name> (only [a-z0-9-])" >&2; exit 2; }
+CONF="${BOX_ENV_FILE:-/etc/agent-box/box.env}"
+# A box.env from before the English names would leave the firewall and the GC without values. Stop before
+# touching anything: the node keeps running the version it has.
+if [ -f "$CONF" ]; then
+  viejas=$(grep -oE '^[[:space:]]*(export[[:space:]]+)?(NODO|RED|RED_SUBNET|RED_BRIDGE|LAN_BLOQUEADA|AGENTE_GB|RESERVA_GB|GC_HUERFANO_MIN|MEM_ALERTA_PCT|MEM_CORTE_PCT|GC_TMP_DIAS|GC_CACHE_DIAS|GC_DISCO_PCT|ALERTA_CMD|ALERTA_REPETIR_MIN|GC_APLICAR)=' "$CONF" | tr -d '= \t' | sed 's/^export//' | paste -sd' ' - || true)
+  if [ -n "$viejas" ]; then
+    echo "$CONF still uses old key names: $viejas" >&2
+    echo "Rename them as in config/box.env.nodo-a.example and run this again. Nothing was changed." >&2
+    exit 2
+  fi
+  gc=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?GC_APPLY=//p' "$CONF" | tail -1 | tr -d "\"' \t")
+  if [ -n "$gc" ] && [ "$gc" != --apply ]; then
+    echo "$CONF: GC_APPLY must be empty or --apply, not $gc: the watchdog would fail on every run. Nothing was changed." >&2
+    exit 2
+  fi
+fi
+BOXD_CONF="${BOXD_CONF_FILE:-/etc/agent-box/boxd.conf}"
+if [ -f "$BOXD_CONF" ]; then
+  viejas=$(grep -oE '^[[:space:]]*(aplicar|caja-cpus|caja-pids|cola-max-min|contenedor-clon|edicion-mb|enfriar-min|estado-dir|gates-paralelos|herramientas|imagen|margen-mb|nodo|pesado-mb|presupuesto-mb|push-como|raiz-worktrees|red|salida|usuario|vivas)[[:space:]]*=|^[[:space:]]*output[[:space:]]*=.*(ejecutar|registro).*|^[[:space:]]*push-as[[:space:]]*=.*actual.*' "$BOXD_CONF" | tr -d ' \t' | paste -sd' ' - || true)
+  if [ -n "$viejas" ]; then
+    echo "$BOXD_CONF still uses old names, and boxd would not start: $viejas" >&2
+    echo "Rename them as listed in boxd help and run this again. Nothing was changed." >&2
+    exit 2
+  fi
+fi
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 
 TS=$(date +%Y%m%d-%H%M%S)
 BK=/root/backups-agent-box/$TS
-CONF=/etc/agent-box/box.env
 EJEMPLO="$REPO/config/box.env.$NODO.example"
-[ -f "$EJEMPLO" ] || { echo "no existe $EJEMPLO (copiar config/box.env.nodo-a.example con ese nombre)" >&2; exit 2; }
+[ -f "$EJEMPLO" ] || { echo "$EJEMPLO does not exist (copy config/box.env.nodo-a.example under that name)" >&2; exit 2; }
 cambios=0; avisos=0
 
 paso() { printf '\n== %s\n' "$*"; }
 info() { printf '  %s\n' "$*"; }
-aviso() { printf '  AVISO: %s\n' "$*"; avisos=$((avisos+1)); }
-hacer() {  # hacer "<descripcion>" cmd...
+aviso() { printf '  WARNING: %s\n' "$*"; avisos=$((avisos+1)); }
+hacer() {  # hacer "<description>" cmd...
   local d="$1"; shift
-  if [ "$MODO" = aplicar ]; then "$@"; info "hecho: $d"; else info "haria: $d"; fi
+  if [ "$MODO" = apply ]; then "$@"; info "done: $d"; else info "would: $d"; fi
   cambios=$((cambios+1))
 }
 respaldar() { [ -e "$1" ] || return 0; mkdir -p "$BK$(dirname "$1")"; cp -a "$1" "$BK$1"; }
 
-paso "0. Prerrequisitos ($NODO, modo $MODO)"
-grep -q 'VERSION_ID="24.04"' /etc/os-release 2>/dev/null || aviso "no es Ubuntu 24.04"
+paso "0. Prerequisites ($NODO, mode $MODO)"
+grep -q 'VERSION_ID="24.04"' /etc/os-release 2>/dev/null || aviso "not Ubuntu 24.04"
 for b in docker python3 jq curl ipset iptables getent sha256sum systemd-run rsync; do
-  command -v "$b" >/dev/null 2>&1 && info "ok $b" || aviso "falta $b (apt install)"
+  command -v "$b" >/dev/null 2>&1 && info "ok $b" || aviso "missing $b (apt install)"
 done
-id agent >/dev/null 2>&1 && info "ok usuario agent (uid $(id -u agent))" || aviso "falta el usuario agent"
+id agent >/dev/null 2>&1 && info "ok user agent (uid $(id -u agent))" || aviso "missing user agent"
 
-paso "1. box.env (unica fuente de limites)"
+paso "1. box.env (single source of limits)"
 if [ -f "$CONF" ]; then
-  info "existe $CONF: no se pisa"
+  info "$CONF exists: not overwritten"
   diff -u "$EJEMPLO" "$CONF" | sed 's/^/    /' || true
 else
-  hacer "crear $CONF desde $(basename "$EJEMPLO") (revisar MEM_GB antes de recrear la caja)" \
+  hacer "create $CONF from $(basename "$EJEMPLO") (check MEM_GB before recreating the box)" \
     install -D -m 644 "$EJEMPLO" "$CONF"
 fi
 if [ -f "$CONF" ]; then
@@ -84,18 +108,18 @@ else
   . "$EJEMPLO"
 fi
 if [ "$RUNTIME" = runsc ]; then
-  docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q runsc && info "ok runtime runsc registrado en docker" \
-    || aviso "runsc no registrado en docker (instalar gVisor: runsc install && systemctl restart docker)"
+  docker info --format '{{json .Runtimes}}' 2>/dev/null | grep -q runsc && info "ok runsc runtime registered in docker" \
+    || aviso "runsc not registered in docker (install gVisor: runsc install && systemctl restart docker)"
 fi
-[ -e /etc/orca-agent/box.env ] && info "box.env viejo (/etc/orca-agent/box.env) queda sin uso; borrarlo despues de validar"
+[ -e /etc/orca-agent/box.env ] && info "old box.env (/etc/orca-agent/box.env) is unused; delete it after validating"
 
-paso "2. Binarios, scripts y unidades"
-instalar() {  # instalar <origen-en-repo> <destino> <modo>
+paso "2. Binaries, scripts and units"
+instalar() {  # instalar <source-in-repo> <destination> <mode>
   local src="$REPO/$1" dst="$2" modo="$3"
-  if [ -f "$dst" ] && cmp -s "$src" "$dst"; then info "igual  $dst"; return 0; fi
-  [ -f "$dst" ] && info "difiere $dst" || info "ausente $dst"
-  if [ "$MODO" = aplicar ]; then respaldar "$dst"; fi
-  hacer "instalar $dst" install -D -m "$modo" "$src" "$dst"
+  if [ -f "$dst" ] && cmp -s "$src" "$dst"; then info "same    $dst"; return 0; fi
+  [ -f "$dst" ] && info "differs $dst" || info "missing $dst"
+  if [ "$MODO" = apply ]; then respaldar "$dst"; fi
+  hacer "install $dst" install -D -m "$modo" "$src" "$dst"
 }
 instalar boxctl/boxctl                      /usr/local/bin/boxctl 755
 for m in "$REPO"/boxctl/*.py; do instalar "boxctl/$(basename "$m")" "/usr/local/bin/$(basename "$m")" 644; done
@@ -107,69 +131,69 @@ instalar host/firewall/agent-box-egress.sh  /usr/local/sbin/agent-box-egress 750
 instalar config/egress-allowlist.txt        /etc/agent-box/egress-allowlist.txt 644
 for u in "$REPO"/host/systemd/*; do instalar "host/systemd/$(basename "$u")" "/etc/systemd/system/$(basename "$u")" 644; done
 touch_log() { touch /var/log/agent-box.jsonl; chmod 640 /var/log/agent-box.jsonl; }
-[ -f /var/log/agent-box.jsonl ] || hacer "crear /var/log/agent-box.jsonl" touch_log
+[ -f /var/log/agent-box.jsonl ] || hacer "create /var/log/agent-box.jsonl" touch_log
 
-paso "3. Red docker de la caja ($RED, $RED_SUBNET, bridge $RED_BRIDGE)"
-if docker network inspect "$RED" >/dev/null 2>&1; then
-  sub=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$RED")
-  [ "$sub" = "$RED_SUBNET" ] && info "ok red $RED" || aviso "red $RED existe con subred $sub (box.env dice $RED_SUBNET)"
+paso "3. Box docker network ($NETWORK, $NETWORK_SUBNET, bridge $NETWORK_BRIDGE)"
+if docker network inspect "$NETWORK" >/dev/null 2>&1; then
+  sub=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}}{{end}}' "$NETWORK")
+  [ "$sub" = "$NETWORK_SUBNET" ] && info "ok network $NETWORK" || aviso "network $NETWORK exists with subnet $sub (box.env says $NETWORK_SUBNET)"
 else
-  hacer "crear red $RED" docker network create --driver bridge --subnet "$RED_SUBNET" \
-    -o "com.docker.network.bridge.name=$RED_BRIDGE" "$RED"
+  hacer "create network $NETWORK" docker network create --driver bridge --subnet "$NETWORK_SUBNET" \
+    -o "com.docker.network.bridge.name=$NETWORK_BRIDGE" "$NETWORK"
 fi
 
-paso "4. ~/.orca persistente ($ORCA_STATE)"
+paso "4. Persistent ~/.orca ($ORCA_STATE)"
 if [ -d "$ORCA_STATE" ]; then info "ok $ORCA_STATE"; else
-  hacer "crear $ORCA_STATE (agent, 700)" install -d -m 700 -o agent -g agent "$ORCA_STATE"
+  hacer "create $ORCA_STATE (agent, 700)" install -d -m 700 -o agent -g agent "$ORCA_STATE"
 fi
 
 if [ -n "${CLAUDE_STATE:-}" ]; then
-  if [ -d "$CLAUDE_STATE" ]; then info "ok $CLAUDE_STATE (~/.claude persistente)"; else
-    hacer "crear $CLAUDE_STATE (agent, 700; se siembra desde la caja viva)" \
+  if [ -d "$CLAUDE_STATE" ]; then info "ok $CLAUDE_STATE (persistent ~/.claude)"; else
+    hacer "create $CLAUDE_STATE (agent, 700; seeded from the live box)" \
       install -d -m 700 -o agent -g agent "$CLAUDE_STATE"
   fi
 fi
 
-paso "5. Archivos para adentro de la caja ($WORKSPACE/.agent-box/caja)"
+paso "5. Files for the inside of the box ($WORKSPACE/.agent-box/caja)"
 DST="$WORKSPACE/.agent-box/caja"
-if [ -d "$DST" ] && diff -rq "$REPO/caja" "$DST" >/dev/null 2>&1; then info "igual $DST"; else
+if [ -d "$DST" ] && diff -rq "$REPO/caja" "$DST" >/dev/null 2>&1; then info "same $DST"; else
   copiar_caja() { install -d -o agent -g agent "$WORKSPACE/.agent-box"; rm -rf "$DST"; cp -a "$REPO/caja" "$DST"; chown -R agent:agent "$DST"; }  # sin rsync: no hace falta en el nodo
-  hacer "copiar caja/ a $DST" copiar_caja
+  hacer "copy caja/ to $DST" copiar_caja
 fi
 
 paso "6. Timers"
-# Los del GC arrancan en dry-run (GC_APLICAR vacio en box.env): solo leen ps y escriben la bitacora.
+# Los del GC arrancan en dry-run (GC_APPLY vacio en box.env): solo leen ps y escriben la bitacora.
 TIMERS="agent-box-mantenimiento.timer agent-box-egress-refresh.timer agent-box-gc.timer agent-box-gc-disco.timer agent-box-vigia.timer agent-box-enfriar.timer"
 recargar() { systemctl daemon-reload; # shellcheck disable=SC2086
   systemctl enable --now $TIMERS; }
 todos=1; for t in $TIMERS; do systemctl is-enabled "$t" >/dev/null 2>&1 || todos=0; done
 if [ "$todos" = 1 ]; then
-  info "ok timers habilitados"; [ "$MODO" = aplicar ] && systemctl daemon-reload
-else hacer "habilitar timers agent-box-* (GC en modo $( grep -q '^GC_APLICAR=--aplicar' "$CONF" 2>/dev/null && echo APLICA || echo dry-run))" recargar; fi
+  info "ok timers enabled"; [ "$MODO" = apply ] && systemctl daemon-reload
+else hacer "enable agent-box-* timers (GC in $( grep -q '^GC_APPLY=--apply' "$CONF" 2>/dev/null && echo APPLY || echo dry-run) mode)" recargar; fi
 
-if systemctl is-enabled agent-box-actualizar.timer >/dev/null 2>&1; then info "ok actualizacion automatica prendida"
-elif [ "$AUTO" = 1 ]; then hacer "prender la actualizacion automatica" systemctl enable --now agent-box-actualizar.timer
-else info "actualizacion automatica apagada (pasar --auto-actualizar)"; fi
-[ -f /etc/agent-box/firmantes ] || aviso "falta /etc/agent-box/firmantes: sin la llave de quien publica no se instala ninguna version nueva (docs/despliegue.md)"
+if systemctl is-enabled agent-box-actualizar.timer >/dev/null 2>&1; then info "ok automatic update enabled"
+elif [ "$AUTO" = 1 ]; then hacer "enable automatic update" systemctl enable --now agent-box-actualizar.timer
+else info "automatic update disabled (pass --auto-update)"; fi
+[ -f /etc/agent-box/firmantes ] || aviso "missing /etc/agent-box/firmantes: without the publisher's key no new version is installed (docs/deployment.md)"
 
-paso "7. Caja"
+paso "7. Box"
 if [ "$RECREAR" = 1 ]; then
-  if [ "$MODO" = aplicar ]; then
-    /usr/local/bin/boxctl caja-reiniciar || { echo "  caja-reiniciar rechazado o fallido (ver arriba); nada mas se toco" >&2; exit 6; }
-  else info "haria: boxctl caja-reiniciar (rechaza si hay agentes vivos)"; fi
+  if [ "$MODO" = apply ]; then
+    /usr/local/bin/boxctl box-restart || { echo "  box-restart refused or failed (see above); nothing else was touched" >&2; exit 6; }
+  else info "would: boxctl box-restart (refuses if there are live agents)"; fi
 else
-  info "no se recrea (pasar --recrear-caja); la deriva se ve en: sudo boxctl estado"
+  info "not recreating (pass --recreate-box); see drift with: sudo boxctl status"
 fi
 if [ -x /usr/local/bin/boxctl ] && [ -f "$CONF" ]; then
-  /usr/local/bin/boxctl --json estado 2>/dev/null | python3 -c '
+  /usr/local/bin/boxctl --json status 2>/dev/null | python3 -c '
 import json,sys
 d=json.load(sys.stdin)
-if not d.get("ok"): print("  estado:", d.get("error")); sys.exit()
-for x in d["datos"]["deriva"]: print("  deriva:", x["campo"], "esperado", x["esperado"], "actual", x["actual"])
-print("  capacidad:", d["datos"]["capacidad"])' || true
+if not d.get("ok"): print("  status:", d.get("error")); sys.exit()
+for x in d["datos"]["deriva"]: print("  drift:", x["campo"], "expected", x["esperado"], "actual", x["actual"])
+print("  capacity:", d["datos"]["capacidad"])' || true
 fi
 
-paso "Resumen"
-info "modo $MODO: $cambios cambio(s) $( [ "$MODO" = check ] && echo pendientes || echo aplicados ), $avisos aviso(s)"
-[ "$MODO" = aplicar ] && [ -d "$BK" ] && info "backup: $BK (rollback: copiar de vuelta + systemctl daemon-reload)"
+paso "Summary"
+info "mode $MODO: $cambios change(s) $( [ "$MODO" = check ] && echo pending || echo applied ), $avisos warning(s)"
+[ "$MODO" = apply ] && [ -d "$BK" ] && info "backup: $BK (rollback: copy back + systemctl daemon-reload)"
 exit 0

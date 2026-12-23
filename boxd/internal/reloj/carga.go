@@ -31,12 +31,12 @@ func validarStack(s *StackCfg, gates []Gate) error {
 	}
 	if s.Compose != "" {
 		if _, err := rutaDentro("/x", s.Compose); err != nil {
-			return &Error{Codigo: "stack_invalido", Mensaje: "stack.compose tiene que ser relativo al repo"}
+			return &Error{Codigo: "stack_invalido", Mensaje: "stack.compose has to be relative to the repo"}
 		}
 	}
 	for _, d := range append(append([]string(nil), s.Servicios...), s.Destinos...) {
 		if DestinoNoLocal(d) {
-			return &Error{Codigo: "stack_no_local", Mensaje: "el stack es siempre local; " + recortar(d, 60) + " no lo es"}
+			return &Error{Codigo: "stack_no_local", Mensaje: "the stack is always local; " + recortar(d, 60) + " is not"}
 		}
 	}
 	for _, g := range gates {
@@ -45,7 +45,7 @@ func validarStack(s *StackCfg, gates []Gate) error {
 		}
 		for _, u := range reURLCmd.FindAllString(g.Cmd, -1) {
 			if DestinoNoLocal(u) {
-				return &Error{Codigo: "stack_no_local", Mensaje: "el gate " + g.Nombre + " pega a " + recortar(u, 60) + ", que no es local"}
+				return &Error{Codigo: "stack_no_local", Mensaje: "gate " + g.Nombre + " hits " + recortar(u, 60) + ", which is not local"}
 			}
 		}
 	}
@@ -74,12 +74,12 @@ func LeerReporteCarga(path string) (ReporteCarga, error) {
 	}
 	var raiz map[string]json.RawMessage
 	if json.Unmarshal(b, &raiz) != nil {
-		return ReporteCarga{}, &Error{Codigo: "carga_no_json", Mensaje: "el reporte de carga no es JSON"}
+		return ReporteCarga{}, &Error{Codigo: "carga_no_json", Mensaje: "the load report is not JSON"}
 	}
 	var r ReporteCarga
 	if _, ok := raiz["p95Ms"]; ok {
 		if json.Unmarshal(b, &r) != nil {
-			return r, &Error{Codigo: "carga_no_json", Mensaje: "el reporte de carga tiene campos con tipo inválido"}
+			return r, &Error{Codigo: "carga_no_json", Mensaje: "the load report has fields with an invalid type"}
 		}
 		return r, nil
 	}
@@ -89,13 +89,13 @@ func LeerReporteCarga(path string) (ReporteCarga, error) {
 		Metrics   map[string]json.RawMessage `json:"metrics"`
 	}
 	if json.Unmarshal(b, &k) != nil || k.Metrics == nil {
-		return r, &Error{Codigo: "carga_formato", Mensaje: "el reporte no es el resumen propio (p95Ms, errorPct, throughput) ni un summary de k6"}
+		return r, &Error{Codigo: "carga_formato", Mensaje: "the report is neither the native summary (p95Ms, errorPct, throughput) nor a k6 summary"}
 	}
 	r.Tenants, r.Registros = k.Tenants, k.Registros
 	dur := metricaK6(k.Metrics["http_req_duration"])
 	p95, ok := dur["p(95)"]
 	if !ok {
-		return r, &Error{Codigo: "carga_formato", Mensaje: "el summary de k6 no trae http_req_duration p(95)"}
+		return r, &Error{Codigo: "carga_formato", Mensaje: "the k6 summary has no http_req_duration p(95)"}
 	}
 	r.P95Ms = p95
 	fall := metricaK6(k.Metrics["http_req_failed"])
@@ -108,7 +108,7 @@ func LeerReporteCarga(path string) (ReporteCarga, error) {
 		// en http_req_failed, "passes" cuenta las requests que fallaron
 		r.ErrorPct = fall["passes"] / (fall["passes"] + fall["fails"]) * 100
 	default:
-		return r, &Error{Codigo: "carga_formato", Mensaje: "el summary de k6 no trae http_req_failed"}
+		return r, &Error{Codigo: "carga_formato", Mensaje: "the k6 summary has no http_req_failed"}
 	}
 	r.Throughput = metricaK6(k.Metrics["http_reqs"])["rate"]
 	return r, nil
@@ -145,19 +145,19 @@ func metricaK6(raw json.RawMessage) map[string]float64 {
 func ProblemasDeCarga(r ReporteCarga, u Umbrales, tenants, registros int) []string {
 	var pr []string
 	if r.P95Ms >= u.P95Ms {
-		pr = append(pr, fmt.Sprintf("p95 %.0f ms no baja de %.0f ms", r.P95Ms, u.P95Ms))
+		pr = append(pr, fmt.Sprintf("p95 %.0f ms is not below %.0f ms", r.P95Ms, u.P95Ms))
 	}
 	if r.ErrorPct > u.ErrorPct {
-		pr = append(pr, fmt.Sprintf("errores %.2f%% por encima de %.2f%%", r.ErrorPct, u.ErrorPct))
+		pr = append(pr, fmt.Sprintf("errors %.2f%% above %.2f%%", r.ErrorPct, u.ErrorPct))
 	}
 	if u.ThroughputMin > 0 && r.Throughput < u.ThroughputMin {
-		pr = append(pr, fmt.Sprintf("throughput %.0f/s por debajo de %.0f/s", r.Throughput, u.ThroughputMin))
+		pr = append(pr, fmt.Sprintf("throughput %.0f/s below %.0f/s", r.Throughput, u.ThroughputMin))
 	}
 	if r.Tenants < tenants {
-		pr = append(pr, fmt.Sprintf("corrió con %d tenants y el plan pide %d", r.Tenants, tenants))
+		pr = append(pr, fmt.Sprintf("ran with %d tenants and the plan asks for %d", r.Tenants, tenants))
 	}
 	if r.Registros < registros {
-		pr = append(pr, fmt.Sprintf("corrió con %d registros y el plan pide %d", r.Registros, registros))
+		pr = append(pr, fmt.Sprintf("ran with %d records and the plan asks for %d", r.Registros, registros))
 	}
 	return pr
 }
@@ -182,17 +182,17 @@ func evaluarCarga(w WI, desde time.Time) (porAC map[string][]string, codigo, det
 		return nil, "", ""
 	}
 	if w.CargaReporte == "" {
-		return nil, "carga_sin_gate", "el plan tiene journeys de carga y el harness no declara carga.reporte"
+		return nil, "carga_sin_gate", "the plan has load journeys and the harness does not declare carga.reporte"
 	}
 	full, err := rutaDentro(w.Worktree, w.CargaReporte)
 	if err != nil {
-		return nil, "carga_sin_reporte", "carga.reporte fuera del worktree"
+		return nil, "carga_sin_reporte", "carga.reporte is outside the worktree"
 	}
 	if _, err := statArtefacto(full); err != nil {
-		return nil, "carga_sin_reporte", "el gate de carga no dejó " + filepath.ToSlash(w.CargaReporte)
+		return nil, "carga_sin_reporte", "the load gate did not leave " + filepath.ToSlash(w.CargaReporte)
 	}
 	if !artefactoFresco(w.Worktree, w.CargaReporte, desde) {
-		return nil, "carga_vieja", "el reporte de carga no se reescribió en esta corrida"
+		return nil, "carga_vieja", "the load report was not rewritten in this run"
 	}
 	rep, err := LeerReporteCarga(full)
 	if err != nil {

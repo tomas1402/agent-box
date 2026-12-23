@@ -20,7 +20,7 @@ type Registro struct {
 func (r *Registro) BuscarPR(_ context.Context, argv []string) (string, error) {
 	r.Llamadas = append(r.Llamadas, append([]string(nil), argv...))
 	if r.FallarEn == "buscar" {
-		return "", &Error{Codigo: "cli", Mensaje: "listar PR rechazado"}
+		return "", &Error{Codigo: "cli", Mensaje: "list PR rejected"}
 	}
 	if r.PRsTrasAbrir != "" && r.abierto {
 		return r.PRsTrasAbrir, nil
@@ -50,7 +50,7 @@ func (r *Registro) Empujar(_ context.Context, p Empuje) error {
 func (r *Registro) Comentar(_ context.Context, argv []string) error {
 	r.Llamadas = append(r.Llamadas, append([]string(nil), argv...))
 	if r.FallarEn == "wi" {
-		return &Error{Codigo: "wi", Mensaje: "comentario rechazado"}
+		return &Error{Codigo: "wi", Mensaje: "comment rejected"}
 	}
 	return nil
 }
@@ -58,7 +58,7 @@ func (r *Registro) Comentar(_ context.Context, argv []string) error {
 func (r *Registro) AbrirPR(_ context.Context, argv []string) (string, error) {
 	r.Llamadas = append(r.Llamadas, append([]string(nil), argv...))
 	if r.FallarEn == "pr" {
-		return "", &Error{Codigo: "pr", Mensaje: "pr rechazado"}
+		return "", &Error{Codigo: "pr", Mensaje: "pr rejected"}
 	}
 	r.abierto = true
 	return "https://dev.azure.com/ejemplo/pr/1", nil
@@ -69,7 +69,7 @@ func (r *Registro) AbrirPR(_ context.Context, argv []string) (string, error) {
 func (r *Registro) Correr(_ context.Context, argv []string) (string, error) {
 	r.Llamadas = append(r.Llamadas, append([]string(nil), argv...))
 	if r.FallarEn == "adjunto" {
-		return "", &Error{Codigo: "cli", Mensaje: "adjunto rechazado"}
+		return "", &Error{Codigo: "cli", Mensaje: "attachment rejected"}
 	}
 	return "https://dev.azure.com/ejemplo/_apis/wit/attachments/abc123\n", nil
 }

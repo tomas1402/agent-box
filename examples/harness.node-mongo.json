@@ -1,5 +1,5 @@
 {
-  "_nota": "Ejemplo para un backend Node con tests que usan MongoDB en memoria. Corre adentro de una caja Linux. Las herramientas de /opt/caja se montan con --herramientas caja/herramientas.",
+  "_nota": "Example for a Node backend with tests that use an in-memory MongoDB. Runs inside a Linux box. The tools in /opt/caja are mounted with --tools caja/herramientas.",
   "setup": [
     "git config --global --add safe.directory '*'",
     "printf 'export MONGOMS_DISTRO=ubuntu-22.04\\nexport MONGOMS_DOWNLOAD_DIR=/opt/mongodb-binaries\\n' > /etc/profile.d/caja.sh && mkdir -p /opt/mongodb-binaries",
@@ -12,7 +12,7 @@
       "cmd": "node /opt/caja/lint-diff.js origin/main",
       "hard": true,
       "timeoutSec": 600,
-      "nota": "solo errores en lineas que la rama agrego o cambio"
+      "nota": "only errors in lines the branch added or changed"
     },
     {
       "name": "type-check",
@@ -25,7 +25,7 @@
       "cmd": "node /opt/caja/jest-nuevos.js origin/main -- --ci --maxWorkers=2",
       "hard": true,
       "timeoutSec": 2400,
-      "nota": "un test que tambien falla en la base se informa y no frena"
+      "nota": "a test that also fails on the base is reported and does not block"
     },
     {
       "name": "build",

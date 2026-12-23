@@ -8,8 +8,8 @@
 #   - --memory-swap = --memory (v1 dejaba swap 2x: la caja podia empujar el host a swap).
 #   - --shm-size desde box.env (v1: 64 MB, corto para Chromium en paralelo).
 #   - Red propia (RED, con subred fija) para que el firewall de egress la pueda filtrar.
-#   - ~/.orca persistente (ORCA_STATE): caja-reiniciar ya no cambia la identidad del orcad.
-#   - Label agent-box.config = hash de box.env: boxctl estado detecta deriva.
+#   - ~/.orca persistente (ORCA_STATE): box-restart ya no cambia la identidad del orcad.
+#   - Label agent-box.config = hash de box.env: boxctl status detecta deriva.
 #   - Escribe /etc/agent-box/limites.env ADENTRO de la caja para gate-lock (slots por RAM).
 #   - La identidad git global se regenera desde box.env (GIT_NAME,
 #     GIT_EMAIL) en cada caja nueva: antes se perdia ~/.gitconfig al recrear. Se regenera y no se
@@ -26,11 +26,11 @@ CONTAINER=orca-agent-box
 CONF=/etc/agent-box/box.env
 SECRETS=/etc/orca-agent/secrets.env
 
-[ -r "$CONF" ] || { echo "orca-agent-shell: falta $CONF (correr install.sh)" >&2; exit 1; }
+[ -r "$CONF" ] || { echo "orca-agent-shell: missing $CONF (run install.sh)" >&2; exit 1; }
 # shellcheck disable=SC1090
 . "$CONF"
-for v in IMAGE RUNTIME MEM_GB CPUS SHM PIDS RED WORKSPACE ORCA_STATE; do
-  [ -n "${!v:-}" ] || { echo "orca-agent-shell: $CONF sin $v" >&2; exit 1; }
+for v in IMAGE RUNTIME MEM_GB CPUS SHM PIDS NETWORK WORKSPACE ORCA_STATE; do
+  [ -n "${!v:-}" ] || { echo "orca-agent-shell: $CONF has no $v" >&2; exit 1; }
 done
 CONF_HASH=$(sha256sum "$CONF" | cut -c1-16)
 
@@ -51,10 +51,10 @@ ensure_box() {
   fi
   docker run -d --name "$CONTAINER" "${extra[@]}" \
     --runtime "$RUNTIME" --init \
-    --label orca.box=compartida --label "agent-box.config=$CONF_HASH" --label "agent-box.nodo=${NODO:-?}" \
+    --label orca.box=compartida --label "agent-box.config=$CONF_HASH" --label "agent-box.nodo=${NODE:-?}" \
     --memory "${MEM_GB}g" --memory-swap "${MEM_GB}g" --cpus "$CPUS" \
     --pids-limit "$PIDS" --shm-size "$SHM" \
-    --network "$RED" \
+    --network "$NETWORK" \
     --restart unless-stopped \
     -v "$WORKSPACE:$WORKSPACE" \
     -v "$ORCA_STATE:/home/agent/.orca" \
@@ -62,8 +62,8 @@ ensure_box() {
     --entrypoint sleep \
     "$IMAGE" infinity >/dev/null || return 1
   # Limites para gate-lock (adentro de la caja no hay acceso a box.env).
-  printf 'AGENTE_GB=%s\nSUITE_GB=%s\nRESERVA_GB=%s\nSUITES_MIN=%s\nSUITES_MAX=%s\n' \
-    "${AGENTE_GB:-0.6}" "${SUITE_GB:-4}" "${RESERVA_GB:-1}" "${SUITES_MIN:-1}" "${SUITES_MAX:-3}" |
+  printf 'AGENT_GB=%s\nSUITE_GB=%s\nRESERVE_GB=%s\nSUITES_MIN=%s\nSUITES_MAX=%s\n' \
+    "${AGENT_GB:-0.6}" "${SUITE_GB:-4}" "${RESERVE_GB:-1}" "${SUITES_MIN:-1}" "${SUITES_MAX:-3}" |
     docker exec -i -u root "$CONTAINER" sh -c 'mkdir -p /etc/agent-box && cat > /etc/agent-box/limites.env && chmod 644 /etc/agent-box/limites.env' || true
   # Bajo gVisor el DNS embebido de Docker (127.0.0.11) no responde en una red propia: la caja queda
   # sin resolver nombres (visto en la practica). Con DNS en box.env se escribe directo.
@@ -83,7 +83,7 @@ ensure_box() {
     '!f() { [ "$1" = get ] && [ -n "$AZURE_DEVOPS_PAT" ] && printf "username=pat\npassword=%s\n" "$AZURE_DEVOPS_PAT"; }; f' >/dev/null 2>&1 || true
 }
 
-ensure_box || { echo 'no se pudo levantar el contenedor de agente' >&2; exit 1; }
+ensure_box || { echo 'could not start the agent container' >&2; exit 1; }
 
 # Como SHELL del usuario (chsh), sshd invoca: orca-agent-shell -c "<comando>".
 cmd=""

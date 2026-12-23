@@ -32,7 +32,7 @@ func (Bash) Run(ctx context.Context, dir, _nombre, cmd string) (int, string, err
 		return 0, cola, nil
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		return 124, cola + "\n" + MarcaPlazo + " y se cortó", nil
+		return 124, cola + "\n" + MarcaPlazo + " and was cut off", nil
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {

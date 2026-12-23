@@ -38,7 +38,7 @@ func TestAlOchentaPorcientoNoEntraSuiteNueva(t *testing.T) {
 			vio = c.Motivo
 		}
 	})
-	if err == nil || err.(*Error).Codigo != "cola_vencida" || !strings.Contains(vio, "ninguna suite nueva entra") {
+	if err == nil || err.(*Error).Codigo != "cola_vencida" || !strings.Contains(vio, "no new suite gets in") {
 		t.Fatal(err, vio)
 	}
 }
@@ -83,7 +83,7 @@ func TestAdmitirPorMemoriaRealYCola(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer soltarB()
-	if len(avisos) != 1 || avisos[0].Posicion != 1 || !strings.HasPrefix(avisos[0].Motivo, "memoria: pide 4,9 GB") {
+	if len(avisos) != 1 || avisos[0].Posicion != 1 || !strings.HasPrefix(avisos[0].Motivo, "memory: asks for 4.9 GB") {
 		t.Fatalf("%+v", avisos)
 	}
 	if b.PosicionEnCola("wi-b") != nil {
@@ -119,7 +119,7 @@ func TestAdmitirNoEntraYColaVencida(t *testing.T) {
 	disp = 2000
 	n.MaxEspera = 10 * time.Second
 	_, err = n.Admitir(context.Background(), "wi", "test", 5000, nil)
-	if err == nil || err.(*Error).Codigo != "cola_vencida" || !strings.Contains(err.Error(), "pide 4,9 GB") {
+	if err == nil || err.(*Error).Codigo != "cola_vencida" || !strings.Contains(err.Error(), "asks for 4.9 GB") {
 		t.Fatal(err)
 	}
 	if n.PosicionEnCola("wi") != nil {
@@ -183,7 +183,7 @@ func TestTopeDeGatesPorCPU(t *testing.T) {
 			motivo = c.Motivo
 		}
 	})
-	if err != nil || !strings.HasPrefix(motivo, "cpu: 1 gates corriendo") {
+	if err != nil || !strings.HasPrefix(motivo, "cpu: 1 gates running") {
 		t.Fatal(err, motivo)
 	}
 	soltarB()

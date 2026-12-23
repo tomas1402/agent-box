@@ -77,7 +77,7 @@ func TestPlanNombraSoloServiciosDelStackDelHarness(t *testing.T) {
 		{Titulo: "AC2: b", Clase: "funcional", Stack: []string{"mongo"}, Datos: Datos{Volumen: 1}},
 	}}
 	pr := strings.Join(problemasDePlan([]string{"AC1: a", "AC2: b"}, pa, []string{"front", "api"}), "\n")
-	if !strings.Contains(pr, "compuesto cruza al menos dos") || !strings.Contains(pr, "mongo no está en stack.servicios") {
+	if !strings.Contains(pr, "composite journey crosses at least two") || !strings.Contains(pr, "mongo is not in the harness stack.servicios") {
 		t.Fatal(pr)
 	}
 }

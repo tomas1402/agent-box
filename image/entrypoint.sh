@@ -7,7 +7,7 @@ agent_user="${ORCA_AGENT_USER:-agent}"
 agent_home="$(getent passwd "$agent_user" | cut -d: -f6)"
 
 if [ -z "${ORCA_SSH_PUBLIC_KEY:-}" ]; then
-  echo "ORCA_SSH_PUBLIC_KEY no fue provista; sshd quedaria inaccesible" >&2
+  echo "ORCA_SSH_PUBLIC_KEY was not provided; sshd would be unreachable" >&2
   exit 1
 fi
 

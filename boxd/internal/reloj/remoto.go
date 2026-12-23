@@ -52,19 +52,19 @@ func errRemoto(msj string) error {
 // ValidarRemoto dice si boxd puede hablar con esa URL usando la credencial del host.
 func ValidarRemoto(crudo string, t Tracker) error {
 	if crudo == "" {
-		return &Error{Codigo: "sin_remoto", Mensaje: "el harness no dice a qué repo se publica: hace falta tracker.orgUrl y tracker.project (azure), tracker.repo como dueño/repo (github), o tracker.remote con la URL https"}
+		return &Error{Codigo: "sin_remoto", Mensaje: "the harness does not say which repo to publish to: it needs tracker.orgUrl and tracker.project (azure), tracker.repo as owner/repo (github), or tracker.remote with the https URL"}
 	}
 	for _, r := range crudo {
 		if r <= ' ' || r == 0x7f {
-			return errRemoto("la URL del remoto tiene espacios o caracteres de control")
+			return errRemoto("the remote URL has spaces or control characters")
 		}
 	}
 	u, err := url.Parse(crudo)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Opaque != "" {
-		return errRemoto("el remoto tiene que ser una URL https://servidor/...: " + Saneado(crudo))
+		return errRemoto("the remote has to be an https://server/... URL: " + Saneado(crudo))
 	}
 	if _, conClave := u.User.Password(); conClave || u.RawQuery != "" || u.Fragment != "" {
-		return errRemoto("la URL del remoto no lleva clave, consulta ni fragmento")
+		return errRemoto("the remote URL must not carry a password, query or fragment")
 	}
 	host := strings.ToLower(u.Hostname())
 	permitido := false
@@ -75,7 +75,7 @@ func ValidarRemoto(crudo string, t Tracker) error {
 		permitido = true
 	}
 	if !permitido {
-		return errRemoto("el servidor " + host + " no es el del tracker del harness (" + strings.Join(servidoresDe(t), ", ") + ")")
+		return errRemoto("server " + host + " is not the one of the harness tracker (" + strings.Join(servidoresDe(t), ", ") + ")")
 	}
 	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
 	ultimo := strings.TrimSuffix(segs[len(segs)-1], ".git")
@@ -84,26 +84,26 @@ func ValidarRemoto(crudo string, t Tracker) error {
 		repo = repo[i+1:]
 	}
 	if repo == "" || !strings.EqualFold(ultimo, repo) {
-		return errRemoto("la URL no es la del repo " + t.Repo + " que declara el harness")
+		return errRemoto("the URL is not the one of repo " + t.Repo + " declared by the harness")
 	}
 	switch t.Provider {
 	case "azure":
 		if len(segs) < 3 || segs[len(segs)-2] != "_git" {
-			return errRemoto("una URL de Azure DevOps termina en <proyecto>/_git/" + repo)
+			return errRemoto("an Azure DevOps URL ends in <project>/_git/" + repo)
 		}
 		// El mismo nombre de repo existe en otras organizaciones y proyectos: tienen que
 		// ser los del harness. Sin orgUrl/project no hay contra qué comparar y la URL solo
 		// vale si la declaró el operador (tracker.remote o --remoto), que es quien la valida.
 		org, proyecto := orgYProyecto(host, segs)
 		if quiero := orgDe(t.OrgURL); quiero != "" && !strings.EqualFold(org, quiero) {
-			return errRemoto("la URL es de la organización " + o(org, "(ninguna)") + " y el harness declara " + quiero)
+			return errRemoto("the URL belongs to organization " + o(org, "(none)") + " and the harness declares " + quiero)
 		}
 		if t.Project != "" && !strings.EqualFold(proyecto, t.Project) {
-			return errRemoto("la URL es del proyecto " + o(proyecto, "(ninguno)") + " y el harness declara " + t.Project)
+			return errRemoto("the URL belongs to project " + o(proyecto, "(none)") + " and the harness declares " + t.Project)
 		}
 	case "github":
 		if !strings.EqualFold(strings.TrimSuffix(strings.Trim(u.Path, "/"), ".git"), strings.Trim(t.Repo, "/")) {
-			return errRemoto("la URL no es la de " + t.Repo)
+			return errRemoto("the URL is not the one of " + t.Repo)
 		}
 	}
 	return nil

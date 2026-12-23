@@ -92,7 +92,7 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 		return res, err
 	}
 	if ocupado {
-		return res, &Error{Codigo: "en_curso", Mensaje: "boxd está corriendo algo sobre " + id}
+		return res, &Error{Codigo: "en_curso", Mensaje: "boxd is running something on " + id}
 	}
 	defer suelta()
 	w, err := st.Load(id)
@@ -102,14 +102,14 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 	res.Modelo = w.Modelo
 	switch {
 	case w.Quemada:
-		return res, errMigrar("ya_quemada", "la caja "+id+" ya se quemó")
+		return res, errMigrar("ya_quemada", "box "+id+" has already been burned")
 	case w.Modelo == ModeloClon:
-		return res, errMigrar("ya_migrada", "la caja "+id+" ya es de clon propio")
+		return res, errMigrar("ya_migrada", "box "+id+" is already an own clone")
 	case w.MigracionRota != nil:
-		return res, errMigrar("migracion_rota", w.MigracionRota.Detalle+". Cuando esté resuelto a mano: `boxd migrar --wi "+id+" --resuelta`")
+		return res, errMigrar("migracion_rota", w.MigracionRota.Detalle+". Once it is solved by hand: `boxd migrate --wi "+id+" --resolved`")
 	}
 	if _, err := os.Lstat(filepath.Join(w.Worktree, ".git")); err != nil {
-		return res, errMigrar("migrar_sin_repo", "el worktree "+w.Worktree+" no existe o no es un repo git")
+		return res, errMigrar("migrar_sin_repo", "worktree "+w.Worktree+" does not exist or is not a git repo")
 	}
 	// El clon sale del inventario de boxd y el worktree tiene que ser suyo (ubicar).
 	previo, u, err := st.leerGit(w)
@@ -128,18 +128,18 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 		return res, nil
 	}
 	if m.Docker == nil || m.Spec == nil {
-		return res, errMigrar("uso", "migrar exige --docker --aplicar: tiene que recrear la caja y mirar sus montajes")
+		return res, errMigrar("uso", "migrate requires --docker --apply: it has to recreate the box and check its mounts")
 	}
 	spec, err := m.Spec(w)
 	if err != nil {
 		return res, err
 	}
 	if x := montajeDeGitAjeno(spec.Montajes, w.Worktree); x != "" {
-		return res, errMigrar("migrar_montajes", "la caja nueva montaría "+x)
+		return res, errMigrar("migrar_montajes", "the new box would mount "+x)
 	}
 	estadoPrevio := m.Docker.EstadoCaja(ctx, id)
 	if m.Docker.EstadoCaja(ctx, id+sufijoPrevia) != "" {
-		return res, errMigrar("migrar_a_medias", "existe box-"+id+sufijoPrevia+" de una migración anterior: revisala y borrala antes de repetir")
+		return res, errMigrar("migrar_a_medias", "box-"+id+sufijoPrevia+" exists from a previous migration: check it and delete it before repeating")
 	}
 	raiz, err := abrirRaiz(w.Worktree)
 	if err != nil {
@@ -165,7 +165,7 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 			res.Deshecho = true
 			return
 		}
-		detalle := "migrar falló (" + mensajeDe(err) + ") y no se pudo volver atrás: " + strings.Join(rotos, "; ")
+		detalle := "migrate failed (" + mensajeDe(err) + ") and could not be rolled back: " + strings.Join(rotos, "; ")
 		res.Codigo = "migracion_rota"
 		if roto, e := st.Load(id); e == nil {
 			ahora := m.ahora()
@@ -173,10 +173,10 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 			roto.evento(ahora, "migrar", "migracion_rota", detalle)
 			roto.Actualizado = ahora.Format(time.RFC3339)
 			if e := st.Save(roto); e != nil {
-				detalle += "; y no se pudo anotar en el estado: " + e.Error()
+				detalle += "; and it could not be recorded in the state: " + e.Error()
 			}
 		}
-		err = &Error{Codigo: "migracion_rota", Mensaje: detalle + ". Revisá a mano el .git de " + w.Worktree + " y las cajas box-" + id + " y box-" + id + sufijoPrevia + "; después `boxd migrar --wi " + id + " --resuelta`"}
+		err = &Error{Codigo: "migracion_rota", Mensaje: detalle + ". Check by hand the .git of " + w.Worktree + " and the boxes box-" + id + " and box-" + id + sufijoPrevia + "; then `boxd migrate --wi " + id + " --resolved`"}
 	}()
 	volverAArrancar := func() error {
 		// EstadoCaja devuelve vacío tanto si la caja no existe como si docker no contestó:
@@ -189,11 +189,11 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 		case estadoPrevio == "running":
 			if ahora != "running" {
 				if e := m.Docker.Arrancar(ctx, id, m.DNS); e != nil {
-					return errMigrar("migrar_git", "no se pudo volver a arrancar box-"+id+": "+mensajeDe(e))
+					return errMigrar("migrar_git", "could not start box-"+id+": "+mensajeDe(e))
 				}
 			}
 			if fin := m.Docker.EstadoCaja(ctx, id); fin != "running" {
-				return errMigrar("migrar_git", "no se pudo confirmar que box-"+id+" volvió a correr (estado: "+o(fin, "desconocido")+")")
+				return errMigrar("migrar_git", "could not confirm that box-"+id+" is running again (state: "+o(fin, "unknown")+")")
 			}
 		default:
 			// Estaba apagada y migrar la pudo haber arrancado para pedirle el bundle.
@@ -202,7 +202,7 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 				errParar = m.Docker.Parar(ctx, id)
 			}
 			if fin := m.Docker.EstadoCaja(ctx, id); fin == "" || fin == "running" {
-				detalle := "box-" + id + " estaba apagada y no se pudo confirmar que volvió a quedar apagada (estado: " + o(fin, "desconocido") + ")"
+				detalle := "box-" + id + " was off and it could not be confirmed that it was left off again (state: " + o(fin, "unknown") + ")"
 				if errParar != nil {
 					detalle += ": " + mensajeDe(errParar)
 				}
@@ -217,10 +217,10 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 	nombre, mail := "", ""
 	if res.Convertir {
 		if estadoPrevio == "" {
-			return res, errMigrar("caja_ausente", "no existe box-"+id+": el commit y el índice se le piden a la caja. `boxd --docker --aplicar caja alta` la vuelve a crear")
+			return res, errMigrar("caja_ausente", "there is no box-"+id+": the commit and the index are requested from the box. `boxd --docker --apply box create` recreates it")
 		}
 		if m.Entrega.Docker == nil {
-			return res, errMigrar("uso", "migrar necesita la caja para pedirle el bundle")
+			return res, errMigrar("uso", "migrate needs the box to ask it for the bundle")
 		}
 		foto, nombre, mail, err = m.fotografiar(ctx, st, w, u)
 		if err != nil {
@@ -244,34 +244,34 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 		_ = raiz.BorrarArbol(".git.migrando")
 		deshacer = append(deshacer, func() error { return raiz.BorrarArbol(".git.migrando") })
 		if err = copiarArbol(filepath.Join(tmp, ".git"), raiz, ".git.migrando"); err != nil {
-			return res, errMigrar("migrar_copia", "no se pudo copiar el .git nuevo al worktree: "+err.Error())
+			return res, errMigrar("migrar_copia", "could not copy the new .git to the worktree: "+err.Error())
 		}
 		if err = raiz.Borrar(".git"); err != nil {
-			return res, errMigrar("migrar_copia", "no se pudo sacar el .git viejo: "+err.Error())
+			return res, errMigrar("migrar_copia", "could not move the old .git out: "+err.Error())
 		}
 		deshacer = append(deshacer, func() error {
 			if e := raiz.BorrarArbol(".git"); e != nil {
-				return errMigrar("migrar_git", "no se pudo sacar el .git nuevo: "+e.Error())
+				return errMigrar("migrar_git", "could not move the new .git out: "+e.Error())
 			}
 			if e := raiz.Crear(".git", foto.enlace, 0o644); e != nil {
-				return errMigrar("migrar_git", "no se pudo reponer el archivo .git original: "+e.Error())
+				return errMigrar("migrar_git", "could not restore the original .git file: "+e.Error())
 			}
 			return nil
 		})
 		if err = raiz.Renombrar(".git.migrando", ".git"); err != nil {
-			return res, errMigrar("migrar_copia", "no se pudo poner el .git nuevo: "+err.Error())
+			return res, errMigrar("migrar_copia", "could not put the new .git in place: "+err.Error())
 		}
 		darDueño(w.Worktree)
 		// Lo que quedó en el worktree es lo que se leyó con la caja detenida.
 		if g, _, e := st.leerGit(WI{Worktree: w.Worktree}); e != nil || g != foto.git {
-			err = errMigrar("migrar_verificacion", "HEAD no quedó en el mismo commit y rama después de convertir")
+			err = errMigrar("migrar_verificacion", "HEAD was not left on the same commit and branch after converting")
 			return res, err
 		}
 		if b, e := raiz.Leer(".git/index", 1<<30); e != nil || !bytes.Equal(b, foto.indice) {
-			err = errMigrar("migrar_verificacion", "el índice no quedó igual después de convertir")
+			err = errMigrar("migrar_verificacion", "the index was not left the same after converting")
 			return res, err
 		}
-		res.Avisos = append(res.Avisos, "el clon nuevo trae la rama actual, "+o(w.PRTarget, "la rama destino")+" y lo que estaba sin commitear; el stash y las otras ramas locales siguen en "+u.raiz)
+		res.Avisos = append(res.Avisos, "the new clone brings the current branch, "+o(w.PRTarget, "the target branch")+" and what was uncommitted; the stash and the other local branches stay in "+u.raiz)
 	}
 
 	// La caja vieja se guarda con otro nombre hasta que la nueva esté verificada.
@@ -281,14 +281,14 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 		}
 		deshacer = append(deshacer, func() error {
 			if e := m.Docker.Renombrar(ctx, id+sufijoPrevia, id); e != nil {
-				return errMigrar("migrar_git", "la caja vieja quedó como box-"+id+sufijoPrevia+": "+mensajeDe(e))
+				return errMigrar("migrar_git", "the old box was kept as box-"+id+sufijoPrevia+": "+mensajeDe(e))
 			}
 			return nil
 		})
 	}
 	deshacer = append(deshacer, func() error {
 		if e := m.Docker.Quitar(ctx, id); e != nil {
-			return errMigrar("migrar_git", "no se pudo borrar la caja nueva box-"+id+": "+mensajeDe(e))
+			return errMigrar("migrar_git", "could not delete the new box box-"+id+": "+mensajeDe(e))
 		}
 		return nil
 	})
@@ -297,12 +297,12 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 	}
 	mont, e := m.Docker.Montajes(id)
 	if e != nil {
-		err = errMigrar("migrar_montajes", "no se pudieron leer los montajes de la caja nueva: "+mensajeDe(e))
+		err = errMigrar("migrar_montajes", "could not read the mounts of the new box: "+mensajeDe(e))
 		return res, err
 	}
 	res.Montajes = mont
 	if x := montajeDeGitAjeno(mont, w.Worktree); x != "" {
-		err = errMigrar("migrar_montajes", "la caja nueva tiene montado "+x+": un .git fuera de su worktree")
+		err = errMigrar("migrar_montajes", "the new box has "+x+" mounted: a .git outside its worktree")
 		return res, err
 	}
 	ahora := m.ahora()
@@ -312,7 +312,7 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 	// La rama de salida no se toma del HEAD: a esta altura lo pudo mover el agente. Si el
 	// estado no traía una, vale branchPrefix+ID.
 	w.Enfriada, w.EnfriadaDesde = false, ""
-	w.evento(ahora, "migrar", ModeloClon, map[bool]string{true: "worktree convertido en clon propio; ", false: ""}[res.Convertir]+"caja recreada sin el .git del clon")
+	w.evento(ahora, "migrar", ModeloClon, map[bool]string{true: "worktree converted to its own clone; ", false: ""}[res.Convertir]+"box recreated without the clone's .git")
 	w.Actualizado = ahora.Format(time.RFC3339)
 	if err = st.Save(w); err != nil {
 		return res, err
@@ -320,11 +320,11 @@ func (m Migracion) Migrar(ctx context.Context, st Store, id string, aplicar bool
 	// Ya no hay vuelta atrás que hacer: la caja vieja se va.
 	if estadoPrevio != "" {
 		if e := m.Docker.Quitar(ctx, id+sufijoPrevia); e != nil {
-			res.Avisos = append(res.Avisos, "no se pudo borrar box-"+id+sufijoPrevia+": borrala a mano ("+mensajeDe(e)+")")
+			res.Avisos = append(res.Avisos, "could not delete box-"+id+sufijoPrevia+": delete it by hand ("+mensajeDe(e)+")")
 		}
 	}
 	res.Recreada, res.Modelo = true, w.Modelo
-	res.Avisos = append(res.Avisos, "la caja es nueva: lo instalado adentro se perdió, corré `boxd --docker --aplicar preparar --wi "+id+"`")
+	res.Avisos = append(res.Avisos, "the box is new: what was installed inside is lost, run `boxd --docker --apply prepare --wi "+id+"`")
 	return res, nil
 }
 
@@ -339,7 +339,7 @@ func (m Migracion) fotografiar(ctx context.Context, st Store, w WI, u ubicGit) (
 	nombre, mail := "", ""
 	enlace, err := leerConfinado(w.Worktree, ".git", 4096)
 	if err != nil {
-		return foto, "", "", errMigrar("migrar_git", "no se pudo leer el .git de "+w.Worktree)
+		return foto, "", "", errMigrar("migrar_git", "could not read the .git of "+w.Worktree)
 	}
 	foto.enlace = enlace
 	const intentos = 3
@@ -352,7 +352,7 @@ func (m Migracion) fotografiar(ctx context.Context, st Store, w WI, u ubicGit) (
 		// El índice viaja como un commit: así llegan también los archivos que solo están en stage.
 		if _, err := e.enCaja(ctx, w, nil, "sh", "-c",
 			`set -e; t=$(git write-tree); c=$(git -c user.name=boxd -c user.email=boxd@localhost commit-tree "$t" -p HEAD -m "boxd: indice"); git update-ref `+refIndiceCaja+` "$c"`); err != nil {
-			return foto, "", "", errMigrar("migrar_indice", "la caja no pudo guardar el índice (¿hay un merge sin resolver?): "+mensajeDe(err))
+			return foto, "", "", errMigrar("migrar_indice", "the box could not save the index (is there an unresolved merge?): "+mensajeDe(err))
 		}
 		nombre, _ = e.enCaja(ctx, w, nil, "git", "config", "user.name")
 		mail, _ = e.enCaja(ctx, w, nil, "git", "config", "user.email")
@@ -370,14 +370,14 @@ func (m Migracion) fotografiar(ctx context.Context, st Store, w WI, u ubicGit) (
 		}
 		indice, err := leerConfinado(u.raiz, filepath.Join(u.dir, "index"), 1<<30)
 		if err != nil {
-			return foto, "", "", errMigrar("migrar_git", "no se pudo leer el índice de la caja: "+err.Error())
+			return foto, "", "", errMigrar("migrar_git", "could not read the box index: "+err.Error())
 		}
 		if g.SHA == importado && indiceEs(ctx, repo, indice, refIndice) {
 			foto.git, foto.indice = g, indice
 			return foto, limpiarIdentidad(nombre), limpiarIdentidad(mail), nil
 		}
 	}
-	return foto, "", "", errMigrar("migrar_en_movimiento", "la caja siguió commiteando mientras se la detenía ("+itoa(intentos)+" intentos): pará al agente y repetí")
+	return foto, "", "", errMigrar("migrar_en_movimiento", "the box kept committing while it was being stopped ("+itoa(intentos)+" attempts): stop the agent and repeat")
 }
 
 func limpiarIdentidad(s string) string {
@@ -407,7 +407,7 @@ func indiceEs(ctx context.Context, repo string, indice []byte, ref string) bool 
 // (los que llegaron por bundle): el commit, la rama destino y lo que estaba en stage.
 func armarClon(ctx context.Context, repo, tmp string, w WI, foto fotoDeLaCaja, remoto, nombre, mail string) error {
 	if _, err := salidaGit(ctx, gitNeutro("", "init", "-q", tmp)); err != nil {
-		return errMigrar("migrar_git", "no se pudo crear el repo nuevo: "+mensajeDe(err))
+		return errMigrar("migrar_git", "could not create the new repo: "+mensajeDe(err))
 	}
 	nuevo := filepath.Join(tmp, ".git")
 	git := func(args ...string) error {
@@ -441,22 +441,22 @@ func armarClon(ctx context.Context, repo, tmp string, w WI, foto fotoDeLaCaja, r
 	}
 	for _, p := range pasos {
 		if err := git(p...); err != nil {
-			return errMigrar("migrar_git", "git "+p[0]+" falló en el repo nuevo: "+mensajeDe(err))
+			return errMigrar("migrar_git", "git "+p[0]+" failed in the new repo: "+mensajeDe(err))
 		}
 	}
 	if err := os.WriteFile(filepath.Join(nuevo, "index"), foto.indice, 0o644); err != nil {
 		return err
 	}
 	_ = os.MkdirAll(filepath.Join(nuevo, "info"), 0o755)
-	if err := os.WriteFile(filepath.Join(nuevo, "info", "exclude"), []byte("# agent-box: reportes y evidencia de la caja\n.caja/\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(nuevo, "info", "exclude"), []byte("# agent-box: reports and evidence of the box\n.caja/\n"), 0o644); err != nil {
 		return err
 	}
 	// Entero y autosuficiente antes de entrar al worktree: el commit, y cada archivo del índice.
 	if g, err := salidaGit(ctx, gitNeutro("", "--git-dir="+nuevo, "rev-parse", "HEAD")); err != nil || g != foto.git.SHA {
-		return errMigrar("migrar_verificacion", "el repo nuevo no quedó en el commit "+corto(foto.git.SHA))
+		return errMigrar("migrar_verificacion", "the new repo was not left at commit "+corto(foto.git.SHA))
 	}
 	if err := git("rev-list", "--objects", "--quiet", foto.git.SHA); err != nil {
-		return errMigrar("migrar_verificacion", "al repo nuevo le faltan objetos del commit")
+		return errMigrar("migrar_verificacion", "the new repo is missing objects of the commit")
 	}
 	if !indiceEs(ctx, nuevo, foto.indice, "HEAD") {
 		// El índice no es el del commit (hay cosas en stage): alcanza con que sus objetos estén.
@@ -465,7 +465,7 @@ func armarClon(ctx context.Context, repo, tmp string, w WI, foto fotoDeLaCaja, r
 		_, err := salidaGit(ctx, gitNeutro("", "--git-dir="+nuevo, "write-tree"), "GIT_INDEX_FILE="+tmpIdx)
 		os.Remove(tmpIdx)
 		if err != nil {
-			return errMigrar("migrar_verificacion", "al repo nuevo le faltan objetos de lo que estaba en stage")
+			return errMigrar("migrar_verificacion", "the new repo is missing objects of what was staged")
 		}
 	}
 	return nil
@@ -524,7 +524,7 @@ func ResolverMigracion(st Store, id string, ahora time.Time) (WI, error) {
 		return WI{}, err
 	}
 	if ocupado {
-		return WI{}, &Error{Codigo: "en_curso", Mensaje: "boxd está corriendo algo sobre " + id}
+		return WI{}, &Error{Codigo: "en_curso", Mensaje: "boxd is running something on " + id}
 	}
 	defer suelta()
 	w, err := st.Load(id)
@@ -532,7 +532,7 @@ func ResolverMigracion(st Store, id string, ahora time.Time) (WI, error) {
 		return w, err
 	}
 	if w.MigracionRota == nil {
-		return w, errMigrar("uso", "la caja "+id+" no tiene una migración rota")
+		return w, errMigrar("uso", "box "+id+" has no broken migration")
 	}
 	w.evento(ahora, "migrar", "resuelta", w.MigracionRota.Detalle)
 	w.MigracionRota = nil

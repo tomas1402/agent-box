@@ -397,7 +397,7 @@ func TestPRQueFallaNoDejaElWIListo(t *testing.T) {
 	if len(reg.Llamadas) != 3 || strings.Contains(strings.Join(reg.Llamadas[2], " "), "work-item update") {
 		t.Fatalf("llamadas %v", reg.Llamadas)
 	}
-	if !strings.Contains(inf.Detalle, "pr rechazado") {
+	if !strings.Contains(inf.Detalle, "pr rejected") {
 		t.Fatalf("el error del proveedor tiene que verse: %q", inf.Detalle)
 	}
 }

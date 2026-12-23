@@ -13,7 +13,7 @@ import (
 
 // capacidades dice qué entiende este binario, para que el plugin de avisos y los
 // scripts de deploy sepan si ya corre la versión con los campos nuevos del latido.
-var capacidades = []string{"preflight", "fallo", "capacidad", "cola", "enfriar", "quemar", "harness", "quieta"}
+var capacidades = []string{"preflight", "fallo", "capacidad", "cola", "enfriar", "quemar", "harness", "quieta", "reserve"}
 
 // rutaMeminfo y rutaBoxEnv se cambian en los tests.
 var (
@@ -43,7 +43,7 @@ func partirDNS(s string) []string {
 	return out
 }
 
-// raizWorktrees: la opción, o WORKSPACE/wt de box.env. Vacía: quemar no borra nada.
+// raizWorktrees: la opción, o WORKSPACE/wt de box.env. Vacía: burn no borra nada.
 func raizWorktrees(opcion string) string {
 	if strings.TrimSpace(opcion) != "" {
 		return opcion
@@ -67,7 +67,7 @@ func conCola(n *reloj.Nodo, cajas []reloj.WI) []reloj.WI {
 	return cajas
 }
 
-// QuietaDiasPorDefecto: desde cuántos días sin actividad `lista` marca una caja como quieta.
+// QuietaDiasPorDefecto: desde cuántos días sin actividad `list` marca una caja como quieta.
 const QuietaDiasPorDefecto = 7
 
 // conQuietas marca las cajas sin actividad real hace dias días o más. Solo informa.
@@ -83,13 +83,13 @@ func conQuietas(cajas []reloj.WI, dias int, ahora time.Time) []reloj.WI {
 	return cajas
 }
 
-// verboHarness lleva a una caja viva un cambio de cmd o memMb del harness. Sin --aplicar
+// verboHarness lleva a una caja viva un cambio de cmd o memMb del harness. Sin --apply
 // muestra la diferencia.
 func verboHarness(st reloj.Store, aplicar bool, args []string, stdout, stderr io.Writer, jsonOut bool) int {
 	sub := flag.NewFlagSet("harness", flag.ContinueOnError)
 	sub.SetOutput(stderr)
 	wi := sub.String("wi", "", "")
-	cfg := sub.String("config", "", "el harness nuevo, fuera del worktree")
+	cfg := sub.String("config", "", "the new harness, outside the worktree")
 	if err := sub.Parse(args); err != nil {
 		return 2
 	}
@@ -104,14 +104,14 @@ func verboHarness(st reloj.Store, aplicar bool, args []string, stdout, stderr io
 }
 
 func verboRetomar(ctx context.Context, st reloj.Store, dk reloj.Docker, conDocker bool, dns []string, args []string, stdout, stderr io.Writer, jsonOut bool) int {
-	sub := flag.NewFlagSet("retomar", flag.ContinueOnError)
+	sub := flag.NewFlagSet("resume", flag.ContinueOnError)
 	sub.SetOutput(stderr)
 	wi := sub.String("wi", "", "")
 	if err := sub.Parse(args); err != nil {
 		return 2
 	}
 	if !conDocker {
-		return escribir(stdout, jsonOut, "retomar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "retomar exige --docker"})
+		return escribir(stdout, jsonOut, "retomar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "resume requires --docker"})
 	}
 	if _, err := st.Load(*wi); err != nil {
 		return escribir(stdout, jsonOut, "retomar", false, nil, err)
@@ -124,14 +124,14 @@ func verboRetomar(ctx context.Context, st reloj.Store, dk reloj.Docker, conDocke
 }
 
 func verboEnfriar(ctx context.Context, st reloj.Store, obs reloj.GitCLI, dk reloj.Calefactor, n *reloj.Nodo, conDocker, aplicar bool, minutos int, contenedor string, args []string, stdout, stderr io.Writer, jsonOut bool) int {
-	sub := flag.NewFlagSet("enfriar", flag.ContinueOnError)
+	sub := flag.NewFlagSet("cool", flag.ContinueOnError)
 	sub.SetOutput(stderr)
-	wi := sub.String("wi", "", "solo esta caja")
+	wi := sub.String("wi", "", "only this box")
 	if err := sub.Parse(args); err != nil {
 		return 2
 	}
 	if !conDocker {
-		return escribir(stdout, jsonOut, "enfriar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "enfriar exige --docker"})
+		return escribir(stdout, jsonOut, "enfriar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "cool requires --docker"})
 	}
 	if minutos <= 0 {
 		return escribir(stdout, jsonOut, "enfriar", true, map[string]any{"apagado": true, "cajas": []reloj.ResultadoEnfriar{}}, nil)
@@ -145,18 +145,18 @@ func verboEnfriar(ctx context.Context, st reloj.Store, obs reloj.GitCLI, dk relo
 }
 
 func verboQuemar(ctx context.Context, st reloj.Store, q reloj.Quemador, conDocker, aplicar bool, args []string, stdout, stderr io.Writer, jsonOut bool) int {
-	sub := flag.NewFlagSet("quemar", flag.ContinueOnError)
+	sub := flag.NewFlagSet("burn", flag.ContinueOnError)
 	sub.SetOutput(stderr)
-	wi := sub.String("wi", "", "la caja a quemar (cerrada)")
-	cerradas := sub.Bool("cerradas", false, "todas las cajas cerradas que todavía no se quemaron")
+	wi := sub.String("wi", "", "the box to burn (closed)")
+	cerradas := sub.Bool("closed", false, "every closed box not burned yet")
 	if err := sub.Parse(args); err != nil {
 		return 2
 	}
 	if (*wi == "") == !*cerradas {
-		return escribir(stdout, jsonOut, "quemar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "quemar --wi ID | quemar --cerradas"})
+		return escribir(stdout, jsonOut, "quemar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "burn --wi ID | burn --closed"})
 	}
 	if aplicar && !conDocker {
-		return escribir(stdout, jsonOut, "quemar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "quemar --aplicar exige --docker (borra el contenedor)"})
+		return escribir(stdout, jsonOut, "quemar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "burn --apply requires --docker (it removes the container)"})
 	}
 	if *wi != "" {
 		p, err := q.Quemar(ctx, st, *wi, aplicar, false)

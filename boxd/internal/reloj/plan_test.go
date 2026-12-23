@@ -83,8 +83,8 @@ func TestPlanConHuecosListaTodosLosProblemas(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	j := strings.Join(pr, "\n")
-	for _, q := range []string{"AC1: tiene más de un journey", "sin stack", "sin datos", "sin título", "AC2: no tiene journey",
-		"AC3: no tiene journey", "AC9: el journey es de un criterio que la US no tiene", "el stack tiene que ser local"} {
+	for _, q := range []string{"AC1: has more than one journey", "no stack", "no data", "no title", "AC2: has no journey",
+		"AC3: has no journey", "AC9: the journey belongs to a criterion the US does not have", "the stack has to be local"} {
 		if !strings.Contains(j, q) {
 			t.Errorf("falta %q en:\n%s", q, j)
 		}
@@ -93,7 +93,7 @@ func TestPlanConHuecosListaTodosLosProblemas(t *testing.T) {
 
 func TestPlanDuplicadoPorTituloYVacio(t *testing.T) {
 	pr := problemasDePlan([]string{"AC1: a"}, planArchivo{}, nil)
-	if len(pr) != 1 || !strings.Contains(pr[0], "no tiene journeys") {
+	if len(pr) != 1 || !strings.Contains(pr[0], "has no journeys") {
 		t.Fatalf("%v", pr)
 	}
 }

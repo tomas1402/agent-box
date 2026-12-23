@@ -28,11 +28,11 @@ func Cerrar(ctx context.Context, st Store, id string, sal Salida, g interface {
 	// Un listo (PR abierto por publicar) se cierra cuando ese PR se mergea: es el camino
 	// normal para quemar la caja.
 	if w.Fase == Cerrado {
-		return w, "", &Error{Codigo: "ya_terminado", Mensaje: "el WI ya esta " + string(w.Fase)}
+		return w, "", &Error{Codigo: "ya_terminado", Mensaje: "the WI is already " + string(w.Fase)}
 	}
 	prov, ok := ProveedorDe(w.Tracker)
 	if !ok || sal == nil {
-		return w, "", &Error{Codigo: "tracker_desconocido", Mensaje: "sin proveedor para leer el PR"}
+		return w, "", &Error{Codigo: "tracker_desconocido", Mensaje: "no provider to read the PR"}
 	}
 	// La rama: la dada, la del estado, o (publicado a mano, sin rama guardada) la de los PR
 	// hacia el destino cuyo nombre trae el id del WI.
@@ -74,32 +74,32 @@ func Cerrar(ctx context.Context, st Store, id string, sal Salida, g interface {
 		prs = propios
 		rama = strings.Join(nombres, ", ")
 		if rama == "" {
-			rama = "(ninguna rama con el id " + w.ID + ")"
+			rama = "(no branch with id " + w.ID + ")"
 		}
 	}
 	var mergeado *PRVisto
 	for _, p := range prs {
 		p := p
 		if p.Estado == "abierto" {
-			return w, "", &Error{Codigo: "pr_abierto", Mensaje: "la rama " + rama + " tiene un PR abierto (" + p.URL + "): no se cierra"}
+			return w, "", &Error{Codigo: "pr_abierto", Mensaje: "branch " + rama + " has an open PR (" + p.URL + "): not closing"}
 		}
 		if p.Estado == "mergeado" && mergeado == nil {
 			mergeado = &p
 		}
 	}
 	if mergeado == nil {
-		return w, "", &Error{Codigo: "sin_pr", Mensaje: "la rama " + rama + " no tiene PR mergeado hacia " + w.PRTarget}
+		return w, "", &Error{Codigo: "sin_pr", Mensaje: "branch " + rama + " has no PR merged into " + w.PRTarget}
 	}
-	nota := "worktree borrado; ramas: " + rama
+	nota := "worktree deleted; branches: " + rama
 	// El commit que el tracker confirmó mergeado: quemar lo usa para saber que la rama
 	// local (con o sin worktree) no tiene nada que no esté en el remoto.
 	headMergeado := mergeado.Head
 	if _, e := os.Stat(filepath.Join(w.Worktree, ".git")); e == nil && g != nil {
 		head := g.Head(ctx, w.Worktree)
 		if head != "" && mergeado.Head != "" && head != mergeado.Head {
-			return w, "", &Error{Codigo: "commits_sin_mergear", Mensaje: "el worktree esta en " + head + " y el PR mergeado en " + mergeado.Head}
+			return w, "", &Error{Codigo: "commits_sin_mergear", Mensaje: "the worktree is at " + head + " and the PR was merged at " + mergeado.Head}
 		}
-		nota = "worktree en el commit mergeado"
+		nota = "worktree at the merged commit"
 	}
 	if !aplicar {
 		return w, mergeado.URL, nil
@@ -111,7 +111,7 @@ func Cerrar(ctx context.Context, st Store, id string, sal Salida, g interface {
 	}
 	w.Actividad = nil
 	w.evento(ahora, "cerrar", "mergeado", mergeado.URL+"; "+nota)
-	w.ponerFase(Cerrado, ahora, "PR mergeado por fuera del reloj")
+	w.ponerFase(Cerrado, ahora, "PR merged outside the clock")
 	return w, mergeado.URL, st.Save(w)
 }
 
@@ -124,10 +124,10 @@ func Olvidar(st Store, id string, viva bool, aplicar bool) (string, error) {
 		return "", err
 	}
 	if _, err := os.Stat(p); err != nil {
-		return "", &Error{Codigo: "wi_no_admitido", Mensaje: "no hay estado para " + id}
+		return "", &Error{Codigo: "wi_no_admitido", Mensaje: "there is no state for " + id}
 	}
 	if viva {
-		return "", &Error{Codigo: "caja_viva", Mensaje: "la caja box-" + id + " sigue viva: caja baja primero"}
+		return "", &Error{Codigo: "caja_viva", Mensaje: "box box-" + id + " is still alive: run box remove first"}
 	}
 	dest := filepath.Join(st.Dir, "olvidados", id+"."+time.Now().Format("20060102-150405")+".json")
 	if !aplicar {

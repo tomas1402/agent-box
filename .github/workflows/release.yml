@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - name: el tag tiene que estar en main
+      - name: the tag must be in main
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - uses: actions/setup-go@v5
         with: {go-version: "1.22"}

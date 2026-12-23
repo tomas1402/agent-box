@@ -13,7 +13,7 @@ import (
 // Solo estas líneas de la salida de un gate entran al comentario. Las escriben
 // las herramientas de la caja (lint-diff, jest-nuevos). El resto de la cola no
 // se copia nunca: ahí puede aparecer un secreto.
-var prefijosDeNota = []string{"jest: ", "lint: ", "ya estaba roto en ", "inestable "}
+var prefijosDeNota = []string{"jest: ", "lint: ", "already broken in ", "flaky "}
 
 const topeNotas = 6
 
@@ -103,11 +103,11 @@ func armarDiscusion(ctx context.Context, w WI, inf Informe, opt Opciones) string
 	if rama == "" {
 		rama = w.BranchPrefix + w.ID
 	}
-	fmt.Fprintf(&b, "<b>Reloj %s: gates en verde, PR abierto de <code>%s</code> a <code>%s</code></b>",
+	fmt.Fprintf(&b, "<b>Clock %s: gates green, PR opened from <code>%s</code> to <code>%s</code></b>",
 		html.EscapeString(w.ID), html.EscapeString(rama), html.EscapeString(w.PRTarget))
 
 	if cambia := seccion(opt.Descripcion, "Qué cambia"); len(cambia) > 0 {
-		b.WriteString("<p><b>Qué cambia</b></p>")
+		b.WriteString("<p><b>What changes</b></p>")
 		lista(&b, cambia)
 	}
 
@@ -128,7 +128,7 @@ func armarDiscusion(ctx context.Context, w WI, inf Informe, opt Opciones) string
 			if tocados[a.Ruta] {
 				for i, t := range a.Titulos {
 					if i == 8 {
-						propios = append(propios, fmt.Sprintf("y %d más en %s", len(a.Titulos)-8, a.Ruta))
+						propios = append(propios, fmt.Sprintf("and %d more in %s", len(a.Titulos)-8, a.Ruta))
 						break
 					}
 					propios = append(propios, recortar(t, 160))
@@ -137,26 +137,26 @@ func armarDiscusion(ctx context.Context, w WI, inf Informe, opt Opciones) string
 				resto = append(resto, fmt.Sprintf("%s (%d)", a.Ruta, a.Pasaron))
 			}
 		}
-		fmt.Fprintf(&b, "<p><b>E2E: %d pasaron, ninguno salteado</b></p>", total)
+		fmt.Fprintf(&b, "<p><b>E2E: %d passed, none skipped</b></p>", total)
 		if len(propios) > 0 {
-			b.WriteString("<p>De esta rama:</p>")
+			b.WriteString("<p>From this branch:</p>")
 			lista(&b, propios)
 		}
 		if len(resto) > 0 {
-			b.WriteString("<p>Ya existentes, corridos de nuevo: " + html.EscapeString(strings.Join(resto, ", ")) + "</p>")
+			b.WriteString("<p>Already existing, run again: " + html.EscapeString(strings.Join(resto, ", ")) + "</p>")
 		}
 	}
 
 	b.WriteString(tablaPorAC(w, estadoPorAC(resultadosDe(inf.E2ERuta))))
 
-	b.WriteString("<p><b>Gates corridos por el reloj, fuera de la sesión del agente</b></p><ul>")
+	b.WriteString("<p><b>Gates run by the clock, outside the agent session</b></p><ul>")
 	for _, g := range inf.Gates {
 		fmt.Fprintf(&b, "<li>%s: ", html.EscapeString(g.Nombre))
 		switch {
 		case g.Preexisting:
-			fmt.Fprintf(&b, "exit %d, igual que en la base", g.Exit)
+			fmt.Fprintf(&b, "exit %d, same as on the base", g.Exit)
 		case g.Reemplazado:
-			b.WriteString("reemplazado por un viaje nuevo")
+			b.WriteString("replaced by a new journey")
 		case g.Exit == 0:
 			b.WriteString("ok")
 		default:
@@ -181,14 +181,14 @@ func armarDiscusion(ctx context.Context, w WI, inf Informe, opt Opciones) string
 		}
 	}
 	if len(notas) > 0 {
-		b.WriteString("<p><b>Avisos de los gates</b></p>")
+		b.WriteString("<p><b>Gate warnings</b></p>")
 		lista(&b, notas)
 	}
 	if revisar := seccion(opt.Descripcion, "A tener en cuenta al revisar"); len(revisar) > 0 {
-		b.WriteString("<p><b>A tener en cuenta al revisar</b></p>")
+		b.WriteString("<p><b>Things to check when reviewing</b></p>")
 		lista(&b, revisar)
 	}
-	b.WriteString("<p>Nada fue mergeado ni deployado.</p>")
+	b.WriteString("<p>Nothing was merged or deployed.</p>")
 	return b.String()
 }
 
@@ -207,7 +207,7 @@ func Comentar(ctx context.Context, st Store, id string, inf Informe, opt Opcione
 		return txt, &Error{Codigo: "tracker_desconocido", Mensaje: w.Tracker.Provider}
 	}
 	if w.NumeroTicket() == "" {
-		return txt, &Error{Codigo: "sin_ticket", Mensaje: "la caja " + w.ID + " no tiene work item: no hay dónde comentar"}
+		return txt, &Error{Codigo: "sin_ticket", Mensaje: "box " + w.ID + " has no work item: there is nowhere to comment"}
 	}
 	return txt, opt.Salida.Comentar(ctx, prov.Comentario(w, txt))
 }

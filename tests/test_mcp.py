@@ -37,30 +37,36 @@ class Mcp(unittest.TestCase):
         self.assertEqual(len(rs), 2)
         self.assertEqual(rs[0]["result"]["serverInfo"]["name"], "agent-box")
         nombres = {t["name"] for t in rs[1]["result"]["tools"]}
-        self.assertIn("box_estado", nombres)
-        self.assertFalse(any("reiniciar" in n or "firewall" in n for n in nombres))
+        self.assertIn("box_status", nombres)
+        self.assertFalse(any("restart" in n or "firewall" in n for n in nombres))
 
     def test_call_arma_el_argv_de_boxctl(self):
         rs = self.sesion({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                          "params": {"name": "box_estado", "arguments": {"nodo": "nodo-a"}}})
+                          "params": {"name": "box_status", "arguments": {"node": "nodo-a"}}})
         r = rs[0]["result"]
         self.assertFalse(r["isError"])
-        self.assertEqual(r["structuredContent"]["datos"]["argv"], ["--json", "--nodo", "nodo-a", "estado"])
+        self.assertEqual(r["structuredContent"]["datos"]["argv"], ["--json", "--node", "nodo-a", "status"])
 
     def test_alta_sin_aplicar_no_pasa_aplicar(self):
         rs = self.sesion({"jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                          "params": {"name": "box_worker_alta", "arguments": {"repo": "r", "rama": "b"}}})
-        self.assertNotIn("--aplicar", rs[0]["result"]["structuredContent"]["datos"]["argv"])
+                          "params": {"name": "box_worker_create", "arguments": {"repo": "r", "branch": "b"}}})
+        self.assertNotIn("--apply", rs[0]["result"]["structuredContent"]["datos"]["argv"])
 
     def test_error_del_contrato_es_iserror(self):
         rs = self.sesion({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-                          "params": {"name": "box_estado", "arguments": {"nodo": "caja-rota"}}})
+                          "params": {"name": "box_status", "arguments": {"node": "caja-rota"}}})
         self.assertTrue(rs[0]["result"]["isError"])
         self.assertEqual(rs[0]["result"]["structuredContent"]["error"]["codigo"], "nodo_inalcanzable")
 
+    def test_old_spanish_argument_is_unknown(self):
+        rs = self.sesion({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                          "params": {"name": "box_worker_create",
+                                     "arguments": {"repo": "r", "branch": "b", "aplicar": True}}})
+        self.assertEqual(rs[0]["error"]["code"], -32602)
+
     def test_argumento_faltante(self):
         rs = self.sesion({"jsonrpc": "2.0", "id": 6, "method": "tools/call",
-                          "params": {"name": "box_estado", "arguments": {}}})
+                          "params": {"name": "box_status", "arguments": {}}})
         self.assertEqual(rs[0]["error"]["code"], -32602)
 
 

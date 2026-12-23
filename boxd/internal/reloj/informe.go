@@ -21,17 +21,17 @@ const DirEvidencia = ".caja/evidencia"
 // captura o un video: un JSON no alcanza para aprobar una UI que nadie vio.
 func chequearEvidenciaInforme(w WI) (string, string) {
 	if w.Plan == nil || len(w.Plan.Journeys) == 0 {
-		return "informe_sin_plan", "la regla informe exige un plan validado, con un journey por criterio"
+		return "informe_sin_plan", "the informe rule requires a validated plan, with one journey per criterion"
 	}
 	archivos, err := listarEvidencia(w.Worktree)
 	if err != nil {
-		return "informe_sin_evidencia", "no se pudo leer " + DirEvidencia
+		return "informe_sin_evidencia", "could not read " + DirEvidencia
 	}
 	var faltan []string
 	for _, j := range w.Plan.Journeys {
 		k := ClaveAC(j.Titulo)
 		if k == "" {
-			faltan = append(faltan, "journey sin AC")
+			faltan = append(faltan, "journey without AC")
 			continue
 		}
 		hits := deEsteAC(archivos, k)
@@ -40,11 +40,11 @@ func chequearEvidenciaInforme(w WI) (string, string) {
 			continue
 		}
 		if superficieUI(j) && !tieneVisual(hits) {
-			faltan = append(faltan, k+":sin-captura")
+			faltan = append(faltan, k+":no-screenshot")
 		}
 	}
 	if len(faltan) > 0 {
-		return "informe_sin_evidencia", strings.Join(faltan, ", ") + ": falta archivo en " + DirEvidencia + " (captura si el journey toca pantalla)"
+		return "informe_sin_evidencia", strings.Join(faltan, ", ") + ": missing file in " + DirEvidencia + " (a screenshot if the journey touches a screen)"
 	}
 	return "", ""
 }
@@ -408,7 +408,7 @@ func renderTablero(ancla WI, piezas []piezaInforme) string {
 	if strings.TrimSpace(ancla.Feature) != "" && len(piezas) > 1 {
 		titulo = ancla.Feature
 	}
-	b.WriteString("<!doctype html><html lang=\"es\"><head><meta charset=\"utf-8\">")
+	b.WriteString("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">")
 	b.WriteString("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">")
 	fmt.Fprintf(&b, "<title>%s</title>", html.EscapeString(titulo))
 	b.WriteString("<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">")
@@ -427,16 +427,16 @@ func renderTablero(ancla WI, piezas []piezaInforme) string {
 		}
 		fmt.Fprintf(&b, "<input class=\"sel\" type=\"radio\" name=\"ver\" id=\"%s\"%s>", v.id, checked)
 	}
-	b.WriteString("<div class=\"app\"><header class=\"bar\"><p class=\"marca\">Caja</p>")
+	b.WriteString("<div class=\"app\"><header class=\"bar\"><p class=\"marca\">Box</p>")
 	fmt.Fprintf(&b, "<h1>%s</h1>", html.EscapeString(titulo))
 	fmt.Fprintf(&b, "<p class=\"pill\">%d PR</p>", len(piezas))
-	b.WriteString("<p class=\"pill novota\">No vota</p></header><nav class=\"riel\">")
+	b.WriteString("<p class=\"pill novota\">No vote</p></header><nav class=\"riel\">")
 	for i, p := range piezas {
 		tono := tonosPR[i%len(tonosPR)]
 		fmt.Fprintf(&b, "<section class=\"pr\" style=\"--tono:%s\">", tono)
 		fmt.Fprintf(&b, "<p class=\"prcab\"><span>%02d · %s</span>", i+1, html.EscapeString(p.w.ID))
 		if p.w.ID == ancla.ID {
-			b.WriteString("<em class=\"este\">este</em>")
+			b.WriteString("<em class=\"este\">this one</em>")
 		}
 		b.WriteString("</p>")
 		fmt.Fprintf(&b, "<p class=\"prname\">%s</p>", html.EscapeString(tituloInforme(p.w)))
@@ -461,11 +461,11 @@ func renderTablero(ancla WI, piezas []piezaInforme) string {
 		fmt.Fprintf(&b, "<div class=\"telon\"><p><span class=\"n\">%02d</span><span class=\"quien\">%s</span></p><p>%s",
 			v.pr+1, html.EscapeString(tituloInforme(piezas[v.pr].w)), html.EscapeString(v.ac))
 		if n := len(v.visual); n > 1 {
-			fmt.Fprintf(&b, " · %d capturas", n)
+			fmt.Fprintf(&b, " · %d screenshots", n)
 		}
 		b.WriteString("</p></div>")
 		if len(v.visual) == 0 {
-			b.WriteString("<div class=\"vacio\">Sin captura</div>")
+			b.WriteString("<div class=\"vacio\">No screenshot</div>")
 		} else {
 			b.WriteString("<div class=\"marco\">")
 			for _, a := range v.visual {
@@ -512,7 +512,7 @@ func renderTablero(ancla WI, piezas []piezaInforme) string {
 			}
 			b.WriteString("</footer></blockquote>")
 		} else {
-			b.WriteString("<p class=\"sinnota\">Sin nota de revisión</p>")
+			b.WriteString("<p class=\"sinnota\">No review note</p>")
 		}
 		escribirGates(&b, p.gates)
 		for _, a := range v.otros {
@@ -526,7 +526,7 @@ func renderTablero(ancla WI, piezas []piezaInforme) string {
 			fmt.Fprintf(&b, "<details><summary>%s</summary><pre>%s</pre></details>",
 				html.EscapeString(a.nombre), html.EscapeString(string(cuerpo)))
 		}
-		b.WriteString("</div><p class=\"legal\">Este archivo no aprueba el PR. Lo aprueba la persona después de mirarlo.</p></div>")
+		b.WriteString("</div><p class=\"legal\">This file does not approve the PR. A person approves it after looking at it.</p></div>")
 	}
 	b.WriteString("</aside></div></body></html>")
 	return b.String()
@@ -539,7 +539,7 @@ func armarVistas(ancla WI, piezas []piezaInforme) []vistaAC {
 	for i, p := range piezas {
 		tono := tonosPR[i%len(tonosPR)]
 		archivos, _ := listarEvidencia(p.w.Worktree)
-		journeys := []Journey{{Titulo: "Sin criterios"}}
+		journeys := []Journey{{Titulo: "No criteria"}}
 		if p.w.Plan != nil && len(p.w.Plan.Journeys) > 0 {
 			journeys = p.w.Plan.Journeys
 		}
@@ -560,13 +560,13 @@ func armarVistas(ancla WI, piezas []piezaInforme) []vistaAC {
 			if len(journey.Stack) > 0 {
 				meta = append(meta, strings.Join(journey.Stack, " · "))
 			}
-			rojo, rojoSi := "sin rojo inicial", false
+			rojo, rojoSi := "no initial red", false
 			if h := p.w.Historial[k]; h != nil && h.Rojo {
-				rojo, rojoSi = "falló antes de pasar", true
+				rojo, rojoSi = "failed before passing", true
 			}
-			verde, verdeSi := "sin verde en el reporte", false
+			verde, verdeSi := "no green in the report", false
 			if p.final[k] == "passed" {
-				verde, verdeSi = "verde en el reporte", true
+				verde, verdeSi = "green in the report", true
 			}
 			v := vistaAC{
 				id: fmt.Sprintf("p%da%d", i, j), tono: tono, ac: ac, texto: texto,
@@ -610,9 +610,9 @@ func tituloInforme(w WI) string {
 		return t
 	}
 	if w.ID == "" {
-		return "Informe"
+		return "Report"
 	}
-	return "Informe " + w.ID
+	return "Report " + w.ID
 }
 
 func textoJourney(titulo, clave string) string {
@@ -632,7 +632,7 @@ func avisoCapturaChica(path string) string {
 	if !ok || (ancho >= 80 && alto >= 80) {
 		return ""
 	}
-	return fmt.Sprintf("captura de %d×%d, no se lee una pantalla", ancho, alto)
+	return fmt.Sprintf("%d×%d screenshot, too small to read a screen", ancho, alto)
 }
 
 func medidasPNG(path string) (int, int, bool) {
@@ -653,16 +653,16 @@ func medidasPNG(path string) (int, int, bool) {
 
 func escribirGates(b *strings.Builder, gates []GateInforme) {
 	if len(gates) == 0 {
-		b.WriteString("<p class=\"sinnota\">Sin gates en esta corrida</p>")
+		b.WriteString("<p class=\"sinnota\">No gates in this run</p>")
 		return
 	}
 	b.WriteString("<ul class=\"gates\">")
 	for _, g := range gates {
-		clase, marca := "mal", "falló"
+		clase, marca := "mal", "failed"
 		if g.Exit == 0 {
-			clase, marca = "ok", "en cero"
+			clase, marca = "ok", "exit zero"
 		} else if g.Preexisting {
-			marca = "ya estaba así"
+			marca = "already like that"
 		}
 		fmt.Fprintf(b, "<li class=\"%s\"><span>%s</span><b>%s</b></li>", clase, html.EscapeString(g.Nombre), marca)
 	}

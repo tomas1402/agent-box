@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 V=${1:-}
-[[ "$V" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "uso: $0 vX.Y.Z" >&2; exit 2; }
+[[ "$V" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "usage: $0 vX.Y.Z" >&2; exit 2; }
 mkdir -p dist
 # Sin el usuario de quien arma el paquete.
 if [[ "$(tar --version)" == *GNU* ]]; then duenio=(--owner=root:0 --group=root:0); else duenio=(--uid 0 --gid 0 --uname root --gname root); fi

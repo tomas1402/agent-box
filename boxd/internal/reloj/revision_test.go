@@ -352,7 +352,7 @@ func TestRepetirElAltaSinCommitBaseNoAdoptaElHead(t *testing.T) {
 	if w, _ = st.Load("123"); w.BaseSHA != "" {
 		t.Fatalf("el alta repetida adoptó %s como base", w.BaseSHA)
 	}
-	if cod, det := chequearReglas(ctx, w, GitCLI{Store: st}, time.Now(), nil); cod != codReglasGit || !strings.Contains(det, "--commit-base") {
+	if cod, det := chequearReglas(ctx, w, GitCLI{Store: st}, time.Now(), nil); cod != codReglasGit || !strings.Contains(det, "--base-commit") {
 		t.Fatalf("sin base confiable la regla no se evalúa: %q %q", cod, det)
 	}
 	// Con la base explícita del operador, la regla ve el commit sin tests.
@@ -593,7 +593,7 @@ func TestMigrarNoDaPorDeshechoLoQueNoPuedeConfirmar(t *testing.T) {
 	if dk.cajas["88"] != "exited" || dk.paradas == 0 {
 		t.Fatalf("con el estado desconocido se intenta parar igual: %v paradas=%d", dk.cajas, dk.paradas)
 	}
-	if w, _ := st.Load("88"); w.MigracionRota == nil || !strings.Contains(w.MigracionRota.Detalle, "no se pudo confirmar") {
+	if w, _ := st.Load("88"); w.MigracionRota == nil || !strings.Contains(w.MigracionRota.Detalle, "could not be confirmed") {
 		t.Fatalf("%+v", w.MigracionRota)
 	}
 	// docker vuelve a contestar después de parar: confirmado, Deshecho.

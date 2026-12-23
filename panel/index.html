@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cajas</title>
+<title>Boxes</title>
 <style>
   /* Sobrio. El color solo marca estado: verde se puede shipear o paso, ambar hay que mirar, rojo frena. */
   :root {
@@ -125,20 +125,20 @@
 </head>
 <body>
 <header>
-  <div class="marca"><b>Cajas</b></div>
+  <div class="marca"><b>Boxes</b></div>
   <div class="cifras" id="cifras"></div>
   <div class="reloj" id="reloj"><span class="pip"></span><span id="hora">-</span></div>
 </header>
 <div class="alertas" id="alertas"></div>
 <main>
   <div>
-    <section><h2>En la caja <span id="n-caja"></span></h2><div class="bloque" id="caja"></div></section>
-    <section><h2>Deploy <span>mergeado &rarr; imagen &rarr; Argo &rarr; tarjeta</span></h2><div class="bloque" id="deploy"></div></section>
+    <section><h2>In boxes <span id="n-caja"></span></h2><div class="bloque" id="caja"></div></section>
+    <section><h2>Deploy <span>merged &rarr; image &rarr; Argo &rarr; work item</span></h2><div class="bloque" id="deploy"></div></section>
     <section><div class="nodos" id="nodos"></div></section>
   </div>
   <div>
-    <section><h2>Listas para QA <span id="n-aprobar"></span><span style="flex:1"></span><span id="masivo"></span></h2><div class="bloque" id="aprobar"></div></section>
-    <section><div class="bloque"><details class="archivo" id="archivo"><summary>Archivo</summary><div id="archivadas"></div></details></div></section>
+    <section><h2>Ready for QA <span id="n-aprobar"></span><span style="flex:1"></span><span id="masivo"></span></h2><div class="bloque" id="aprobar"></div></section>
+    <section><div class="bloque"><details class="archivo" id="archivo"><summary>Archive</summary><div id="archivadas"></div></details></div></section>
   </div>
 </main>
 <div class="velo" id="velo"></div>
@@ -152,10 +152,14 @@ function hace(iso) {
   if (!iso) return "";
   const m = (Date.now() - new Date(iso).getTime()) / 60000;
   if (!isFinite(m)) return "";
-  if (m < 1) return "recien"; if (m < 60) return Math.round(m) + " min";
+  if (m < 1) return "just now"; if (m < 60) return Math.round(m) + " min";
   if (m < 48 * 60) return Math.round(m / 60) + " h"; return Math.round(m / 1440) + " d";
 }
 const CHIP_NOM = { gates: "Gates", e2e: "E2E", ac: "AC", revision: "Rev", pr: "PR" };
+// Stored values stay as they are; these are only their on-screen names.
+const VER_TXT = { shipear: "ship", mirar: "check", incompleta: "incomplete", frena: "blocked" };
+const PR_TXT = { borrador: "draft", cambios: "changes requested", aprobado: "approved", esperando: "waiting" };
+const RUN_TXT = { paso: "step", publicar: "publish" };
 const ORDEN_VER = { shipear: 0, mirar: 1, incompleta: 2, frena: 3 };
 const ORDEN_TONO = { atencion: 0, activo: 1, quieto: 2, apagado: 3 };
 let DATOS = null, ABIERTA = null, PAUSA = 0;  // PAUSA: no repintar mientras un aprobar espera confirmacion
@@ -172,12 +176,12 @@ function filaCaja(c) {
   f.appendChild(el("span", "punto"));
   f.appendChild(el("span", "wi", c.id));
   const t = el("div"); t.style.minWidth = 0;
-  t.appendChild(el("div", "tit", c.titulo || "(sin titulo)"));
+  t.appendChild(el("div", "tit", c.titulo || "(untitled)"));
   t.appendChild(el("div", "sub", [c.tracker && c.tracker.repo, c.nodo, c.sesion ? "Orca: " + c.sesion : ""].filter(Boolean).join(" · ")));
   f.appendChild(t);
   const act = el("div", "act opc", a.palabra); act.title = a.palabra; f.appendChild(act);
   const arch = (c.actividad && c.actividad.archivos) || {};
-  const p = el("div", "pasos opc"); p.title = "codigo · tests · e2e · gates";
+  const p = el("div", "pasos opc"); p.title = "code · tests · e2e · gates";
   const gatesOk = c.corrida && (c.corrida.gates || []).length && c.corrida.gates.every((g) => g.verde);
   [arch.codigo || arch.docs, arch.tests, arch.e2e, gatesOk].forEach((h) => p.appendChild(el("i", h ? "h" : "")));
   f.appendChild(p);
@@ -190,20 +194,20 @@ function filaCaja(c) {
 function filaLista(c) {
   const s = c.shipeo || { veredicto: "incompleta", chips: {} };
   const f = el("div", "fila lista");
-  f.appendChild(el("span", "ver " + s.veredicto, s.veredicto));
+  f.appendChild(el("span", "ver " + s.veredicto, VER_TXT[s.veredicto] || s.veredicto));
   const t = el("div"); t.style.minWidth = 0;
   const l1 = el("div", "tit"); l1.appendChild(el("span", "wi", c.id + "  ")); l1.appendChild(document.createTextNode(c.titulo || ""));
   t.appendChild(l1);
   const ch = el("div", "chips");
   for (const k of ["gates", "e2e", "ac", "revision", "pr"]) if (s.chips[k]) ch.appendChild(chip(CHIP_NOM[k], s.chips[k]));
   const g = c.evidencia && c.evidencia.galeria;
-  ch.appendChild(chip("Galeria", { estado: g && g.total ? "ok" : "falta", texto: g ? (g.total ? g.total + " archivos" : "vacia") : "sin leer" }));
+  ch.appendChild(chip("Gallery", { estado: g && g.total ? "ok" : "falta", texto: g ? (g.total ? g.total + " files" : "empty") : "not read" }));
   t.appendChild(ch);
   f.appendChild(t);
   const der = el("div");
   der.style.cssText = "display:flex;flex-direction:column;gap:6px;align-items:flex-end";
   const yaAprobado = c.pr && c.pr.estado === "aprobado";
-  if (yaAprobado) der.appendChild(el("span", "chip ok", "aprobado"));
+  if (yaAprobado) der.appendChild(el("span", "chip ok", "approved"));
   else if (c.pr && (s.veredicto === "shipear" || s.veredicto === "mirar")) der.appendChild(botonAprobar(c, s.veredicto));
   if (g && g.portada) {
     const img = el("img", "portada"); img.loading = "lazy"; img.alt = "";
@@ -215,7 +219,7 @@ function filaLista(c) {
   return f;
 }
 
-const PASO_TXT = { construyendo: "imagen", imagen: "Argo", desplegando: "Argo", sano: "sano", "sin-merge": "" };
+const PASO_TXT = { construyendo: "image", imagen: "Argo", desplegando: "Argo", sano: "healthy", "sin-merge": "" };
 function vagon(txt, cls) { return el("span", "vag " + (cls || ""), txt); }
 function filaDeploy(c) {
   const d = c.deploy || {};
@@ -224,30 +228,30 @@ function filaDeploy(c) {
   const t = el("div"); t.style.minWidth = 0;
   t.appendChild(el("div", "tit", c.titulo || ""));
   const tren = el("div", "tren");
-  tren.appendChild(vagon("mergeado", "h"));
+  tren.appendChild(vagon("merged", "h"));
   for (const amb of ["qa", "prod"]) {
     const s = (d.ambientes || {})[amb];
     if (!s || s.paso === "sin-merge") { tren.appendChild(el("span", "flecha", "→")); tren.appendChild(vagon(amb.toUpperCase())); continue; }
     tren.appendChild(el("span", "flecha", "→"));
     const imgOk = s.paso !== "construyendo";
-    tren.appendChild(vagon(amb.toUpperCase() + " imagen" + (s.build ? " #" + s.build : ""), imgOk ? "h" : s.tono === "atencion" ? "x" : "a"));
+    tren.appendChild(vagon(amb.toUpperCase() + " image" + (s.build ? " #" + s.build : ""), imgOk ? "h" : s.tono === "atencion" ? "x" : "a"));
     if (imgOk) {
       tren.appendChild(el("span", "flecha", "→"));
       const dudoso = s.paso === "sano" && !s.seguro;
-      tren.appendChild(vagon("Argo " + (s.paso === "sano" ? (dudoso ? "sano (inferido)" : "sano") : s.paso === "desplegando" ? "degradado" : "pendiente"),
+      tren.appendChild(vagon("Argo " + (s.paso === "sano" ? (dudoso ? "healthy (inferred)" : "healthy") : s.paso === "desplegando" ? "degraded" : "pending"),
         s.paso === "sano" ? (dudoso ? "d" : "h") : s.tono === "atencion" ? "x" : "a"));
     }
   }
   const tj = d.tarjeta;
   if (tj) {
     tren.appendChild(el("span", "flecha", "→"));
-    tren.appendChild(vagon("tarjeta: " + (tj.valor || "vacio"), tj.aviso ? "d" : "h"));
+    tren.appendChild(vagon("work item: " + (tj.valor || "empty"), tj.aviso ? "d" : "h"));
   }
   t.appendChild(tren);
   const txt = el("div", "sub", d.texto || ""); txt.title = d.texto || ""; t.appendChild(txt);
-  if (tj && tj.aviso) t.appendChild(el("div", "sub duda", tj.aviso + (d.propuesta ? " → boxctl deploy --aplicar lo pasa a " + d.propuesta.a : "")));
+  if (tj && tj.aviso) t.appendChild(el("div", "sub duda", tj.aviso + (d.propuesta ? " → boxctl deploy --apply moves it to " + d.propuesta.a : "")));
   f.appendChild(t);
-  const b = el("button", "btn", "archivar"); b.onclick = (e) => { e.stopPropagation(); archivar(c, true); };
+  const b = el("button", "btn", "archive"); b.onclick = (e) => { e.stopPropagation(); archivar(c, true); };
   f.appendChild(b);
   f.onclick = () => abrir(c);
   return f;
@@ -258,25 +262,25 @@ function filaArchivo(c) {
   f.appendChild(el("span", "wi", c.id));
   const t = el("div"); t.style.minWidth = 0;
   t.appendChild(el("div", "tit apagado", c.titulo || ""));
-  t.appendChild(el("div", "sub", (c.deploy && c.deploy.texto) || (c.archivada ? "archivada a mano" : "")));
+  t.appendChild(el("div", "sub", (c.deploy && c.deploy.texto) || (c.archivada ? "archived by hand" : "")));
   f.appendChild(t);
-  if (c.archivada) { const b = el("button", "btn", "restaurar"); b.onclick = (e) => { e.stopPropagation(); archivar(c, false); }; f.appendChild(b); }
+  if (c.archivada) { const b = el("button", "btn", "restore"); b.onclick = (e) => { e.stopPropagation(); archivar(c, false); }; f.appendChild(b); }
   else f.appendChild(el("span"));
   f.onclick = () => abrir(c);
   return f;
 }
 
-// Aprobar = tu consentimiento: dos clicks (el segundo confirma), voto "aprobado" en el PR. No mergea.
+// Aprobar = tu consentimiento: dos clicks (el segundo confirma), voto "approve" en el PR. No mergea.
 function botonAprobar(c, veredicto) {
-  const b = el("button", "btn", veredicto === "mirar" ? "aprobar igual" : "aprobar");
-  b.title = veredicto === "mirar" ? "Hay chips en ambar: " + (c.shipeo.motivos || []).join("; ") : "Vota aprobado en el PR " + c.pr.id;
+  const b = el("button", "btn", veredicto === "mirar" ? "approve anyway" : "approve");
+  b.title = veredicto === "mirar" ? "Some chips are amber: " + (c.shipeo.motivos || []).join("; ") : "Votes approve on PR " + c.pr.id;
   let armado = false;
   b.onclick = async (e) => {
     e.stopPropagation();
-    if (!armado) { armado = true; PAUSA = Date.now() + 6000; b.textContent = "confirmar PR " + c.pr.id; b.style.borderColor = "var(--ok)"; setTimeout(() => { if (armado && b.isConnected) { armado = false; b.textContent = veredicto === "mirar" ? "aprobar igual" : "aprobar"; b.style.borderColor = ""; } }, 6000); return; }
-    PAUSA = 0; b.disabled = true; b.textContent = "aprobando…";
+    if (!armado) { armado = true; PAUSA = Date.now() + 6000; b.textContent = "confirm PR " + c.pr.id; b.style.borderColor = "var(--ok)"; setTimeout(() => { if (armado && b.isConnected) { armado = false; b.textContent = veredicto === "mirar" ? "approve anyway" : "approve"; b.style.borderColor = ""; } }, 6000); return; }
+    PAUSA = 0; b.disabled = true; b.textContent = "approving…";
     const r = await aprobar(c);
-    b.textContent = r.ok ? "aprobado" : "fallo: " + (r.error || "");
+    b.textContent = r.ok ? "approved" : "failed: " + (r.error || "");
     if (r.ok) cargar();
   };
   return b;
@@ -285,19 +289,19 @@ async function aprobar(c) {
   try {
     const r = await fetch(`/api/aprobar/${encodeURIComponent(c.nodo)}/${encodeURIComponent(c.id)}`, { method: "POST", headers: { "X-Consentimiento": "aprobar" } });
     return await r.json();
-  } catch (e) { return { ok: false, error: "sin conexion" }; }
+  } catch (e) { return { ok: false, error: "no connection" }; }
 }
 function botonMasivo(lista) {
   const cont = $("#masivo"); cont.replaceChildren();
   if (!lista.length) return;
-  const b = el("button", "btn", `aprobar ${lista.length} para shipear`);
+  const b = el("button", "btn", `approve ${lista.length} ready to ship`);
   let armado = false;
   b.onclick = async () => {
-    if (!armado) { armado = true; PAUSA = Date.now() + 8000; b.textContent = `confirmar: ${lista.map((c) => c.pr.id).join(", ")}`; b.style.borderColor = "var(--ok)"; setTimeout(() => { if (armado && b.isConnected) { armado = false; b.textContent = `aprobar ${lista.length} para shipear`; b.style.borderColor = ""; } }, 8000); return; }
+    if (!armado) { armado = true; PAUSA = Date.now() + 8000; b.textContent = `confirm: ${lista.map((c) => c.pr.id).join(", ")}`; b.style.borderColor = "var(--ok)"; setTimeout(() => { if (armado && b.isConnected) { armado = false; b.textContent = `approve ${lista.length} ready to ship`; b.style.borderColor = ""; } }, 8000); return; }
     PAUSA = Date.now() + 120000; b.disabled = true;
     let ok = 0;
-    for (const c of lista) { b.textContent = `aprobando ${ok + 1}/${lista.length}…`; if ((await aprobar(c)).ok) ok++; }
-    b.textContent = `${ok}/${lista.length} aprobados`;
+    for (const c of lista) { b.textContent = `approving ${ok + 1}/${lista.length}…`; if ((await aprobar(c)).ok) ok++; }
+    b.textContent = `${ok}/${lista.length} approved`;
     PAUSA = 0; cargar();
   };
   cont.appendChild(b);
@@ -332,37 +336,37 @@ function pintar(d) {
   const atn = enCaja.filter((c) => c.act?.tono === "atencion").length;
   const depMal = deploy.filter((c) => c.deploy?.tono === "atencion").length;
   $("#cifras").replaceChildren(
-    cifra(enCaja.filter((c) => c.act?.tono === "activo").length, "trabajando"),
-    cifra(atn, "te necesitan", "atencion", "frenadas, escaladas, estancadas o esperando tu respuesta"),
-    cifra(aprobar.filter((c) => c.shipeo?.veredicto === "shipear").length, "para shipear", "verde"),
-    cifra(aprobar.length, "por aprobar"),
-    cifra(deploy.length, "en deploy"),
-    cifra(depMal, "deploy trabado", "atencion"),
+    cifra(enCaja.filter((c) => c.act?.tono === "activo").length, "working"),
+    cifra(atn, "need you", "atencion", "stopped, escalated, stalled or waiting for your answer"),
+    cifra(aprobar.filter((c) => c.shipeo?.veredicto === "shipear").length, "ready to ship", "verde"),
+    cifra(aprobar.length, "to approve"),
+    cifra(deploy.length, "in deploy"),
+    cifra(depMal, "deploy stuck", "atencion"),
   );
-  $("#n-caja").textContent = enCaja.length ? enCaja.length + " cajas" : "";
+  $("#n-caja").textContent = enCaja.length ? enCaja.length + " boxes" : "";
   $("#n-aprobar").textContent = aprobar.length ? aprobar.length + " PRs" : "";
-  llenar("#caja", enCaja.map(filaCaja), "Ninguna caja trabajando.");
-  llenar("#aprobar", aprobar.map(filaLista), "Nada esperando aprobacion.");
+  llenar("#caja", enCaja.map(filaCaja), "No box working.");
+  llenar("#aprobar", aprobar.map(filaLista), "Nothing awaiting approval.");
   botonMasivo(aprobar.filter((c) => c.shipeo?.veredicto === "shipear" && c.pr && c.pr.estado !== "aprobado"));
   llenar("#deploy", deploy.map(filaDeploy),
-    d.deploy && d.deploy.configurado === false ? "Sin ~/.config/agent-box/despliegue.json: no se sigue Argo." : "Nada mergeado en camino.");
-  $("#archivo").querySelector("summary").textContent = `Archivo (${archivo.length}): en prod, abandonadas o archivadas a mano`;
-  llenar("#archivadas", archivo.map(filaArchivo), "Vacio.");
+    d.deploy && d.deploy.configurado === false ? "No ~/.config/agent-box/despliegue.json: Argo is not followed." : "Nothing merged on its way.");
+  $("#archivo").querySelector("summary").textContent = `Archive (${archivo.length}): in prod, abandoned or archived by hand`;
+  llenar("#archivadas", archivo.map(filaArchivo), "Empty.");
 
   // alertas: Argo no sano y deploys trabados, arriba de todo
   const al = [];
   for (const a of (d.deploy && d.deploy.argo) || []) {
-    if (a.error) al.push(["duda", "Argo " + a.app, "sin leer: " + a.error]);
+    if (a.error) al.push(["duda", "Argo " + a.app, "not read: " + a.error]);
     else for (const [n, r] of Object.entries(a.recursos || {}))
       if (r.health && r.health !== "Healthy") al.push(["", `${a.app} · ${n}`, `${r.health}${r.mensaje ? ": " + r.mensaje : ""}`]);
   }
   for (const c of deploy) if (c.deploy?.tono === "atencion") al.push(["", "WI " + c.id, c.deploy.texto]);
-  for (const x of d.avisos || []) al.push(["duda", "aviso", x]);
+  for (const x of d.avisos || []) al.push(["duda", "notice", x]);
   $("#alertas").replaceChildren(...al.slice(0, 6).map(([cls, b, t]) => { const e = el("div", "alerta " + cls); e.appendChild(el("b", "", b)); e.appendChild(el("span", "", t)); return e; }));
 
   $("#nodos").replaceChildren(...(d.nodos || []).map((n) => {
     const e = el("span"); e.appendChild(el("b", "", n.nombre + " "));
-    e.appendChild(document.createTextNode(n.alcanzable ? `${n.vivas ?? 0} cajas · ${n.techosMb ?? 0}${n.presupuestoMb ? "/" + n.presupuestoMb : ""} MB` : (n.error || "sin respuesta")));
+    e.appendChild(document.createTextNode(n.alcanzable ? `${n.vivas ?? 0} boxes · ${n.techosMb ?? 0}${n.presupuestoMb ? "/" + n.presupuestoMb : ""} MB` : (n.error || "no response")));
     return e;
   }));
   $("#hora").textContent = d.ts.slice(11);
@@ -385,24 +389,24 @@ $("#zoom").onclick = () => $("#zoom").classList.remove("abierto");
 
 async function abrir(c) {
   ABIERTA = c;
-  const det = $("#det"); det.replaceChildren(el("div", "tenue", "Cargando " + c.id + "…"));
+  const det = $("#det"); det.replaceChildren(el("div", "tenue", "Loading " + c.id + "…"));
   det.classList.add("abierto"); $("#velo").classList.add("abierto");
   let x = {};
   try { x = await (await fetch(`/api/caja/${encodeURIComponent(c.nodo)}/${encodeURIComponent(c.id)}`)).json(); } catch (e) { }
   if (ABIERTA !== c) return;
   const caja = x.caja || c;
   det.replaceChildren();
-  const b = el("button", "btn cerrar", "cerrar (Esc)"); b.onclick = cerrar; det.appendChild(b);
+  const b = el("button", "btn cerrar", "close (Esc)"); b.onclick = cerrar; det.appendChild(b);
   det.appendChild(el("div", "wi", `${caja.id} · ${caja.tracker?.repo || ""} · ${caja.nodo} · ${caja.rama || ""} → ${caja.prTarget || ""}`));
   det.appendChild(el("h3", "", caja.titulo || ""));
   const lin = el("div", "chips");
-  if (caja.pr?.url) { const a = el("a", "chip ok"); a.href = caja.pr.url; a.target = "_blank"; a.rel = "noopener"; a.appendChild(el("b", "", "PR " + caja.pr.id)); a.appendChild(document.createTextNode(caja.pr.estado)); lin.appendChild(a); }
+  if (caja.pr?.url) { const a = el("a", "chip ok"); a.href = caja.pr.url; a.target = "_blank"; a.rel = "noopener"; a.appendChild(el("b", "", "PR " + caja.pr.id)); a.appendChild(document.createTextNode(PR_TXT[caja.pr.estado] || caja.pr.estado)); lin.appendChild(a); }
   const tj = x.tarjeta;
-  if (tj && !tj.error) lin.appendChild(chip(tj.tipo || "WI", { estado: "ok", texto: tj.campoEnv ? `${tj.estado} · ${tj.campoEnv.replace("Custom.", "")}: ${tj.env || "vacio"}` : `${tj.estado} · ambiente sin configurar (ambienteWI)` }));
-  if (caja.act) lin.appendChild(chip("Ahora", { estado: caja.act.tono === "atencion" ? "mal" : "ok", texto: caja.act.palabra }));
+  if (tj && !tj.error) lin.appendChild(chip(tj.tipo || "WI", { estado: "ok", texto: tj.campoEnv ? `${tj.estado} · ${tj.campoEnv.replace("Custom.", "")}: ${tj.env || "empty"}` : `${tj.estado} · environment not configured (ambienteWI)` }));
+  if (caja.act) lin.appendChild(chip("Now", { estado: caja.act.tono === "atencion" ? "mal" : "ok", texto: caja.act.palabra }));
   det.appendChild(lin);
   if (caja.shipeo) {
-    det.appendChild(el("h4", "", "Veredicto: " + caja.shipeo.veredicto));
+    det.appendChild(el("h4", "", "Verdict: " + (VER_TXT[caja.shipeo.veredicto] || caja.shipeo.veredicto)));
     const ch = el("div", "chips"); for (const k of ["gates", "e2e", "ac", "revision", "pr"]) ch.appendChild(chip(CHIP_NOM[k], caja.shipeo.chips[k])); det.appendChild(ch);
   }
   if (caja.deploy && caja.deploy.etapa && !["por-aprobar"].includes(caja.deploy.etapa)) {
@@ -412,16 +416,16 @@ async function abrir(c) {
   }
 
   // AC
-  det.appendChild(el("h4", "", "Criterios de aceptacion"));
-  if (!x.cobertura) det.appendChild(el("div", "apagado", tj?.error ? "No pude leer la tarjeta: " + tj.error : "Tarjeta sin leer todavia."));
-  else if (!x.cobertura.length) det.appendChild(el("div", "duda", "La tarjeta no tiene AC cargados: no hay contra que medir."));
+  det.appendChild(el("h4", "", "Acceptance criteria"));
+  if (!x.cobertura) det.appendChild(el("div", "apagado", tj?.error ? "Could not read the work item: " + tj.error : "Work item not read yet."));
+  else if (!x.cobertura.length) det.appendChild(el("div", "duda", "The work item has no AC: there is nothing to measure against."));
   else {
     const t = el("table");
     for (const ac of x.cobertura) {
       const tr = el("tr"); tr.appendChild(el("td", "est " + (ac.falla ? "mal" : ac.cubierto ? "ok" : "duda"), ac.falla ? "✕" : ac.cubierto ? "✓" : "?"));
       const td = el("td"); td.appendChild(el("b", "mono", ac.id + " ")); td.appendChild(document.createTextNode(ac.texto));
       for (const p of ac.pruebas || []) td.appendChild(el("div", "sub " + (p.estado === "paso" ? "ok" : "mal"), p.titulo));
-      if (!(ac.pruebas || []).length) td.appendChild(el("div", "sub", `ningun e2e cita ${ac.id} en el titulo`));
+      if (!(ac.pruebas || []).length) td.appendChild(el("div", "sub", `no e2e cites ${ac.id} in its title`));
       tr.appendChild(td); t.appendChild(tr);
     }
     det.appendChild(t);
@@ -429,8 +433,8 @@ async function abrir(c) {
 
   // galeria
   const gal = x.galeria || [];
-  det.appendChild(el("h4", "", `Galeria de evidencias (${gal.length})`));
-  if (!gal.length) det.appendChild(el("div", "apagado", "Vacia. Las capturas, videos y trazas van en .caja/evidencia/ del worktree (con el AC en el nombre: AC2-pago-rechazado.png)."));
+  det.appendChild(el("h4", "", `Evidence gallery (${gal.length})`));
+  if (!gal.length) det.appendChild(el("div", "apagado", "Empty. Screenshots, videos and traces go in .caja/evidencia/ of the worktree (with the AC in the name: AC2-payment-rejected.png)."));
   else {
     const g = el("div", "gal");
     for (const it of gal) {
@@ -447,8 +451,8 @@ async function abrir(c) {
 
   // e2e
   const e2e = x.e2e;
-  det.appendChild(el("h4", "", e2e ? `E2E: ${e2e.pasaron} pasan, ${e2e.fallaron} fallan (${e2e.formato})` : "E2E"));
-  if (!e2e) det.appendChild(el("div", "apagado", "Sin reporte leido (.caja/e2e.json)."));
+  det.appendChild(el("h4", "", e2e ? `E2E: ${e2e.pasaron} pass, ${e2e.fallaron} fail (${e2e.formato === "pasos" ? "steps" : e2e.formato})` : "E2E"));
+  if (!e2e) det.appendChild(el("div", "apagado", "No report read (.caja/e2e.json)."));
   else {
     const t = el("table");
     for (const p of e2e.pruebas.slice().sort((a, b) => (a.estado === "fallo" ? 0 : 1) - (b.estado === "fallo" ? 0 : 1))) {
@@ -458,25 +462,25 @@ async function abrir(c) {
     }
     det.appendChild(t);
   }
-  if (x.test && x.test.total) det.appendChild(el("div", "tenue", `Unit: ${x.test.pasaron} pasan, ${x.test.fallaron} fallan.`));
+  if (x.test && x.test.total) det.appendChild(el("div", "tenue", `Unit: ${x.test.pasaron} pass, ${x.test.fallaron} fail.`));
 
   // gates
   if (caja.corrida) {
-    det.appendChild(el("h4", "", `Gates (${caja.corrida.tipo}, ${hace(caja.corrida.inicio)})`));
+    det.appendChild(el("h4", "", `Gates (${RUN_TXT[caja.corrida.tipo] || caja.corrida.tipo}, ${hace(caja.corrida.inicio)})`));
     const t = el("table");
     for (const gt of caja.corrida.gates || []) {
       const tr = el("tr"); tr.appendChild(el("td", "est " + (gt.verde ? "ok" : "mal"), gt.verde ? "✓" : "✕"));
-      tr.appendChild(el("td", "", `${gt.nombre} · ${Math.round((gt.ms || 0) / 1000)} s${gt.exit && gt.verde ? " · exit " + gt.exit + " (fallos preexistentes de la base)" : ""}`));
+      tr.appendChild(el("td", "", `${gt.nombre} · ${Math.round((gt.ms || 0) / 1000)} s${gt.exit && gt.verde ? " · exit " + gt.exit + " (failures already in the base)" : ""}`));
       t.appendChild(tr);
     }
     det.appendChild(t);
   }
   if (caja.veredicto) {
-    det.appendChild(el("h4", "", `Revision (${caja.veredicto.quien || ""}, ${String(caja.veredicto.sha || "").slice(0, 8)})`));
+    det.appendChild(el("h4", "", `Review (${caja.veredicto.quien || ""}, ${String(caja.veredicto.sha || "").slice(0, 8)})`));
     det.appendChild(el("div", "nota", caja.veredicto.nota || ""));
   }
   if ((caja.eventos || []).length) {
-    det.appendChild(el("h4", "", "Ultimos eventos"));
+    det.appendChild(el("h4", "", "Latest events"));
     const ev = el("div", "eventos");
     for (const e of caja.eventos.slice().reverse()) ev.appendChild(el("div", "", `${(e.ts || "").slice(5, 16).replace("T", " ")}  ${e.que} ${e.valor || ""} ${e.detalle || ""}`));
     det.appendChild(ev);

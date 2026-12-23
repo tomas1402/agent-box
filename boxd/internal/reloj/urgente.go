@@ -90,22 +90,22 @@ func LeerUrgente(configPath string) (Urgente, Gate, error) {
 		return malo(err.Error())
 	}
 	if c.Urgente == nil {
-		return malo("el harness no declara la sección urgente: usar una caja normal")
+		return malo("the harness does not declare the urgente section: use a normal box")
 	}
 	r := c.Urgente.Repro
 	if r.Name == "" || r.Cmd == "" {
-		return malo("urgente.repro necesita name y cmd: los tests que toca la rama")
+		return malo("urgente.repro needs name and cmd: the tests the branch touches")
 	}
 	hay := map[string]bool{}
 	for _, g := range c.Gates {
 		hay[g.Name] = true
 	}
 	if hay[r.Name] {
-		return malo("urgente.repro no puede llamarse igual que un gate: " + r.Name)
+		return malo("urgente.repro cannot be named like a gate: " + r.Name)
 	}
 	for _, g := range c.Urgente.Gates {
 		if !hay[g] {
-			return malo("urgente.gates nombra un gate que no existe: " + g)
+			return malo("urgente.gates names a gate that does not exist: " + g)
 		}
 	}
 	return Urgente{Gates: c.Urgente.Gates, Repro: r.Name, Excluir: c.Urgente.Excluir},
@@ -155,7 +155,7 @@ func chequearUrgente(ctx context.Context, w WI, g Git, fijo *commitFijo) (codigo
 	if fijo != nil {
 		tocados, err = fijo.Cambios, fijo.ErrCambios
 	} else if g == nil {
-		return codReglasGit, "el carril urgente necesita leer qué archivos toca la rama"
+		return codReglasGit, "the urgent lane needs to read which files the branch touches"
 	} else {
 		base := ""
 		if w.PRTarget != "" {
@@ -164,18 +164,18 @@ func chequearUrgente(ctx context.Context, w WI, g Git, fijo *commitFijo) (codigo
 		tocados, err = g.Tocados(ctx, w.Worktree, base)
 	}
 	if err != nil {
-		return codReglasGit, "el carril urgente no pudo leer qué toca la rama: " + mensajeDe(err)
+		return codReglasGit, "the urgent lane could not read what the branch touches: " + mensajeDe(err)
 	}
 	for _, rel := range tocados {
 		if c := Clasificar(rel); c == EtapaTests || c == EtapaE2E || c == EtapaDocs {
 			continue
 		}
 		if a := areaSensible(rel, w.Urgente.Excluir); a != "" {
-			return "urgente_excluido", rel + " es un área sensible (" + a + "): va por una caja normal (repetir caja alta sin --urgente)"
+			return "urgente_excluido", rel + " is a sensitive area (" + a + "): it goes through a normal box (repeat box create without --urgent)"
 		}
 	}
 	if w.Urgente.RojoTS == "" {
-		return "sin_rojo", "boxd no vio fallar el test que reproduce el bug: con el test escrito y sin el arreglo, boxd paso --wi " + w.ID + " --gate " + w.Urgente.Repro
+		return "sin_rojo", "boxd did not see the test that reproduces the bug fail: with the test written and without the fix, boxd step --wi " + w.ID + " --gate " + w.Urgente.Repro
 	}
 	return "", ""
 }
@@ -191,7 +191,7 @@ func anotarRojoUrgente(ctx context.Context, w *WI, gate string, exit int, g Git,
 		return
 	}
 	w.Urgente.RojoTS = ahora.Format(time.RFC3339)
-	w.evento(ahora, "urgente", "rojo", gate+" falló antes del arreglo")
+	w.evento(ahora, "urgente", "rojo", gate+" failed before the fix")
 }
 
 func gatesUrgentes(w WI) []Gate {
@@ -220,7 +220,7 @@ func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, pr
 	}
 	pb, ok := prov.(ProveedorBorrador)
 	if !ok {
-		inf.Codigo, inf.Detalle = "sin_borrador", "el proveedor "+w.Tracker.Provider+" no abre PR en borrador"
+		inf.Codigo, inf.Detalle = "sin_borrador", "provider "+w.Tracker.Provider+" does not open draft PRs"
 		return
 	}
 	if opt.Salida == nil {
@@ -241,7 +241,7 @@ func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, pr
 			continue
 		}
 		if !p.Borrador {
-			inf.Codigo, inf.Detalle = "pr_abierto", p.URL+" ya no es un borrador: usar publicar sin --urgente"
+			inf.Codigo, inf.Detalle = "pr_abierto", p.URL+" is no longer a draft: use publish without --urgent"
 			return
 		}
 		url = p.URL
@@ -254,7 +254,7 @@ func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, pr
 		}
 	}
 	if url == "" {
-		desc := "BORRADOR del carril urgente: faltan la suite completa, el e2e y la revisión. No mergear.\n\n"
+		desc := "DRAFT from the urgent lane: the full suite, the e2e and the review are missing. Do not merge.\n\n"
 		if d := strings.TrimSpace(opt.Descripcion); d != "" {
 			desc += d + "\n\n"
 		}
@@ -274,10 +274,10 @@ func publicarBorrador(ctx context.Context, w *WI, inf *Informe, opt Opciones, pr
 	w.evento(ahora, "urgente", "borrador", url)
 	w.FallosSeguidos, w.UltimoGate = 0, ""
 	if w.Fase != Trabajando {
-		w.ponerFase(Trabajando, ahora, "borrador abierto")
+		w.ponerFase(Trabajando, ahora, "draft opened")
 	}
 	inf.Codigo, inf.Fase = "borrador_abierto", w.Fase
-	inf.Detalle = "falta: revisión de otro (boxd veredicto) y boxd publicar --wi " + w.ID + ", que corre todo y saca el borrador"
+	inf.Detalle = "missing: review by someone else (boxd verdict) and boxd publish --wi " + w.ID + ", which runs everything and takes it out of draft"
 }
 
 // empujeDe arma el push de la rama de salida. Con repo de boxd sale el commit fijado.

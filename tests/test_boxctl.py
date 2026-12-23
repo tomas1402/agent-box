@@ -79,7 +79,7 @@ class Deriva(unittest.TestCase):
 
     def test_box_env_incompleto_es_config_invalida(self):
         p = Path(tempfile.mktemp())
-        p.write_text("NODO=nodo-a\nMEM_GB=12\n")
+        p.write_text("NODE=nodo-a\nMEM_GB=12\n")
         with self.assertRaises(bx.BoxError) as e:
             bx.leer_env(p)
         self.assertEqual(e.exception.codigo, "config_invalida")
@@ -87,7 +87,7 @@ class Deriva(unittest.TestCase):
 
 class Contrato(unittest.TestCase):
     def test_codigos_y_exit_codes_coinciden_con_docs(self):
-        doc = (RAIZ / "docs" / "contrato.md").read_text()
+        doc = (RAIZ / "docs" / "contract.md").read_text()
         tabla = dict(re.findall(r"^\| `([a-z_]+)` \| (\d+) \|", doc, re.M))
         self.assertEqual({k: int(v) for k, v in tabla.items()}, bx.ERRORES)
 
@@ -105,12 +105,12 @@ class Contrato(unittest.TestCase):
 
     def test_verbo_de_nodo_fuera_de_un_nodo_devuelve_json_y_exit_2(self):
         with mock.patch.object(bx, "BOX_ENV", Path("/no/existe")):
-            rc, out = correr(["--json", "estado"])
+            rc, out = correr(["--json", "status"])
         d = json.loads(out)
         self.assertEqual((rc, d["ok"], d["error"]["codigo"]), (2, False, "operacion_invalida"))
 
     def test_argumentos_invalidos_tambien_devuelven_json(self):
-        rc, out = correr(["--json", "worker", "alta"])
+        rc, out = correr(["--json", "worker", "create"])
         self.assertEqual((rc, json.loads(out)["error"]["codigo"]), (2, "operacion_invalida"))
 
     def test_nodo_desconocido(self):
@@ -118,8 +118,19 @@ class Contrato(unittest.TestCase):
             p = Path(d, "nodos.json")
             p.write_text((RAIZ / "config" / "nodos.json.example").read_text())
             with mock.patch.object(bx, "NODOS_JSON", p), mock.patch.object(bx, "BOX_ENV", Path("/no/existe")):
-                rc, out = correr(["--json", "--nodo", "marte", "estado"])
+                rc, out = correr(["--json", "--node", "marte", "status"])
         self.assertEqual((rc, json.loads(out)["error"]["codigo"]), (9, "nodo_desconocido"))
+
+
+class NombresViejos(unittest.TestCase):
+    def test_old_spanish_verbs_and_flags_are_unknown(self):
+        for argv in (["estado"], ["limpiar"], ["nodos"], ["worker", "lista"], ["--nodo", "nodo-a", "status"],
+                     ["clean", "--aplicar"], ["gc", "--alcance", "memoria"], ["gc", "--scope", "memoria"],
+                     ["firewall", "estado"], ["box-restart", "--forzar"], ["panel", "--servir"],
+                     ["slim", "--raiz", "/x"]):
+            with self.subTest(argv=argv):
+                rc, out = correr(["--json", *argv])
+                self.assertEqual((rc, json.loads(out)["error"]["codigo"]), (2, "operacion_invalida"))
 
 
 class Remoto(unittest.TestCase):
@@ -131,19 +142,19 @@ class Remoto(unittest.TestCase):
     def test_ssh_caido_es_nodo_inalcanzable(self):
         with mock.patch.object(bx, "sh", return_value=self.cp(255, err="timeout")):
             with self.assertRaises(bx.BoxError) as e:
-                bx.remoto(self.N, ["estado"])
+                bx.remoto(self.N, ["status"])
         self.assertEqual(e.exception.codigo, "nodo_inalcanzable")
 
     def test_error_remoto_se_propaga_con_su_codigo(self):
         sobre = {"ok": False, "error": {"codigo": "caja_ocupada", "mensaje": "hay 6 agentes"}}
         with mock.patch.object(bx, "sh", return_value=self.cp(6, json.dumps(sobre))):
             with self.assertRaises(bx.BoxError) as e:
-                bx.remoto(self.N, ["caja-reiniciar"])
+                bx.remoto(self.N, ["box-restart"])
         self.assertEqual(e.exception.codigo, "caja_ocupada")
 
     def test_argumentos_van_quoteados(self):
         with mock.patch.object(bx, "sh", return_value=self.cp(0, '{"ok":true,"datos":{}}')) as m:
-            bx.remoto(self.N, ["podar", "/home/agent/workspace/a b;rm"])
+            bx.remoto(self.N, ["prune", "/home/agent/workspace/a b;rm"])
         self.assertIn("'/home/agent/workspace/a b;rm'", m.call_args[0][0][-1])
 
 
@@ -152,7 +163,7 @@ class Reenvio(unittest.TestCase):
         with mock.patch.object(bx, "BOX_ENV", Path("/no/existe")), \
                 mock.patch.object(bx, "nodo", return_value={"nombre": "nodo-a", "ssh": "c"}), \
                 mock.patch.object(bx, "remoto", return_value={}) as r:
-            rc, _ = correr(["--json", "--nodo=nodo-a", "logs", "-n", "5"])
+            rc, _ = correr(["--json", "--node=nodo-a", "logs", "-n", "5"])
         self.assertEqual((rc, r.call_args[0][1]), (0, ["logs", "-n", "5"]))
 
 
@@ -163,7 +174,7 @@ class CajaReiniciar(unittest.TestCase):
                 mock.patch.object(bx, "inspeccionar_caja", return_value={"x": 1}), \
                 mock.patch.object(bx, "contar_agentes", return_value=6), \
                 mock.patch.object(bx, "sh") as sh:
-            rc, out = correr(["--json", "caja-reiniciar"])
+            rc, out = correr(["--json", "box-restart"])
         d = json.loads(out)
         self.assertEqual((rc, d["error"]["codigo"], d["error"]["detalle"]["agentes"]), (6, "caja_ocupada", 6))
         sh.assert_not_called()
@@ -171,7 +182,7 @@ class CajaReiniciar(unittest.TestCase):
     def test_sin_root_es_permiso(self):
         p = cfg_ejemplo()
         with mock.patch.object(bx, "BOX_ENV", p), mock.patch.object(bx.os, "geteuid", return_value=1000):
-            rc, out = correr(["--json", "estado"])
+            rc, out = correr(["--json", "status"])
         self.assertEqual((rc, json.loads(out)["error"]["codigo"]), (8, "permiso"))
 
 
@@ -198,7 +209,7 @@ class Pool(unittest.TestCase):
     def test_alta_sin_aplicar_no_llama_a_orca(self):
         nodos = {"nodos": [self.nodo("nodo-a", 2)]}
         with mock.patch.object(bx, "op_nodos", return_value=nodos), mock.patch.object(bx, "orca") as o:
-            rc, out = correr(["--json", "worker", "alta", "--repo", "repo-demo", "--rama", "feature/x"])
+            rc, out = correr(["--json", "worker", "create", "--repo", "repo-demo", "--branch", "feature/x"])
         d = json.loads(out)
         self.assertEqual((rc, d["datos"]["nodo"], d["datos"]["aplicado"]), (0, "nodo-a", False))
         o.assert_not_called()
@@ -207,7 +218,7 @@ class Pool(unittest.TestCase):
         nodos = {"nodos": [self.nodo("nodo-a", 2)]}
         with mock.patch.object(bx, "op_nodos", return_value=nodos), \
                 mock.patch.object(bx, "orca", return_value={"repos": [{"displayName": "otro", "id": "1"}]}):
-            rc, out = correr(["--json", "worker", "alta", "--repo", "repo-demo", "--rama", "x", "--aplicar"])
+            rc, out = correr(["--json", "worker", "create", "--repo", "repo-demo", "--branch", "x", "--apply"])
         self.assertEqual((rc, json.loads(out)["error"]["codigo"]), (11, "repo_no_registrado"))
 
 

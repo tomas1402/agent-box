@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""boxctl: interfaz canonica de la box de agentes.
+"""boxctl: the canonical interface of the agent box.
 
-Un solo archivo, Python 3 sin dependencias. Contrato en docs/contrato.md (version CONTRATO).
+A single file, Python 3 without dependencies. Contract in docs (version CONTRATO).
 
-Dos dominios:
-  verbos de nodo  (corren como root EN el nodo; desde la Mac se reenvian por ssh con --nodo)
-      estado | suites | limpiar [--aplicar] | podar <path> | caja-reiniciar [--forzar]
-      mantenimiento | logs [-n N] | firewall estado|aplicar|confirmar|quitar|verificar
-      gc [--alcance memoria|procesos|disco|todo] [--aplicar] | salvar [--aplicar]
-  verbos de pool  (corren en la Mac: Orca solo existe ahi)
-      nodos | worker lista | worker alta | worker baja | panel
+Two domains:
+  node verbs  (run as root ON the node; from the Mac they are forwarded over ssh with --node)
+      status | suites | clean [--apply] | prune <path> | box-restart [--force]
+      maintenance | logs [-n N] | firewall status|apply|confirm|remove|verify|refresh
+      gc [--scope memory|processes|disk|all] [--apply] | slim | salvage [--apply]
+  pool verbs  (run on the Mac: Orca only exists there)
+      nodes | worker list | worker create | worker remove | panel | approve | deploy
   version
 
-Salida: humana por defecto; --json = un objeto JSON por invocacion en stdout, siempre, tambien
-en error. Exit codes fijos (tabla ERRORES).
+Output: human by default; --json = one JSON object per invocation on stdout, always, also on
+error. Fixed exit codes (ERRORES table).
 """
 from __future__ import annotations
 
@@ -68,10 +68,10 @@ ERRORES = {
 }
 
 DEFAULTS = {
-    "AGENTE_GB": "0.6", "SUITE_GB": "4", "RESERVA_GB": "1",
+    "AGENT_GB": "0.6", "SUITE_GB": "4", "RESERVE_GB": "1",
     "SUITES_MAX": "3", "SUITES_MIN": "1", "WORKERS_MAX": "4",
 }
-REQUERIDAS = ("NODO", "IMAGE", "RUNTIME", "MEM_GB", "CPUS", "SHM", "PIDS", "RED", "ORCA_STATE", "WORKSPACE")
+REQUERIDAS = ("NODE", "IMAGE", "RUNTIME", "MEM_GB", "CPUS", "SHM", "PIDS", "NETWORK", "ORCA_STATE", "WORKSPACE")
 
 
 class BoxError(Exception):
@@ -87,7 +87,7 @@ def sh(cmd: list[str], timeout: int = 60, inp: str | None = None) -> subprocess.
     try:
         return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, input=inp)
     except FileNotFoundError:
-        raise BoxError("dependencia_faltante", f"no esta instalado: {cmd[0]}")
+        raise BoxError("dependencia_faltante", f"not installed: {cmd[0]}")
     except subprocess.TimeoutExpired:
         raise BoxError("error_interno", f"timeout ({timeout}s): {' '.join(cmd[:3])}")
 
@@ -98,7 +98,7 @@ def ahora() -> str:
 
 def leer_env(path: Path) -> dict:
     if not path.exists():
-        raise BoxError("config_invalida", f"falta {path}: este host no es un nodo instalado (install.sh)")
+        raise BoxError("config_invalida", f"missing {path}: this host is not an installed node (install.sh)")
     out = {}
     for linea in path.read_text().splitlines():
         linea = linea.strip()
@@ -108,7 +108,7 @@ def leer_env(path: Path) -> dict:
         out[k.strip()] = v.strip().strip('"').strip("'")
     faltan = [k for k in REQUERIDAS if not out.get(k)]
     if faltan:
-        raise BoxError("config_invalida", f"{path} sin: {', '.join(faltan)}")
+        raise BoxError("config_invalida", f"{path} is missing: {', '.join(faltan)}")
     for k, v in DEFAULTS.items():
         out.setdefault(k, v)
     return out
@@ -134,11 +134,11 @@ def bitacora(operacion: str, resultado: str, **extra) -> None:
 def capacidad(mem_caja_gb: float, agentes: int, mem_libre_gb: float, lim: dict) -> dict:
     """Formula de admision y de slots de suites. gate-lock.sh replica la de slots en bash.
 
-    suitesCaben  = clamp(floor((MEM - agentes*AGENTE - RESERVA) / SUITE), SUITES_MIN, SUITES_MAX)
-    workersCaben = max(0, min(WORKERS_MAX - agentes, floor((libre - SUITE) / AGENTE)))
+    suitesCaben  = clamp(floor((MEM - agentes*AGENT - RESERVE) / SUITE), SUITES_MIN, SUITES_MAX)
+    workersCaben = max(0, min(WORKERS_MAX - agentes, floor((libre - SUITE) / AGENT)))
     (un worker nuevo entra solo si ademas queda lugar para una suite)
     """
-    a, s, r = float(lim["AGENTE_GB"]), float(lim["SUITE_GB"]), float(lim["RESERVA_GB"])
+    a, s, r = float(lim["AGENT_GB"]), float(lim["SUITE_GB"]), float(lim["RESERVE_GB"])
     smin, smax, wmax = int(lim["SUITES_MIN"]), int(lim["SUITES_MAX"]), int(lim["WORKERS_MAX"])
     suites = math.floor(round((mem_caja_gb - agentes * a - r) / s, 6))
     suites = max(smin, min(smax, suites))
@@ -180,7 +180,7 @@ def deriva(cfg: dict, caja: dict | None, cfg_hash: str) -> list[dict]:
         "runtime": (cfg["RUNTIME"], hc.get("Runtime")),
         "init": (True, bool(hc.get("Init"))),
         "pids": (int(cfg["PIDS"]), hc.get("PidsLimit")),
-        "red": (cfg["RED"], hc.get("NetworkMode")),
+        "red": (cfg["NETWORK"], hc.get("NetworkMode")),
         "config": (cfg_hash, labels.get("agent-box.config")),
     }
     mounts = {m.get("Destination") for m in caja.get("Mounts", [])}
@@ -193,8 +193,8 @@ def contar_agentes(estricto: bool = False) -> int:
     r = sh(["docker", "exec", BOX, "ps", "-eo", "comm="])
     if r.returncode:
         if estricto:
-            raise BoxError("caja_ocupada", "la caja no responde a docker exec: no se puede contar agentes. "
-                           "Revisar con docker inspect; --forzar solo con OK de quien opera",
+            raise BoxError("caja_ocupada", "the box does not answer docker exec: agents cannot be counted. "
+                           "Check with docker inspect; --force only with the operator's OK",
                            {"stderr": (r.stderr or "").strip()[:200]})
         return 0
     return sum(1 for l in r.stdout.splitlines() if l.strip() in ("claude", "codex"))
@@ -246,7 +246,7 @@ def op_estado(_a) -> dict:
     limite = limite or float(cfg["MEM_GB"])
     libre = max(0.0, min(limite - usada, hm["disponibleGb"]))
     datos = {
-        "nodo": cfg["NODO"], "ts": ahora(),
+        "nodo": cfg["NODE"], "ts": ahora(),
         "host": {"carga": [float(x) for x in carga], "nproc": os.cpu_count(), **hm,
                  "discoPct": round(disco.used * 100 / disco.total)},
         "caja": None if caja is None else {
@@ -280,7 +280,7 @@ def op_suites(_a) -> dict:
 # ejecuta lo que quiera en quien corra git ahi; no hay lista de opciones que la apague entera.
 # Si la caja no esta corriendo no hay datos de git: se informa `sinDatos`, no se corre en el host.
 EN_CAJA = ["docker", "exec", "-u", "agent", BOX]
-SIN_DATOS = "la caja no esta corriendo: no se corre git en el host sobre repos que escribe el agente"
+SIN_DATOS = "the box is not running: git is not run on the host over repos the agent writes"
 
 
 # Para lo que no es git (borrar, chmod): en el host, como el dueño de los archivos.
@@ -341,14 +341,14 @@ def podar_uno(cfg: dict, p: str) -> dict:
     p = os.path.realpath(p)
     ws = cfg["WORKSPACE"]
     if not p.startswith(ws + "/"):
-        raise BoxError("operacion_invalida", f"solo se poda dentro de {ws}")
+        raise BoxError("operacion_invalida", f"can only prune inside {ws}")
     if p not in listar_worktrees(ws):
-        raise BoxError("worker_no_existe", f"no es un worktree conocido: {p}")
+        raise BoxError("worker_no_existe", f"not a known worktree: {p}")
     if not caja_corriendo():
         raise BoxError("dependencia_faltante", SIN_DATOS)
     c = clasificar(p)
     if c["balde"] != "seguro":
-        raise BoxError("operacion_invalida", f"no se poda, balde={c['balde']}", c)
+        raise BoxError("operacion_invalida", f"not pruned, balde={c['balde']}", c)
     comun = _git(p, "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()
     raiz = str(Path(comun).parent)
     # El cache de modulos de Go queda en solo lectura adentro de .caja/ y git no puede borrarlo.
@@ -357,7 +357,7 @@ def podar_uno(cfg: dict, p: str) -> dict:
             "-exec", "chmod", "u+w", "{}", "+"], timeout=300)
     r = _git(raiz, "worktree", "remove", p)
     if r.returncode:
-        raise BoxError("error_interno", f"git worktree remove fallo: {r.stderr.strip()[:200]}")
+        raise BoxError("error_interno", f"git worktree remove failed: {r.stderr.strip()[:200]}")
     _git(raiz, "worktree", "prune")
     bitacora("podar", "ok", path=p)
     return c
@@ -395,24 +395,24 @@ def op_caja_reiniciar(a) -> dict:
     cfg = leer_env(BOX_ENV)
     agentes = contar_agentes(estricto=not a.forzar) if inspeccionar_caja() else 0
     if agentes and not a.forzar:
-        raise BoxError("caja_ocupada", f"hay {agentes} agentes vivos en la caja; reiniciar los mata. "
-                       "Esperar a 0 o --forzar con OK de quien opera", {"agentes": agentes})
+        raise BoxError("caja_ocupada", f"{agentes} live agents in the box; restarting kills them. "
+                       "Wait for 0, or use --force with the operator's OK", {"agentes": agentes})
     # Antes de matar nada: snapshot wip de todo lo sucio (refs/wip/<rama>/<ts>, push sin force).
     salvado = op_salvar(argparse.Namespace(aplicar=True))
     if salvado["fallos"] and not a.forzar:
-        raise BoxError("error_interno", "salvar fallo en algun worktree: no se reinicia (--forzar para seguir)",
+        raise BoxError("error_interno", "salvage failed in some worktree: not restarting (--force to continue)",
                        {"fallos": salvado["fallos"]})
     sh(["docker", "rm", "-f", BOX])
     r = sh(["sudo", "-u", "agent", WRAPPER, "-c", "true"], timeout=180, inp="")
     if r.returncode:
         bitacora("caja-reiniciar", "fallo", stderr=r.stderr.strip()[:300])
-        raise BoxError("error_interno", f"no se pudo recrear la caja: {r.stderr.strip()[:300]}")
+        raise BoxError("error_interno", f"could not recreate the box: {r.stderr.strip()[:300]}")
     caja = inspeccionar_caja()
     dv = deriva(cfg, caja, hash_env(BOX_ENV))
     bitacora("caja-reiniciar", "ok", forzado=bool(a.forzar), agentesMatados=agentes, deriva=len(dv))
     return {"recreada": True, "agentesMatados": agentes, "deriva": dv,
             "salvados": [{"path": x["path"], "ref": x["ref"], "pusheado": x.get("pusheado")} for x in salvado["salvados"]],
-            "aviso": "verificar Orca: orca repo list --environment <nodo> --json"}
+            "aviso": "check Orca: orca repo list --environment <node> --json"}
 
 
 def op_mantenimiento(_a) -> dict:
@@ -446,14 +446,15 @@ def op_logs(a) -> dict:
 
 def op_firewall(a) -> dict:
     if not Path(EGRESS).exists():
-        raise BoxError("dependencia_faltante", f"falta {EGRESS} (install.sh)")
-    args = [EGRESS, a.accion]
+        raise BoxError("dependencia_faltante", f"missing {EGRESS} (install.sh)")
+    accion_en = ACCIONES_FIREWALL_EN[a.accion]
+    args = [EGRESS, accion_en]
     if a.accion == "aplicar":
         args += ["--deadman", str(a.deadman)]
     r = sh(args, timeout=300)
     bitacora(f"firewall-{a.accion}", "ok" if r.returncode == 0 else "fallo")
     if r.returncode:
-        raise BoxError("error_interno", f"agent-box-egress {a.accion} fallo",
+        raise BoxError("error_interno", f"agent-box-egress {accion_en} failed",
                        {"salida": (r.stdout + r.stderr).strip()[-800:]})
     return {"accion": a.accion, "salida": r.stdout.strip().splitlines()}
 
@@ -533,7 +534,7 @@ def planear_gc_procesos(procs: list[dict], lim: dict, mem_usada_gb: float, mem_l
 
     # 1. Huerfanos: colgados de PID 1 (su claude murio) y sin ningun protegido arriba. Los lanzados por
     #    docker exec tienen ppid 0: esos son sesiones vivas, no huerfanos.
-    hmin = int(lim.get("GC_HUERFANO_MIN", 10)) * 60
+    hmin = int(lim.get("GC_ORPHAN_MIN", 10)) * 60
     vivos_cwd = [p.get("cwd") for p in procs if p["comm"] in ("claude", "codex") and p.get("cwd")]
     for p in procs:
         c = p.get("cwd") or ""
@@ -545,7 +546,7 @@ def planear_gc_procesos(procs: list[dict], lim: dict, mem_usada_gb: float, mem_l
         if any(_protegido(a) and a["pid"] != 1 for a in anc):
             continue
         if p["ppid"] == 1 and not any(a["pid"] != 1 for a in anc):
-            tomar(p, "huerfano", f"sin agente padre hace {p['edadS'] // 60} min")
+            tomar(p, "huerfano", f"no parent agent for {p['edadS'] // 60} min")
 
     # 2. Suites (raiz = la de mas arriba que matchea): tope de tiempo y de RAM.
     raices = [p for p in procs if RE_SUITE.search(p["args"]) and not _protegido(p)
@@ -560,11 +561,11 @@ def planear_gc_procesos(procs: list[dict], lim: dict, mem_usada_gb: float, mem_l
 
     # 3. Memoria de la caja sobre el corte: matar la suite mas grande que quede (una por pasada).
     pct = round(mem_usada_gb * 100 / mem_limite_gb) if mem_limite_gb else 0
-    alerta = pct >= int(lim.get("MEM_ALERTA_PCT", 80))
-    if pct >= int(lim.get("MEM_CORTE_PCT", 90)):
+    alerta = pct >= int(lim.get("MEM_ALERT_PCT", 80))
+    if pct >= int(lim.get("MEM_CUT_PCT", 90)):
         vivas = sorted((p for p in raices if p["pid"] not in tomados), key=lambda p: -rss_mb(p["pid"]))
         if vivas:
-            tomar(vivas[0], "memoria-alta", f"caja al {pct}%: se corta la suite mas grande")
+            tomar(vivas[0], "memoria-alta", f"box at {pct}%: killing the largest suite")
     return {"memPct": pct, "alerta": alerta, "acciones": acciones}
 
 
@@ -583,8 +584,8 @@ def alertas(cfg: dict, datos: dict) -> list[dict]:
     lim = c.get("memGb") or float(cfg["MEM_GB"])
     if c.get("memUsadaGb") is not None and lim:
         pct = round(c["memUsadaGb"] * 100 / lim)
-        if pct >= int(cfg.get("MEM_ALERTA_PCT", 80)):
-            out.append({"nivel": "alta" if pct >= int(cfg.get("MEM_CORTE_PCT", 90)) else "media",
+        if pct >= int(cfg.get("MEM_ALERT_PCT", 80)):
+            out.append({"nivel": "alta" if pct >= int(cfg.get("MEM_CUT_PCT", 90)) else "media",
                         "que": "memoria-caja", "valor": pct})
     h = datos["host"]
     if h.get("swapUsadoGb", 0) >= 1:
@@ -599,13 +600,13 @@ def alertas(cfg: dict, datos: dict) -> list[dict]:
 
 
 def avisar(cfg: dict, al: list[dict]) -> None:
-    """Alerta temprana: journal siempre; ALERTA_CMD (box.env) si esta, con el JSON por stdin."""
+    """Alerta temprana: journal siempre; ALERT_CMD (box.env) si esta, con el JSON por stdin."""
     if not al:
         return
     txt = json.dumps(al, ensure_ascii=False)
     sh(["logger", "-t", "agent-box", "-p", "user.warning", txt])
-    if cfg.get("ALERTA_CMD"):
-        sh(["sh", "-c", cfg["ALERTA_CMD"]], inp=txt, timeout=30)
+    if cfg.get("ALERT_CMD"):
+        sh(["sh", "-c", cfg["ALERT_CMD"]], inp=txt, timeout=30)
 
 
 def rutas_en_uso() -> list[str] | None:
@@ -628,7 +629,7 @@ def rutas_en_uso() -> list[str] | None:
 
 
 def op_adelgazar(a) -> dict:
-    """En un nodo, los worktrees del workspace; con --raiz, los de esta maquina."""
+    """En un nodo, los worktrees del workspace; con --root, los de esta maquina."""
     if a.raiz:
         return disco.adelgazar([os.path.expanduser(x) for x in a.raiz], a.dias, bool(a.aplicar),
                                disco.cwd_de_procesos)
@@ -643,13 +644,13 @@ def op_adelgazar(a) -> dict:
 
 
 def dias_para_adelgazar(cfg: dict, pct: int) -> float:
-    """Con el disco holgado, los dias de box.env; pasado GC_DISCO_PCT alcanza con uno."""
-    dias = float(cfg.get("GC_CACHE_DIAS", 3))
-    return min(dias, 1) if pct >= int(cfg.get("GC_DISCO_PCT", 80)) else dias
+    """Con el disco holgado, los dias de box.env; pasado GC_DISK_PCT alcanza con uno."""
+    dias = float(cfg.get("GC_CACHE_DAYS", 3))
+    return min(dias, 1) if pct >= int(cfg.get("GC_DISK_PCT", 80)) else dias
 
 
 def toca_avisar(clave: str, cfg: dict, momento: float | None = None) -> bool:
-    """El vigia pasa cada 30 s: la misma causa avisa una vez cada ALERTA_REPETIR_MIN. Si la memoria
+    """El vigia pasa cada 30 s: la misma causa avisa una vez cada ALERT_REPEAT_MIN. Si la memoria
     de avisos no se puede leer o escribir, avisa igual: mejor uno de mas que uno perdido."""
     momento = time.time() if momento is None else momento
     try:
@@ -657,7 +658,7 @@ def toca_avisar(clave: str, cfg: dict, momento: float | None = None) -> bool:
         ultimo = float(vistos.get(clave, 0))
     except (OSError, ValueError, TypeError, AttributeError):
         vistos, ultimo = {}, 0.0
-    if 0 <= momento - ultimo < float(cfg.get("ALERTA_REPETIR_MIN") or 30) * 60:
+    if 0 <= momento - ultimo < float(cfg.get("ALERT_REPEAT_MIN") or 30) * 60:
         return False
     vistos[clave] = momento
     try:
@@ -681,7 +682,7 @@ def op_gc(a) -> dict:
             plan["acciones"] = [x for x in plan["acciones"] if x["tipo"] in ("memoria-alta", "suite-ram")]
         res["procesos"] = plan
         # Pasar del corte es otra causa: avisa aunque el aviso de alerta sea reciente.
-        corte = plan["memPct"] >= int(cfg.get("MEM_CORTE_PCT", 90))
+        corte = plan["memPct"] >= int(cfg.get("MEM_CUT_PCT", 90))
         if plan["alerta"] and toca_avisar("memoria-corte" if corte else "memoria-alerta", cfg):
             avisar(cfg, [{"nivel": "alta", "que": "memoria-caja", "valor": plan["memPct"]}])
         if plan["acciones"] and not a.aplicar:
@@ -692,12 +693,12 @@ def op_gc(a) -> dict:
                 matar(x["pids"])
                 bitacora("gc-kill", "ok", tipo=x["tipo"], pid=x["pid"], rssMb=x["rssMb"], motivo=x["motivo"])
     if alc in ("disco", "todo"):
-        dias = int(cfg.get("GC_TMP_DIAS", 2))
+        dias = int(cfg.get("GC_TMP_DAYS", 2))
         filtro = ["find", "/tmp", "-mindepth", "1", "-maxdepth", "1", "-mtime", f"+{dias}",
                   "!", "-name", "harness-gate-lock", "!", "-name", "claude-*", "!", "-name", ".X*"]
         viejos = sh(["docker", "exec", "-u", "root", BOX, *filtro]).stdout.split() if inspeccionar_caja() else []
         caches = []
-        cdias = int(cfg.get("GC_CACHE_DIAS", 3))
+        cdias = int(cfg.get("GC_CACHE_DAYS", 3))
         for p in (listar_worktrees(cfg["WORKSPACE"]) if caja_corriendo() else []):
             c = clasificar(p)
             if c["sucios"] == 0 and c["inactivoDias"] >= cdias:
@@ -742,9 +743,9 @@ def snapshot_wip(p: str, cfg: dict, ts: str) -> dict:
     pref = [*EN_CAJA, "env", *GIT_ENV_NEUTRO, *[f"{k}={v}" for k, v in env_idx.items()], *GIT_NEUTRO, "-C", p]
     try:
         if sh(pref + ["read-tree", "HEAD"]).returncode or sh(pref + ["add", "-A"], timeout=300).returncode:
-            raise BoxError("error_interno", f"no se pudo armar el arbol de {p}")
+            raise BoxError("error_interno", f"could not build the tree of {p}")
         arbol = sh(pref + ["write-tree"]).stdout.strip()
-        commit = sh(pref + ["commit-tree", arbol, "-p", "HEAD", "-m", f"wip(salvar): {rama} {ts}"]).stdout.strip()
+        commit = sh(pref + ["commit-tree", arbol, "-p", "HEAD", "-m", f"wip(salvage): {rama} {ts}"]).stdout.strip()
     finally:
         sh(["rm", "-f", idx])
     ref = f"refs/wip/{rama}/{ts}"
@@ -791,7 +792,7 @@ def op_salvar(a) -> dict:
 
 def leer_nodos() -> list[dict]:
     if not NODOS_JSON.exists():
-        raise BoxError("config_invalida", f"falta {NODOS_JSON} (ver config/nodos.json.example)")
+        raise BoxError("config_invalida", f"missing {NODOS_JSON} (see config/nodos.json.example)")
     return json.loads(NODOS_JSON.read_text())["nodos"]
 
 
@@ -799,7 +800,7 @@ def nodo(nombre: str) -> dict:
     for n in leer_nodos():
         if n["nombre"] == nombre:
             return n
-    raise BoxError("nodo_desconocido", f"nodo desconocido: {nombre}")
+    raise BoxError("nodo_desconocido", f"unknown node: {nombre}")
 
 
 def remoto(n: dict, argv: list[str]) -> dict:
@@ -808,14 +809,14 @@ def remoto(n: dict, argv: list[str]) -> dict:
            "sudo /usr/local/bin/boxctl --json " + " ".join(shlex.quote(x) for x in argv)]
     r = sh(cmd, timeout=int(n.get("timeout", 120)))
     if r.returncode == 255:
-        raise BoxError("nodo_inalcanzable", f"ssh {n['ssh']} fallo", {"stderr": r.stderr.strip()[-300:]})
+        raise BoxError("nodo_inalcanzable", f"ssh {n['ssh']} failed", {"stderr": r.stderr.strip()[-300:]})
     if not r.stdout.strip() and (r.returncode == 127 or "not found" in r.stderr or "no such file" in r.stderr.lower()):
-        raise BoxError("dependencia_faltante", f"boxctl no esta instalado en {n['nombre']} (install.sh)",
+        raise BoxError("dependencia_faltante", f"boxctl is not installed on {n['nombre']} (install.sh)",
                        {"stderr": r.stderr.strip()[-300:]})
     try:
         sobre = json.loads(r.stdout)
     except ValueError:
-        raise BoxError("error_interno", f"respuesta no JSON de {n['nombre']}", {"salida": r.stdout[-300:]})
+        raise BoxError("error_interno", f"non-JSON response from {n['nombre']}", {"salida": r.stdout[-300:]})
     if not sobre.get("ok"):
         e = sobre.get("error", {})
         raise BoxError(e.get("codigo", "error_interno") if e.get("codigo") in ERRORES else "error_interno",
@@ -826,7 +827,7 @@ def remoto(n: dict, argv: list[str]) -> dict:
 def orca(*args: str, timeout: int = 120) -> dict:
     r = sh([os.environ.get("ORCA_BIN", "orca"), *args, "--json"], timeout=timeout)
     if r.returncode:
-        raise BoxError("error_interno", f"orca {' '.join(args[:2])} fallo: {(r.stderr or r.stdout).strip()[:300]}")
+        raise BoxError("error_interno", f"orca {' '.join(args[:2])} failed: {(r.stderr or r.stdout).strip()[:300]}")
     d = json.loads(r.stdout or "{}")
     return d.get("result", d)
 
@@ -837,7 +838,7 @@ def op_nodos(_a) -> dict:
         fila = {"nombre": n["nombre"], "habilitado": n.get("habilitado", True), "orcaEnvironment": n["orcaEnvironment"]}
         if fila["habilitado"]:
             try:
-                fila["estado"] = remoto(n, ["estado"])
+                fila["estado"] = remoto(n, ["status"])
                 fila["alcanzable"] = True
             except BoxError as e:
                 fila.update(alcanzable=False, error={"codigo": e.codigo, "mensaje": e.mensaje})
@@ -848,7 +849,7 @@ def op_nodos(_a) -> dict:
 def elegir_nodo(nodos: list[dict]) -> dict:
     cand = [n for n in nodos if n.get("alcanzable") and n["estado"]["capacidad"]["workersCaben"] > 0]
     if not cand:
-        raise BoxError("capacidad_insuficiente", "ningun nodo tiene lugar para un worker mas",
+        raise BoxError("capacidad_insuficiente", "no node has room for one more worker",
                        {"nodos": [{"nombre": n["nombre"], "capacidad": (n.get("estado") or {}).get("capacidad")}
                                   for n in nodos]})
     cand.sort(key=lambda n: (-n["estado"]["capacidad"]["workersCaben"],
@@ -891,7 +892,7 @@ def seguimiento_de(w: dict) -> str:
     if comentario:
         partes.append(comentario)
     partes = [p for p in partes if p]
-    return " · ".join(partes) if partes else "sin seguimiento"
+    return " · ".join(partes) if partes else "no tracking"
 
 
 def proyectar_worktree(w: dict) -> dict:
@@ -930,7 +931,7 @@ def dir_reloj(explicito: str = "") -> Path:
 
 def leer_reloj(directorio: Path) -> tuple[list[dict], list[str]]:
     if not directorio.is_dir():
-        return [], [f"no hay estado de boxd en {directorio}"]
+        return [], [f"no boxd state in {directorio}"]
     filas, avisos = [], []
     for p in sorted(directorio.glob("*.json")):
         try:
@@ -939,7 +940,7 @@ def leer_reloj(directorio: Path) -> tuple[list[dict], list[str]]:
             avisos.append(f"{p.name}: {e}")
             continue
         if not isinstance(w, dict) or not w.get("id"):
-            avisos.append(f"{p.name}: no es un WI")
+            avisos.append(f"{p.name}: not a work item")
             continue
         tracker = w.get("tracker") if isinstance(w.get("tracker"), dict) else {}
         act = w.get("actividad") if isinstance(w.get("actividad"), dict) else {}
@@ -1118,32 +1119,32 @@ def cajas_locales(estado: Path) -> tuple[list[dict], dict]:
     """Cajas de esta maquina, con etapa al dia y RAM/CPU. Sin boxd, lo que diga el archivo."""
     b = boxd_local()
     if not b:
-        return [], {"nombre": "mac", "alcanzable": False, "error": "no encuentro boxd"}
-    r = sh([b, "--json", "--estado-dir", str(estado), "lista", "--observar", "--metricas"], timeout=25)
+        return [], {"nombre": "mac", "alcanzable": False, "error": "boxd not found"}
+    r = sh([b, "--json", "--state-dir", str(estado), "list", "--observe", "--metrics"], timeout=25)
     try:
         cajas, n = _cajas_de(r.stdout, "mac")
     except ValueError:
-        return [], {"nombre": "mac", "alcanzable": False, "error": (r.stderr or "boxd no respondio").strip()[:200]}
+        return [], {"nombre": "mac", "alcanzable": False, "error": (r.stderr or "boxd did not respond").strip()[:200]}
     # En la Mac el presupuesto es la RAM de la VM de Docker, no el perfil de un nodo.
     n.update(nombre="mac", alcanzable=True, presupuestoMb=None)
     return cajas, n
 
 
 def cajas_de_nodo(n: dict) -> tuple[list[dict], dict]:
-    perfil = n.get("perfil") or n["nombre"]  # perfil de memoria que entiende boxd (--nodo)
+    perfil = n.get("perfil") or n["nombre"]  # perfil de memoria que entiende boxd (--node)
     r = sh(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", n["ssh"], "sudo", "boxd", "--json",
-            "--estado-dir", "/var/lib/agent-box/wi", "--nodo", perfil, "lista", "--observar", "--metricas"], timeout=30)
+            "--state-dir", "/var/lib/agent-box/wi", "--node", perfil, "list", "--observe", "--metrics"], timeout=30)
     try:
         cajas, info = _cajas_de(r.stdout, n["nombre"])
     except ValueError:
         return [], {"nombre": n["nombre"], "alcanzable": False,
-                    "error": "sin respuesta por ssh" if r.returncode == 255 else "boxd no respondio"}
+                    "error": "no response over ssh" if r.returncode == 255 else "boxd did not respond"}
     info.update(nombre=n["nombre"], alcanzable=True)
     return cajas, info
 
 
 def gb_legible(mb) -> str:
-    return f"{(mb or 0) / 1024:.1f}".replace(".", ",") + " GB"
+    return f"{(mb or 0) / 1024:.1f} GB"
 
 
 def sugerencias_de_nodos(nodos: list[dict], cajas: list[dict]) -> list[str]:
@@ -1165,14 +1166,14 @@ def sugerencias_de_nodos(nodos: list[dict], cajas: list[dict]) -> list[str]:
         propio = c.get("nodo")
         otros = [(mb, nombre) for nombre, mb in libres.items() if nombre != propio]
         if not otros:
-            out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}): {cola.get('motivo', '')}")
+            out.append(f"box-{c.get('id')} queued on {propio} (position {cola['posicion']}): {cola.get('motivo', '')}")
             continue
         mb, nombre = max(otros)
         if mb > libres.get(propio, 0) + 1024:
-            out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}); {nombre} tiene "
-                       f"{gb_legible(mb)} libres: el trabajo nuevo puede ir ahi (worker alta --nodo {nombre})")
+            out.append(f"box-{c.get('id')} queued on {propio} (position {cola['posicion']}); {nombre} has "
+                       f"{gb_legible(mb)} free: new work can go there (worker create --node {nombre})")
         else:
-            out.append(f"box-{c.get('id')} en cola en {propio} (posicion {cola['posicion']}): {cola.get('motivo', '')}")
+            out.append(f"box-{c.get('id')} queued on {propio} (position {cola['posicion']}): {cola.get('motivo', '')}")
     return out
 
 
@@ -1278,9 +1279,9 @@ def prs_de_github(salida: str) -> list[dict]:
 def _motivo_corto(texto: str) -> str:
     """Ultima linea util del error, sin saltos y acotada; nunca un token."""
     lineas = [l.strip() for l in (texto or "").splitlines() if l.strip()]
-    m = re.sub(r"(?i)(bearer|token|pat|password)[=: ]+\S+", r"\1 ***", lineas[-1] if lineas else "sin detalle")
+    m = re.sub(r"(?i)(bearer|token|pat|password)[=: ]+\S+", r"\1 ***", lineas[-1] if lineas else "no detail")
     if re.search(r"az login|az devops login|not logged|AADSTS|TF400813|authentication|gh auth login", m, re.I):
-        return "sin sesion (az login)"
+        return "not signed in (az login)"
     return m[:100]
 
 
@@ -1301,10 +1302,10 @@ def leer_prs_repo(k: tuple, timeout: int = 40) -> dict:
         fila["prs"] = prs_de_azure(r.stdout, org, proyecto, repo) if prov == "azure" else prs_de_github(r.stdout)
         fila["ok"] = True
     except BoxError as e:
-        fila["error"] = ("no esta instalado " + ("az" if prov == "azure" else "gh")
+        fila["error"] = (("az" if prov == "azure" else "gh") + " is not installed"
                          if e.codigo == "dependencia_faltante" else e.mensaje[:100])
     except (ValueError, TypeError, AttributeError):
-        fila["error"] = "respuesta ilegible"
+        fila["error"] = "unreadable response"
     return fila
 
 
@@ -1418,7 +1419,7 @@ def panel_httpd(armar, puerto: int, detalle=None, al_archivar=None, galeria=None
             m = re.fullmatch(r"/api/caja/([\w.-]+)/([\w.-]+)", ruta)
             if m and detalle:
                 d = detalle(m.group(1), m.group(2))
-                self._json(d or {"error": "no existe"}, 200 if d else 404)
+                self._json(d or {"error": "not found"}, 200 if d else 404)
                 return
             m = re.fullmatch(r"/api/evidencia/([\w.-]+)/([\w.-]+)/(.+)", ruta)
             if m and galeria:
@@ -1473,7 +1474,7 @@ def con_cache(armar, segundos: float = 3.0):
 def servir_panel(armar, puerto: int, detalle=None, al_archivar=None, galeria=None, al_aprobar=None) -> None:
     httpd = panel_httpd(con_cache(armar), puerto, detalle, al_archivar, galeria, al_aprobar)
     host, port = httpd.server_address
-    print(f"panel en http://{host}:{port}", flush=True)
+    print(f"panel at http://{host}:{port}", flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -1505,7 +1506,7 @@ def op_panel(a) -> dict:
             d = ultimo.get("d") or armar()
             c = next((x for x in d["cajas"] if str(x.get("id")) == wid and x.get("nodo") == nodo_), None)
             if not c:
-                return {"ok": False, "error": "no existe"}
+                return {"ok": False, "error": "not found"}
             r = aprobar_caja(c, "panel", aplicar=True)
             if r.get("aplicado"):
                 prs.vencer()
@@ -1533,15 +1534,15 @@ def aprobar_caja(c: dict, quien: str, aplicar: bool = False) -> dict:
     """Vota 'aprobado' en el PR de una caja lista, con la sesion de az/gh de esta maquina.
 
     Es el consentimiento de la persona: lo dispara su click en el panel o su OK al agente
-    (`boxctl aprobar --aplicar`). No mergea. Solo PR de cajas con veredicto shipear o mirar;
+    (`boxctl approve --apply`). No mergea. Solo PR de cajas con veredicto shipear o mirar;
     cada voto queda en aprobaciones.jsonl con el veredicto y los motivos que se vieron.
     """
     pr = c.get("pr") or {}
     v = (c.get("shipeo") or {}).get("veredicto")
     if not pr.get("id"):
-        return {"ok": False, "error": "la caja no tiene PR abierto"}
+        return {"ok": False, "error": "the box has no open PR"}
     if v not in APROBABLES:
-        return {"ok": False, "error": f"veredicto {v or 'sin calcular'}: no se aprueba desde aca"}
+        return {"ok": False, "error": f"verdict {v or 'not computed'}: cannot be approved from here"}
     t = c.get("tracker") or {}
     if t.get("provider") == "azure":
         cmd = ["az", "repos", "pr", "set-vote", "--org", t.get("orgUrl") or "", "--id", str(pr["id"]),
@@ -1549,7 +1550,7 @@ def aprobar_caja(c: dict, quien: str, aplicar: bool = False) -> dict:
     elif t.get("provider") == "github":
         cmd = ["gh", "pr", "review", str(pr["id"]), "--repo", t.get("repo") or "", "--approve"]
     else:
-        return {"ok": False, "error": "tracker sin PR"}
+        return {"ok": False, "error": "tracker has no PRs"}
     if not aplicar:
         return {"ok": True, "aplicado": False, "comando": " ".join(shlex.quote(x) for x in cmd)}
     r = sh(cmd, timeout=60)
@@ -1583,7 +1584,7 @@ def op_aprobar(a) -> dict:
     objetivo = [c for c in d["cajas"] if c.get("ciclo") == "aprobar"
                 and (str(c.get("id")) in a.wi or (a.shipeables and (c.get("shipeo") or {}).get("veredicto") == "shipear"))]
     if not objetivo:
-        raise BoxError("operacion_invalida", "ninguna caja por aprobar coincide (--wi ID o --shipeables)")
+        raise BoxError("operacion_invalida", "no box awaiting approval matches (--wi ID or --shippable)")
     return {"aplicar": a.aplicar, "resultado": [{"wi": c["id"], "titulo": (c.get("titulo") or "")[:70],
              "veredicto": (c.get("shipeo") or {}).get("veredicto"), **aprobar_caja(c, "cli", a.aplicar)} for c in objetivo]}
 
@@ -1631,9 +1632,9 @@ def _avisar(titulo: str, texto: str) -> None:
 
 def op_deploy(a) -> dict:
     """El seguidor de despliegue: por cada caja publicada, donde llego (PR, imagen, Argo) y si la
-    tarjeta dice el ambiente correcto. Solo lectura; con --aplicar adelanta el Ambiente de la
+    tarjeta dice el ambiente correcto. Solo lectura; con --apply adelanta el Ambiente de la
     tarjeta cuando el cambio esta sano (con certeza) en un ambiente posterior al que dice.
-    Con --seguir queda corriendo y avisa solo los cambios."""
+    Con --follow queda corriendo y avisa solo los cambios."""
     estado = dir_reloj(a.estado_dir)
     prs = PrsDeFondo()
     seg = shipeo.Seguimiento(ssh_de_nodo=ssh_de_nodo, archivo_merges=MERGES_VISTOS)
@@ -1644,7 +1645,7 @@ def op_deploy(a) -> dict:
         try:
             r = _vuelta_deploy(estado, prs, seg, a.aplicar)
         except Exception as e:  # el seguidor no se cae por una vuelta mala
-            print(f"{ahora()[11:19]}  error en la vuelta: {str(e)[:160]}", flush=True)
+            print(f"{ahora()[11:19]}  error in this pass: {str(e)[:160]}", flush=True)
             time.sleep(a.cada)
             continue
         for f in r["cajas"]:
@@ -1656,9 +1657,9 @@ def op_deploy(a) -> dict:
             linea = f"WI {f['wi']} {f['etapa']}: {f['texto']}"
             aviso = (f.get("tarjeta") or {}).get("aviso")
             if aviso:
-                linea += f" | tarjeta: {aviso}"
+                linea += f" | work item: {aviso}"
             if (f.get("mover") or {}).get("aplicado"):
-                linea += f" | tarjeta movida a {f['propuesta']['a']}"
+                linea += f" | work item moved to {f['propuesta']['a']}"
             print(f"{ahora()[11:19]}  {linea}", flush=True)
             if not nuevo and a.notificar and (f["tono"] in ("atencion", "listo") or aviso):
                 _avisar(f"WI {f['wi']}", f"{f['etapa']}: {f['texto']}")
@@ -1692,9 +1693,9 @@ def op_worker(a) -> dict:
             elegido = elegir_nodo(op_nodos(a)["nodos"])
         else:
             n = nodo(a.nodo)
-            est = remoto(n, ["estado"])
+            est = remoto(n, ["status"])
             if est["capacidad"]["workersCaben"] <= 0:
-                raise BoxError("capacidad_insuficiente", f"{n['nombre']} sin lugar", {"capacidad": est["capacidad"]})
+                raise BoxError("capacidad_insuficiente", f"{n['nombre']} has no room", {"capacidad": est["capacidad"]})
             elegido = {**n, "estado": est}
         env = elegido["orcaEnvironment"]
         plan = {"nodo": elegido["nombre"], "environment": env, "repo": a.repo, "rama": a.rama,
@@ -1703,7 +1704,7 @@ def op_worker(a) -> dict:
             return plan
         repos = {r["displayName"]: r["id"] for r in orca("repo", "list", "--environment", env)["repos"]}
         if a.repo not in repos:
-            raise BoxError("repo_no_registrado", f"{a.repo} no esta registrado en el orcad de {env}",
+            raise BoxError("repo_no_registrado", f"{a.repo} is not registered in the orcad of {env}",
                            {"registrados": sorted(repos)})
         w = orca("worktree", "create", "--environment", env, "--repo", f"id:{repos[a.repo]}", "--name", a.rama,
                  "--no-parent", "--setup", "skip", "--base-branch", a.base, timeout=300)["worktree"]
@@ -1713,21 +1714,21 @@ def op_worker(a) -> dict:
     # baja
     n = nodo(a.nodo) if a.nodo not in (None, "auto") else None
     if n is None:
-        raise BoxError("operacion_invalida", "worker baja exige --nodo")
+        raise BoxError("operacion_invalida", "worker remove requires --node")
     match = [w for w in _worktrees(n["orcaEnvironment"])
              if a.worktree in (w.get("id"), w.get("worktreeId"), w.get("path"))]
     if not match:
-        raise BoxError("worker_no_existe", f"{a.worktree} no existe en {n['nombre']}")
+        raise BoxError("worker_no_existe", f"{a.worktree} does not exist on {n['nombre']}")
     w = match[0]
     vivos = [ag.get("state") for ag in (w.get("agents") or []) if ag.get("state") in ("working", "waiting", "blocked")]
     if vivos and not a.forzar:
-        raise BoxError("worker_activo", "el worktree tiene agentes vivos", {"agentes": vivos})
+        raise BoxError("worker_activo", "the worktree has live agents", {"agentes": vivos})
     res = {"nodo": n["nombre"], "worktree": w.get("path"), "aplicado": False}
     if not a.forzar:
-        fila = next((it for it in remoto(n, ["limpiar"])["worktrees"] if it["path"] == w.get("path")), None)
+        fila = next((it for it in remoto(n, ["clean"])["worktrees"] if it["path"] == w.get("path")), None)
         if fila and (fila.get("sucios") or fila.get("sinPush")):
-            raise BoxError("worker_sucio", "el worktree tiene trabajo sin commitear o sin pushear; "
-                           "boxctl salvar --aplicar primero, o --forzar con OK de quien opera",
+            raise BoxError("worker_sucio", "the worktree has uncommitted or unpushed work; "
+                           "run boxctl salvage --apply first, or use --force with the operator's OK",
                            {"sucios": fila.get("sucios"), "sinPush": fila.get("sinPush")})
         res["balde"] = fila.get("balde") if fila else None
     if a.aplicar:
@@ -1737,9 +1738,9 @@ def op_worker(a) -> dict:
 
 
 def limpiar_desde_mac(a) -> dict:
-    """limpiar --aplicar desde la Mac: los worktrees de Orca se borran con orca (si no, se desincroniza)."""
+    """clean --apply desde la Mac: los worktrees de Orca se borran con orca (si no, se desincroniza)."""
     n = nodo(a.nodo)
-    d = remoto(n, ["limpiar"])
+    d = remoto(n, ["clean"])
     if not a.aplicar:
         return d
     conocidos = {w.get("path") for w in _worktrees(n["orcaEnvironment"])}
@@ -1751,7 +1752,7 @@ def limpiar_desde_mac(a) -> dict:
             if it["path"] in conocidos:
                 orca("worktree", "rm", "--worktree", f"path:{it['path']}", "--environment", n["orcaEnvironment"])
             else:
-                remoto(n, ["podar", it["path"]])
+                remoto(n, ["prune", it["path"]])
             podados.append(it["path"])
         except BoxError as e:
             fallos.append({"path": it["path"], "codigo": e.codigo, "mensaje": e.mensaje})
@@ -1765,54 +1766,98 @@ VERBOS_NODO = {"estado": op_estado, "suites": op_suites, "limpiar": op_limpiar, 
                "firewall": op_firewall, "gc": op_gc, "adelgazar": op_adelgazar, "salvar": op_salvar}
 
 
+# Public names are English. The handlers, the JSON "operacion"/"accion"/"alcance" values and the
+# audit log event names keep their original ones: parsear() translates at this boundary.
+VERBOS = {"status": "estado", "suites": "suites", "clean": "limpiar", "prune": "podar",
+          "box-restart": "caja-reiniciar", "maintenance": "mantenimiento", "logs": "logs", "firewall": "firewall",
+          "gc": "gc", "slim": "adelgazar", "salvage": "salvar", "nodes": "nodos", "panel": "panel",
+          "deploy": "deploy", "approve": "aprobar", "worker": "worker", "version": "version"}
+ACCIONES_WORKER = {"list": "lista", "create": "alta", "remove": "baja"}
+ACCIONES_FIREWALL = {"status": "estado", "apply": "aplicar", "confirm": "confirmar", "remove": "quitar",
+                     "verify": "verificar", "refresh": "refrescar"}
+ACCIONES_FIREWALL_EN = {v: k for k, v in ACCIONES_FIREWALL.items()}
+ALCANCES = {"memory": "memoria", "processes": "procesos", "disk": "disco", "all": "todo"}
+
+
 def parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="boxctl", description="Box de agentes: contrato v%d" % CONTRATO)
-    p.add_argument("--json", action="store_true", help="salida JSON (contrato estable)")
-    p.add_argument("--nodo", help="nodo destino (nodos.json); en pool: auto")
-    sub = p.add_subparsers(dest="verbo", required=True)
-    sub.add_parser("version")
-    sub.add_parser("estado")
-    sub.add_parser("suites")
-    sp = sub.add_parser("limpiar"); sp.add_argument("--aplicar", action="store_true")
-    sp = sub.add_parser("podar"); sp.add_argument("path")
-    sp = sub.add_parser("caja-reiniciar"); sp.add_argument("--forzar", action="store_true")
-    sub.add_parser("mantenimiento")
-    sp = sub.add_parser("gc"); sp.add_argument("--aplicar", action="store_true")
-    sp.add_argument("--alcance", choices=["memoria", "procesos", "disco", "todo"], default="todo")
-    sp = sub.add_parser("adelgazar", help="borra node_modules y compilados de worktrees quietos; el codigo no se toca")
-    sp.add_argument("--aplicar", action="store_true"); sp.add_argument("--dias", type=float, default=3)
-    sp.add_argument("--raiz", action="append", help="carpeta de esta maquina (repetible); sin esto, el workspace del nodo")
-    sp = sub.add_parser("salvar"); sp.add_argument("--aplicar", action="store_true")
-    sp = sub.add_parser("logs"); sp.add_argument("-n", type=int, default=30)
-    sp = sub.add_parser("firewall")
-    sp.add_argument("accion", choices=["estado", "aplicar", "confirmar", "quitar", "verificar", "refrescar"])
-    sp.add_argument("--deadman", type=int, default=600, help="segundos hasta el auto-rollback (aplicar)")
-    sub.add_parser("nodos")
-    sp = sub.add_parser("panel")
-    sp.add_argument("--servir", action="store_true", help="abre el panel en 127.0.0.1")
-    sp.add_argument("--puerto", type=int, default=4319)
-    sp.add_argument("--estado-dir", default="", help="directorio de WI de boxd")
-    sp = sub.add_parser("deploy", help="sigue el despliegue de las cajas publicadas (Argo + tarjeta)")
-    sp.add_argument("--estado-dir", default="", help="directorio de WI de boxd")
-    sp.add_argument("--aplicar", action="store_true", help="adelanta el Ambiente de la tarjeta si corresponde")
-    sp.add_argument("--seguir", action="store_true", help="queda corriendo y avisa solo los cambios")
-    sp.add_argument("--cada", type=int, default=90, help="segundos entre vueltas con --seguir")
-    sp.add_argument("--notificar", action="store_true", help="con --seguir, notificacion del sistema en cada cambio")
-    sp = sub.add_parser("aprobar", help="vota aprobado en el PR de cajas listas (tu consentimiento; no mergea)")
-    sp.add_argument("--wi", action="append", default=[], help="WI a aprobar (repetible)")
-    sp.add_argument("--shipeables", action="store_true", help="todas las de veredicto shipear")
-    sp.add_argument("--estado-dir", default="", help="directorio de WI de boxd")
-    sp.add_argument("--aplicar", action="store_true", help="sin esto solo muestra que votaria")
-    sp = sub.add_parser("worker"); ws = sp.add_subparsers(dest="accion", required=True)
-    ws.add_parser("lista")
-    al = ws.add_parser("alta")
-    al.add_argument("--repo", required=True); al.add_argument("--rama", required=True)
+    p = argparse.ArgumentParser(prog="boxctl", description="Agent box: contract v%d" % CONTRATO, allow_abbrev=False)
+    p.add_argument("--json", action="store_true", help="JSON output (stable contract)")
+    p.add_argument("--node", dest="nodo", metavar="NODE", help="target node (nodos.json); for the pool: auto")
+    sub = p.add_subparsers(dest="verbo", metavar="verb", required=True)
+
+    def verbo(nombre: str, ayuda: str) -> argparse.ArgumentParser:
+        return sub.add_parser(nombre, help=ayuda, description=ayuda)
+
+    def aplicar(sp, ayuda: str = "without it, only show what would be done") -> None:
+        sp.add_argument("--apply", dest="aplicar", action="store_true", help=ayuda)
+
+    def estado_dir(sp) -> None:
+        sp.add_argument("--state-dir", dest="estado_dir", metavar="DIR", default="", help="boxd work item directory")
+
+    verbo("version", "print the version")
+    verbo("status", "node, box, capacity and config drift")
+    verbo("suites", "test suite slots")
+    aplicar(verbo("clean", "classify worktrees and prune the safe ones"))
+    verbo("prune", "remove one safe worktree").add_argument("path")
+    sp = verbo("box-restart", "recreate the box (salvages first)")
+    sp.add_argument("--force", dest="forzar", action="store_true", help="even with live agents or a failed salvage")
+    verbo("maintenance", "image, builder and journal cleanup")
+    sp = verbo("gc", "kill orphans and runaway suites, free disk")
+    aplicar(sp)
+    sp.add_argument("--scope", dest="alcance", choices=list(ALCANCES), default="all")
+    sp = verbo("slim", "delete node_modules and build output of idle worktrees; code is never touched")
+    aplicar(sp)
+    sp.add_argument("--days", dest="dias", metavar="N", type=float, default=3, help="days idle")
+    sp.add_argument("--root", dest="raiz", metavar="DIR", action="append",
+                    help="folder on this machine (repeatable); without it, the node workspace")
+    aplicar(verbo("salvage", "wip snapshot of every dirty worktree"))
+    verbo("logs", "last audited operations").add_argument("-n", type=int, default=30, help="number of lines")
+    sp = verbo("firewall", "egress rules of the box")
+    sp.add_argument("accion", metavar="action", choices=list(ACCIONES_FIREWALL), help=" | ".join(ACCIONES_FIREWALL))
+    sp.add_argument("--deadman", type=int, default=600, help="seconds until the automatic rollback (apply)")
+    verbo("nodes", "status of every node in the pool")
+    sp = verbo("panel", "the boxes panel")
+    sp.add_argument("--serve", dest="servir", action="store_true", help="serve the panel on 127.0.0.1")
+    sp.add_argument("--port", dest="puerto", metavar="PORT", type=int, default=4319)
+    estado_dir(sp)
+    sp = verbo("deploy", "follow the deployment of published boxes (Argo + work item)")
+    estado_dir(sp)
+    aplicar(sp, "advance the environment field of the work item when appropriate")
+    sp.add_argument("--follow", dest="seguir", action="store_true", help="keep running and report only changes")
+    sp.add_argument("--every", dest="cada", metavar="SECONDS", type=int, default=90,
+                    help="seconds between passes with --follow")
+    sp.add_argument("--notify", dest="notificar", action="store_true",
+                    help="with --follow, system notification on each change")
+    sp = verbo("approve", "vote approve on the PR of ready boxes (your consent; does not merge)")
+    sp.add_argument("--wi", action="append", default=[], help="work item to approve (repeatable)")
+    sp.add_argument("--shippable", dest="shipeables", action="store_true", help="every box with the ship verdict")
+    estado_dir(sp)
+    aplicar(sp, "without it, only show what would be voted")
+    sp = verbo("worker", "Orca workers")
+    ws = sp.add_subparsers(dest="accion", metavar="action", required=True)
+    ws.add_parser("list", help="workers of every node")
+    al = ws.add_parser("create", help="pick a node by capacity and create the worktree")
+    al.add_argument("--repo", required=True)
+    al.add_argument("--branch", dest="rama", metavar="BRANCH", required=True)
     al.add_argument("--wi"); al.add_argument("--base", default="origin/main")
-    al.add_argument("--aplicar", action="store_true")
-    bj = ws.add_parser("baja")
-    bj.add_argument("--worktree", required=True); bj.add_argument("--aplicar", action="store_true")
-    bj.add_argument("--forzar", action="store_true")
+    aplicar(al)
+    bj = ws.add_parser("remove", help="remove a worker worktree")
+    bj.add_argument("--worktree", required=True)
+    aplicar(bj)
+    bj.add_argument("--force", dest="forzar", action="store_true", help="even with live agents or unpublished work")
     return p
+
+
+def parsear(p: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    a = p.parse_args(argv)
+    a.verbo = VERBOS[a.verbo]
+    if a.verbo == "worker":
+        a.accion = ACCIONES_WORKER[a.accion]
+    elif a.verbo == "firewall":
+        a.accion = ACCIONES_FIREWALL[a.accion]
+    elif a.verbo == "gc":
+        a.alcance = ALCANCES[a.alcance]
+    return a
 
 
 def es_nodo_local(nombre: str | None) -> bool:
@@ -1821,7 +1866,7 @@ def es_nodo_local(nombre: str | None) -> bool:
     if nombre is None:
         return True
     try:
-        return leer_env(BOX_ENV)["NODO"] == nombre
+        return leer_env(BOX_ENV)["NODE"] == nombre
     except BoxError:
         return False
 
@@ -1844,19 +1889,19 @@ def despachar(a, argv: list[str]) -> dict:
     # verbo de nodo
     if es_nodo_local(a.nodo):
         if os.geteuid() != 0:
-            raise BoxError("permiso", "los verbos de nodo corren con sudo")
+            raise BoxError("permiso", "node verbs need sudo")
         return VERBOS_NODO[a.verbo](a)
     if not a.nodo:
-        raise BoxError("operacion_invalida", "este host no es un nodo: pasar --nodo <nombre>")
+        raise BoxError("operacion_invalida", "this host is not a node: pass --node <name>")
     if a.verbo == "limpiar":
         return limpiar_desde_mac(a)
     resto, saltar = [], False
     for x in argv:
         if saltar:
             saltar = False
-        elif x == "--nodo":
+        elif x == "--node":
             saltar = True
-        elif x != "--json" and not x.startswith("--nodo="):
+        elif x != "--json" and not x.startswith("--node="):
             resto.append(x)
     return remoto(nodo(a.nodo), resto)
 
@@ -1881,11 +1926,11 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     p = parser()
     try:
-        a = p.parse_args(argv)
+        a = parsear(p, argv)
     except SystemExit as e:
         if "--json" in argv and e.code:
             print(json.dumps({"contrato": CONTRATO, "ok": False,
-                              "error": {"codigo": "operacion_invalida", "mensaje": "argumentos invalidos"}}))
+                              "error": {"codigo": "operacion_invalida", "mensaje": "invalid arguments"}}))
         return ERRORES["operacion_invalida"] if e.code else 0
     op = a.verbo + (f" {a.accion}" if getattr(a, "accion", None) and a.verbo == "worker" else "")
     try:

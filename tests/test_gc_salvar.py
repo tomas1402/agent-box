@@ -9,8 +9,8 @@ from unittest import mock
 from _comun import cargar_boxctl
 
 bx = cargar_boxctl()
-LIM = {**bx.DEFAULTS, "GC_HUERFANO_MIN": "10", "SUITE_MAX_MIN": "45", "SUITE_MAX_GB": "6",
-       "MEM_ALERTA_PCT": "80", "MEM_CORTE_PCT": "90"}
+LIM = {**bx.DEFAULTS, "GC_ORPHAN_MIN": "10", "SUITE_MAX_MIN": "45", "SUITE_MAX_GB": "6",
+       "MEM_ALERT_PCT": "80", "MEM_CUT_PCT": "90"}
 H = 3600
 
 

@@ -38,7 +38,7 @@ class GateLock(unittest.TestCase):
             (self.shim / f).chmod(0o755)
         # Esta clase prueba el modo sin flock. En Linux flock existe, asi que se lo apaga a mano.
         return {**os.environ, "PATH": f"{self.shim}:{os.environ['PATH']}", "GATE_LOCK_POLL": "0.2",
-                "GATE_LOCK_SIN_FLOCK": "1"}
+                "GATE_LOCK_NO_FLOCK": "1"}
 
     def slots(self, mem_gb, agentes, tope="auto", disponible_gb=None):
         r = subprocess.run([GL, self.grupo, tope, "--", "true"], capture_output=True, text=True,
@@ -64,7 +64,7 @@ class GateLock(unittest.TestCase):
         r = subprocess.run([GL, self.grupo, "auto", "--", "true"], capture_output=True, text=True,
                            env=env, timeout=15)
         self.assertEqual(r.returncode, 75, r.stderr)
-        self.assertIn("ninguna suite nueva entra", r.stderr)
+        self.assertIn("no new suite gets in", r.stderr)
 
     def test_el_tope_numerico_acota(self):
         self.assertEqual(self.slots(64, 0, "1"), 1)
@@ -119,13 +119,13 @@ class GateLockFlock(GateLock):
 
     def entorno(self, mem_gb, agentes, disponible_gb=None):
         env = super().entorno(mem_gb, agentes, disponible_gb)
-        env.pop("GATE_LOCK_SIN_FLOCK", None)
+        env.pop("GATE_LOCK_NO_FLOCK", None)
         if not shutil.which("flock"):  # macOS no trae flock: se usa uno minimo
             (self.shim / "flock").write_text(FLOCK_FALSO); (self.shim / "flock").chmod(0o755)
         return env
 
     def test_sin_slot_sale_75_al_vencer(self):
-        # En modo flock no existe slot-1/pid: se espera el aviso "tomado" por stderr.
+        # En modo flock no existe slot-1/pid: se espera el aviso "taken" por stderr.
         env = self.entorno(12, 0)
         ocupa = subprocess.Popen([GL, self.grupo, "1", "--", "sleep", "30"], env=env, stderr=subprocess.PIPE)
         try:
@@ -140,7 +140,7 @@ class GateLockFlock(GateLock):
     def test_recupera_slot_de_un_proceso_muerto(self):
         env = self.entorno(12, 0)
         ocupa = subprocess.Popen([GL, self.grupo, "1", "--", "sleep", "30"], env=env, stderr=subprocess.PIPE)
-        ocupa.stderr.readline()  # "slot-1/1 ... tomado"
+        ocupa.stderr.readline()  # "slot-1/1 ... taken"
         r = subprocess.run([GL, self.grupo, "1", "--", "true"], capture_output=True, text=True,
                            env={**env, "GATE_LOCK_TIMEOUT": "1"}, timeout=20)
         self.assertEqual(r.returncode, 75)

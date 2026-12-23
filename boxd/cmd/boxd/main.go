@@ -1,7 +1,7 @@
 // Command boxd es el reloj del host: crea la caja de un work item, corre sus gates desde afuera
-// y publica el PR solo con evidencia. Sin --aplicar no corre gates ni arma el PR; con
-// --salida registro (el default) anota los comandos del tracker sin ejecutarlos, y con
-// --salida ejecutar los corre con la CLI del proveedor (az o gh).
+// y publica el PR solo con evidencia. Sin --apply no corre gates ni arma el PR; con
+// --output record (el default) anota los comandos del tracker sin ejecutarlos, y con
+// --output execute los corre con la CLI del proveedor (az o gh).
 package main
 
 import (
@@ -26,79 +26,94 @@ var version = "dev"
 // ejecutorPreflight corre los comandos del preflight. Los tests lo cambian por uno falso.
 var ejecutorPreflight reloj.Ejecutor = reloj.EjecutorReal
 
-const ayuda = `boxd: el reloj de agent-box. Una caja por work item; el PR sale solo si los
-gates dan cero cuando los corre boxd, no el agente.
+const ayuda = `boxd: the agent-box clock. One box per work item; the PR only goes out if the
+gates exit zero when boxd runs them, not the agent.
 
-  boxd [opciones] <verbo> [opciones del verbo]
+  boxd [options] <command> [command options]
 
-Verbos
-  caja alta --wi ID --worktree DIR --config harness.json [--titulo T]
-            [--ticket N|ninguno] [--urgente] [--sin-preflight]
-                    admite el work item y, con --docker --aplicar, crea su caja. Con
-                    --aplicar corre antes el preflight de credenciales
+Commands
+  box create --wi ID --worktree DIR --config harness.json [--title T]
+             [--ticket N|none] [--urgent] [--skip-preflight] [--remote URL]
+             [--base-commit SHA] [--clone DIR/.git] [--baseline FILE]
+                    admits the work item and, with --docker --apply, creates its box. With
+                    --apply it runs the credential preflight first
   preflight (--wi ID | --worktree DIR --config harness.json)
-                    chequea que las credenciales de clon, push y tracker sirven hoy
-                    (solo lecturas, 15 s por chequeo). Falla con credencial_vencida,
-                    credencial_ausente, red_caida o preflight_error
-  caja baja --wi ID borra la caja (el worktree queda)
-  preparar --wi ID [--sin-preflight]
-                    corre el preflight y el setup del harness adentro de la caja (npm ci, etc.)
-  paso --wi ID --gate NOMBRE
-                    corre un gate para ver el avance; no publica
-  publicar --wi ID [--urgente] [--descripcion ARCHIVO]
-                    con --urgente: solo los gates del carril urgente y PR en borrador.
-                    Sin él corre todos los gates duros y, si dan cero, comenta el work
-                    item y abre el PR. Sin --salida ejecutar es un ensayo: no escribe nada
-  estado --wi ID    el estado guardado de un work item
-  lista [--observar] [--metricas] [--quieta-dias N]
-                    todas las cajas: fase, etapa, RAM y CPU. Es lo que lee el panel. Marca las
-                    que no tienen actividad hace N días (7) como quietas; no borra nada
-  harness --wi ID --config ARCHIVO
-                    lleva a una caja viva un cambio de cmd o memMb de sus gates, sin baja y
-                    alta. Sin --aplicar muestra la diferencia. El archivo va fuera del worktree
-  tiempos           horas de caja (suma), hora reloj (unión) y paralelismo.
-                    Una sesión se corta con 30 min sin trabajo. inactiva no cuenta
-  latido [--wi ID]  recalcula la etapa mirando los archivos de la rama
-  veredicto --wi ID --aprueba|--rechaza --quien NOMBRE [--nota TEXTO]
-                    anota la revisión del commit actual, hecha por alguien que no es el autor
-  refinar --wi ID --acs ARCHIVO         criterios de la US (y umbrales de carga) que pasa el host
-  plan validar --wi ID                  valida .caja/e2e-plan.json contra los criterios
-  plan veredicto --wi ID --aprueba|--rechaza --quien NOMBRE [--nota TEXTO]
-                    anota la revisión del plan, hecha por alguien que no es su autor
-  destrabar --wi ID vuelve a habilitar publicar tras 3 fallos seguidos
-  reabrir --wi ID   saca un work item de listo
-  cerrar --wi ID    pasa a cerrado un WI (listo o no) cuyo PR se mergeo (lo verifica en el tracker).
-                    Con --docker --aplicar, al confirmar el merge quema la caja
-  quemar (--wi ID | --cerradas)
-                    borra todo lo de una caja cerrada en el nodo: contenedor, worktree, rama
-                    local y restos por WI; el estado queda como lápida. Sin --aplicar lista
-                    lo que borraría. Se niega si hay algo sin publicar
-  enfriar [--wi ID] para las cajas sin actividad real hace --enfriar-min minutos (el worktree
-                    queda). Sin --aplicar dice cuáles. Lo corre el timer del nodo
-  retomar --wi ID   arranca una caja fría. paso, preparar y publicar lo hacen solos
-  migrar --wi ID    pasa una caja del modelo viejo (git worktree con el .git del clon montado)
-                    a clon propio: conserva el estado y lo que haya sin commitear, recrea la
-                    caja y verifica sus montajes. Sin --docker --aplicar dice lo que haría
-  olvidar --wi ID   saca un WI del estado (a olvidados/) y quema la caja; se niega si hay
-                    trabajo sin publicar
-  conciliar --wi ID deja listo un WI con gates verdes que freno al salir y cuyo PR ya existe
-  comentar --wi ID --informe JSON
-                    vuelve a dejar el comentario de un publicar
+                    checks that the clone, push and tracker credentials work today
+                    (reads only, 15 s per check). Fails with credencial_vencida,
+                    credencial_ausente, red_caida or preflight_error
+  box remove --wi ID
+                    removes the box (the worktree stays)
+  prepare --wi ID [--skip-preflight]
+                    runs the preflight and the harness setup inside the box (npm ci, etc.)
+  step --wi ID --gate NAME
+                    runs one gate to check progress; publishes nothing
+  publish --wi ID [--urgent] [--description FILE]
+                    with --urgent: only the urgent lane gates, and a draft PR.
+                    Without it runs every hard gate and, if they exit zero, comments on the
+                    work item and opens the PR. Without --output execute it is a dry run:
+                    it writes nothing
+  status --wi ID    the saved state of a work item
+  list [--observe] [--metrics] [--idle-days N]
+                    every box: phase, stage, RAM and CPU. It is what the panel reads. Marks
+                    boxes with no activity for N days (7) as idle; removes nothing
+  harness --wi ID --config FILE
+                    brings a change in cmd or memMb of the gates to a live box, without
+                    removing and creating it. Without --apply shows the difference. The file
+                    lives outside the worktree
+  times             box hours (sum), wall clock hours (union) and parallelism.
+                    A session ends after 30 min without work. inactiva does not count
+  heartbeat [--wi ID]
+                    recomputes the stage by looking at the branch files
+  verdict --wi ID --approve|--reject --by NAME [--note TEXT]
+                    records the review of the current commit, done by someone other than
+                    the author
+  refine --wi ID --acceptance FILE
+                    acceptance criteria of the story (and load thresholds) passed by the host
+  plan validate --wi ID
+                    validates .caja/e2e-plan.json against the criteria
+  plan verdict --wi ID --approve|--reject --by NAME [--note TEXT]
+                    records the review of the plan, done by someone other than its author
+  unblock --wi ID   allows publish again after 3 failures in a row
+  reopen --wi ID    takes a work item out of listo
+  close --wi ID [--branch NAME]
+                    moves to cerrado a WI (listo or not) whose PR was merged (checked in the
+                    tracker). With --docker --apply, confirming the merge burns the box
+  burn (--wi ID | --closed)
+                    removes everything of a closed box on the node: container, worktree,
+                    local branch and per-WI leftovers; the state stays as a tombstone.
+                    Without --apply lists what it would remove. Refuses if anything is
+                    unpublished
+  cool [--wi ID]    stops boxes with no real activity for --cool-min minutes (the worktree
+                    stays). Without --apply says which ones. The node timer runs it
+  resume --wi ID    starts a cold box. step, prepare and publish do it on their own
+  migrate --wi ID [--resolved]
+                    moves a box of the old model (git worktree with the clone's .git mounted)
+                    to its own clone: keeps the state and uncommitted work, recreates the
+                    box and checks its mounts. Without --docker --apply says what it would do
+  forget --wi ID    takes a WI out of the state (into olvidados/) and burns the box;
+                    refuses if there is unpublished work
+  reconcile --wi ID marks as listo a WI with green gates that stopped on the way out and
+                    whose PR already exists
+  comment --wi ID --report JSON [--description FILE]
+                    posts the comment of a publish again
+  reserve --id ID --mem-mb N --status-file PATH -- CMD [ARGS...]
+                    runs CMD on the host while holding N MB of the node's admission budget.
+                    Never waits: with no room CMD does not run (exit 75)
   version
 
-Los verbos que crean, borran o publican (caja alta, caja baja, preparar, publicar, quemar,
-enfriar) no hacen nada sin --aplicar: muestran lo que harían. paso y los de lectura corren siempre.
---sin-preflight es solo para tests u offline: queda anotado en los eventos del WI.
-Con --docker, cada gate pide su memoria (memMb del harness, o el pico aprendido + 30 %, o
---burst-mb) y entra si la memoria REAL disponible del host menos --margen-mb alcanza; si no,
-espera en la cola del nodo (boxd avisa "en cola, posición N"). Memoria, red y timeout se
-reintentan una vez; el fallo queda legible en el estado (boxd estado / latido).
-Las opciones generales pueden ir antes o después del verbo. Con --json sale el objeto completo.
-El estado vive en --estado-dir (por defecto $AGENT_BOX_ESTADO o ~/.local/share/agent-box/wi).
-Las opciones se pueden fijar en un archivo, una por línea (imagen=node:22, runtime=runc, docker=true):
-$AGENT_BOX_CONF, ~/.config/agent-box/boxd.conf o /etc/agent-box/boxd.conf, el primero que exista.
+Commands that create, remove or publish (box create, box remove, prepare, publish, burn,
+cool) do nothing without --apply: they show what they would do. step and the read commands
+always run. --skip-preflight is only for tests or offline use: it is recorded in the WI events.
+With --docker, each gate asks for its memory (memMb of the harness, or the learned peak + 30 %,
+or --burst-mb) and is admitted if the host's REAL available memory minus --margin-mb is enough;
+otherwise it waits in the node queue (boxd reports "queued, position N"). Memory, network and
+timeout are retried once; the failure stays readable in the state (boxd status / heartbeat).
+Global options can go before or after the command. With --json the full object is printed.
+The state lives in --state-dir (default $AGENT_BOX_ESTADO or ~/.local/share/agent-box/wi).
+Options can be set in a file, one per line (image=node:22, runtime=runc, docker=true):
+$AGENT_BOX_CONF, ~/.config/agent-box/boxd.conf or /etc/agent-box/boxd.conf, the first one found.
 
-Opciones
+Options
 `
 
 // cargarConf lee el archivo de opciones, si hay. Lo que se pase por línea de comandos gana.
@@ -119,10 +134,10 @@ func cargarConf(fs *flag.FlagSet) error {
 			}
 			k, v, ok := strings.Cut(l, "=")
 			if !ok || fs.Lookup(strings.TrimSpace(k)) == nil {
-				return fmt.Errorf("%s línea %d: opción desconocida %q", p, n+1, l)
+				return fmt.Errorf("%s line %d: unknown option %q", p, n+1, l)
 			}
 			if err := fs.Set(strings.TrimSpace(k), strings.Trim(strings.TrimSpace(v), `"'`)); err != nil {
-				return fmt.Errorf("%s línea %d: %v", p, n+1, err)
+				return fmt.Errorf("%s line %d: %v", p, n+1, err)
 			}
 		}
 		return nil
@@ -131,18 +146,22 @@ func cargarConf(fs *flag.FlagSet) error {
 }
 
 // globalesAdelante deja que una opción general vaya antes o después del verbo:
-// `boxd lista --json` y `boxd --json lista` son lo mismo.
+// `boxd list --json` y `boxd --json list` son lo mismo.
 func globalesAdelante(fs *flag.FlagSet, args []string) []string {
 	var adelante, resto []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" { // what follows belongs to another command
+			resto = append(resto, args[i:]...)
+			break
+		}
 		nombre := strings.TrimLeft(a, "-")
 		valor := false
 		if j := strings.IndexByte(nombre, '='); j >= 0 {
 			nombre, valor = nombre[:j], true
 		}
 		f := fs.Lookup(nombre)
-		if !strings.HasPrefix(a, "-") || a == "--" || f == nil {
+		if !strings.HasPrefix(a, "-") || f == nil {
 			resto = append(resto, a)
 			continue
 		}
@@ -172,36 +191,37 @@ func main() {
 }
 
 func Ejecutar(args []string, stdout, stderr io.Writer) int {
+	voidStatus(args)
 	fs := flag.NewFlagSet("boxd", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	jsonOut := fs.Bool("json", false, "un objeto JSON en stdout")
-	aplicar := fs.Bool("aplicar", false, "correr gates y registrar la salida")
-	dir := fs.String("estado-dir", "", "directorio del estado de los work items")
-	nodo := fs.String("nodo", "", "nombre de esta máquina, solo para mostrar")
-	presupuestoMB := fs.Int("presupuesto-mb", 0, "RAM total para las cajas. 0 (default): la RAM física menos --margen-mb, leída de /proc/meminfo (sin ese archivo, 12288)")
-	margenMB := fs.Int("margen-mb", reloj.MargenPorDefectoMB, "memoria que la admisión de gates deja siempre libre en el host")
-	gatesParalelos := fs.Int("gates-paralelos", 0, "gates a la vez en este nodo. 0: la mitad de los núcleos")
-	pesadoMB := fs.Int("pesado-mb", reloj.PesadoPorDefectoMB, "un gate que pide esto o más espera su turno en la cola del nodo")
-	colaMaxMin := fs.Int("cola-max-min", int(reloj.ColaMaxPorDefecto/time.Minute), "minutos máximos de espera en la cola antes de dar el gate por rojo (causa memoria)")
-	enfriarMin := fs.Int("enfriar-min", int(reloj.EnfriarPorDefecto/time.Minute), "minutos sin actividad real para que boxd enfriar pare una caja")
-	raizWT := fs.String("raiz-worktrees", "", "directorio de los worktrees de las cajas; quemar solo borra hijos directos. Vacío: WORKSPACE/wt de /etc/agent-box/box.env")
-	burstMB := fs.Int("burst-mb", 5120, "techo de RAM de una caja mientras corre gates")
-	edicionMB := fs.Int("edicion-mb", 1200, "techo de RAM de una caja mientras se edita")
-	vivas := fs.String("vivas", "", "cajas vivas id:mb,id:mb para el presupuesto (con --docker se leen solas)")
-	conDocker := fs.Bool("docker", false, "crear la caja y correr los gates adentro, con docker")
-	imagen := fs.String("imagen", "", "imagen de la caja")
-	runtime := fs.String("runtime", "", "runtime de docker: runsc para gVisor, runc para el común. Vacío usa el que tenga docker por defecto")
-	cajaCPUs := fs.String("caja-cpus", "", "techo de CPU de cada caja, en núcleos (4 o 3.5). Vacío: los que ve docker menos dos")
-	cajaPids := fs.Int("caja-pids", reloj.PidsPorDefecto, "techo de procesos e hilos de cada caja")
-	red := fs.String("red", "", "red de docker de la caja")
-	dns := fs.String("dns", "", "servidores DNS de la caja, IPs separadas por comas (1.1.1.1,9.9.9.9). boxd escribe el resolv.conf de la caja; hace falta con gVisor en una red propia, donde el resolvedor de docker no responde")
-	usuario := fs.String("usuario", "", "usuario que corre los gates adentro de la caja")
-	salida := fs.String("salida", "registro", "registro: ensayo, solo anota los comandos. ejecutar: los corre con la CLI del proveedor (az o gh)")
-	herramientas := fs.String("herramientas", "", "directorio del host que la caja ve en /opt/caja, solo lectura")
-	supEnv := fs.String("supervisor-env", "/etc/agent-box/supervisor.env", "credenciales de escritura, fuera de la caja")
-	contClon := fs.String("contenedor-clon", "", "contenedor donde los agentes clonan y hacen fetch: el preflight chequea ahi la credencial del clon, con --usuario. Vacio: en el host, como el dueño del worktree")
-	pushComo := fs.String("push-como", "", "usuario que corre git push en publicar (vacio = quien corrio sudo, o el dueño del worktree; actual = el que corre boxd)")
-	fs.Bool("version", false, "igual que el verbo version")
+	jsonOut := fs.Bool("json", false, "one JSON object on stdout")
+	aplicar := fs.Bool("apply", false, "run gates and record the output")
+	dir := fs.String("state-dir", "", "directory of the work item state")
+	nodo := fs.String("node", "", "name of this machine, for display only")
+	presupuestoMB := fs.Int("budget-mb", 0, "total RAM for boxes. 0 (default): physical RAM minus --margin-mb, read from /proc/meminfo (12288 without that file)")
+	margenMB := fs.Int("margin-mb", reloj.MargenPorDefectoMB, "memory that gate admission always leaves free on the host")
+	gatesParalelos := fs.Int("parallel-gates", 0, "gates at once on this node. 0: half the cores")
+	pesadoMB := fs.Int("heavy-mb", reloj.PesadoPorDefectoMB, "a gate asking for this much or more waits its turn in the node queue")
+	colaMaxMin := fs.Int("queue-max-min", int(reloj.ColaMaxPorDefecto/time.Minute), "maximum minutes waiting in the queue before the gate fails (cause memoria)")
+	enfriarMin := fs.Int("cool-min", int(reloj.EnfriarPorDefecto/time.Minute), "minutes without real activity before boxd cool stops a box")
+	raizWT := fs.String("worktrees-root", "", "directory of the box worktrees; burn only removes direct children. Empty: WORKSPACE/wt from /etc/agent-box/box.env")
+	burstMB := fs.Int("burst-mb", 5120, "RAM ceiling of a box while it runs gates")
+	edicionMB := fs.Int("edit-mb", 1200, "RAM ceiling of a box while it is being edited")
+	vivas := fs.String("live", "", "live boxes id:mb,id:mb for the budget (read automatically with --docker)")
+	conDocker := fs.Bool("docker", false, "create the box and run the gates inside it, with docker")
+	imagen := fs.String("image", "", "box image")
+	runtime := fs.String("runtime", "", "docker runtime: runsc for gVisor, runc for the regular one. Empty uses docker's default")
+	cajaCPUs := fs.String("box-cpus", "", "CPU ceiling of each box, in cores (4 or 3.5). Empty: what docker sees minus two")
+	cajaPids := fs.Int("box-pids", reloj.PidsPorDefecto, "ceiling of processes and threads of each box")
+	red := fs.String("network", "", "docker network of the box")
+	dns := fs.String("dns", "", "DNS servers of the box, comma separated IPs (1.1.1.1,9.9.9.9). boxd writes the box resolv.conf; needed with gVisor on a custom network, where the docker resolver does not answer")
+	usuario := fs.String("user", "", "user that runs the gates inside the box")
+	salida := fs.String("output", "record", "record: dry run, only writes down the commands. execute: runs them with the provider CLI (az or gh)")
+	herramientas := fs.String("tools", "", "host directory the box sees at /opt/caja, read only")
+	supEnv := fs.String("supervisor-env", "/etc/agent-box/supervisor.env", "write credentials, outside the box")
+	contClon := fs.String("clone-container", "", "container where the agents clone and fetch: the preflight checks the clone credential there, with --user. Empty: on the host, as the worktree owner")
+	pushComo := fs.String("push-as", "", "user that runs git push in publish (empty = whoever ran sudo, or the worktree owner; current = the one running boxd)")
+	fs.Bool("version", false, "same as the version command")
 	if err := cargarConf(fs); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
@@ -214,7 +234,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	if v := fs.Lookup("version"); v != nil && v.Value.String() == "true" {
 		rest = []string{"version"}
 	}
-	if len(rest) > 0 && (rest[0] == "ayuda" || rest[0] == "help") {
+	if len(rest) > 0 && rest[0] == "help" {
 		fs.SetOutput(stdout)
 		fs.Usage()
 		return 0
@@ -222,6 +242,10 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	if len(rest) == 0 {
 		fs.Usage()
 		return 2
+	}
+	cmdOut := stdout
+	if rest[0] == "reserve" { // stdout belongs to CMD, even when boxd fails before running it
+		stdout = stderr
 	}
 	if rest[0] == "version" {
 		return escribir(stdout, *jsonOut, "version", true, map[string]any{"version": version, "contrato": 1, "capacidades": capacidades}, nil)
@@ -235,9 +259,12 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	perfil := reloj.PerfilDe(*edicionMB, *burstMB, *presupuestoMB)
 	lista, err := parseVivas(*vivas)
 	if err != nil {
-		return escribir(stdout, *jsonOut, rest[0], false, nil, err)
+		return escribir(stdout, *jsonOut, operationName(rest), false, nil, err)
 	}
 	st := reloj.Store{Dir: *dir, Workspace: reloj.WorkspaceDeBoxEnv(rutaBoxEnv)}
+	if *pushComo == "actual" { // the old value for "current"; reloj would take it as a user name
+		return escribir(stdout, *jsonOut, operationName(rest), false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--push-as USER|current"})
+	}
 	ctx := context.Background()
 	ahora := time.Now()
 	dk := reloj.Docker{CPUs: *cajaCPUs, Pids: *cajaPids, Avisar: func(s string) { fmt.Fprintln(stderr, "boxd:", s) }}
@@ -252,7 +279,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			Rearrancar: func(ctx context.Context, id string) error { return dk.Arrancar(ctx, id, partirDNS(*dns)) },
 			Avisar: func(c *reloj.EnCola) {
 				if c != nil {
-					fmt.Fprintf(stderr, "boxd: en cola, posición %d (%s)\n", c.Posicion, c.Motivo)
+					fmt.Fprintf(stderr, "boxd: queued, position %d (%s)\n", c.Posicion, c.Motivo)
 				}
 			}}
 	}
@@ -280,17 +307,17 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		_ = reloj.GuardarPreflight(*dir, r)
 		return r
 	}
-	if *salida == "az" || *salida == "gh" { // nombres viejos
-		*salida = "ejecutar"
-	}
-	if *salida != "registro" && *salida != "ejecutar" {
-		return escribir(stdout, *jsonOut, rest[0], false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--salida registro|ejecutar"})
+	if *salida != "record" && *salida != "execute" {
+		return escribir(stdout, *jsonOut, operationName(rest), false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--output record|execute"})
 	}
 
 	switch rest[0] {
-	case "caja":
-		if len(rest) >= 2 && rest[1] == "baja" {
-			sub := flag.NewFlagSet("baja", flag.ContinueOnError)
+	case "reserve":
+		nodoCap.Mem = nodeMemory
+		return runReserve(ctx, *nodoCap, rest[1:], cmdOut, stderr)
+	case "box":
+		if len(rest) >= 2 && rest[1] == "remove" {
+			sub := flag.NewFlagSet("box remove", flag.ContinueOnError)
 			sub.SetOutput(stderr)
 			wi := sub.String("wi", "", "")
 			if err := sub.Parse(rest[2:]); err != nil {
@@ -304,22 +331,22 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 			return escribir(stdout, *jsonOut, "caja-baja", true, map[string]any{"caja": "box-" + *wi, "borrada": true}, nil)
 		}
-		if len(rest) < 2 || rest[1] != "alta" {
-			return escribir(stdout, *jsonOut, "caja", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "caja alta | caja baja"})
+		if len(rest) < 2 || rest[1] != "create" {
+			return escribir(stdout, *jsonOut, "caja", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "box create | box remove"})
 		}
-		sub := flag.NewFlagSet("alta", flag.ContinueOnError)
+		sub := flag.NewFlagSet("box create", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		wt := sub.String("worktree", "", "")
 		cfg := sub.String("config", "", "")
 		base := sub.String("baseline", "", "")
-		titulo := sub.String("titulo", "", "título del work item, para el PR")
-		urgente := sub.Bool("urgente", false, "carril urgente: el PR sale en borrador con los gates cortos (el harness declara urgente)")
-		ticket := sub.String("ticket", "", "número del work item, o ninguno; vacío: el número con el que empieza --wi")
-		sinPre := sub.Bool("sin-preflight", false, "no chequear credenciales (solo tests u offline; queda en los eventos del WI)")
-		remotoAlta := sub.String("remoto", "", "URL https del repo al que se publica, si el harness no la trae (se valida contra el tracker)")
-		commitBase := sub.String("commit-base", "", "commit contra el que se mide qué cambió la rama (por defecto, el HEAD del alta)")
-		clonAlta := sub.String("clon", "", "el .git del clon del que cuelga el worktree (solo cajas de modelo viejo)")
+		titulo := sub.String("title", "", "work item title, for the PR")
+		urgente := sub.Bool("urgent", false, "urgent lane: the PR goes out as a draft with the short gates (the harness declares urgente)")
+		ticket := sub.String("ticket", "", "work item number, or none; empty: the number --wi starts with")
+		sinPre := sub.Bool("skip-preflight", false, "do not check credentials (tests or offline only; recorded in the WI events)")
+		remotoAlta := sub.String("remote", "", "https URL of the repo to publish to, if the harness does not have it (checked against the tracker)")
+		commitBase := sub.String("base-commit", "", "commit the branch changes are measured against (default: HEAD at box create)")
+		clonAlta := sub.String("clone", "", "the .git of the clone the worktree hangs from (old model boxes only)")
 		if err := sub.Parse(rest[2:]); err != nil {
 			return 2
 		}
@@ -340,10 +367,10 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		}
 		// Una caja nueva no recibe el .git del clon: trabaja sobre un clon propio, y un
 		// `git worktree` se convierte. Solo la que ya estaba dada de alta con el modelo viejo
-		// conserva ese montaje (su contenedor ya lo tiene) hasta `boxd migrar`.
+		// conserva ese montaje (su contenedor ya lo tiene) hasta `boxd migrate`.
 		comun := ""
 		if prev, e := st.Load(*wi); e == nil && prev.Modelo == reloj.ModeloViejo && reloj.Enlazado(*wt) {
-			// El clon a montar sale del inventario de boxd (el estado, --clon, o el workspace
+			// El clon a montar sale del inventario de boxd (el estado, --clone, o el workspace
 			// del nodo) y se verifica que el worktree sea suyo. Nunca del .git del worktree.
 			if *clonAlta != "" {
 				prev.Clon = *clonAlta
@@ -351,7 +378,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			// Se valida y se monta para el mismo worktree: el del inventario. Repetir el alta
 			// de una caja vieja con otro directorio no hereda su permiso de montar un clon.
 			if filepath.Clean(prev.Worktree) != filepath.Clean(*wt) {
-				return escribir(stdout, *jsonOut, "caja-alta", false, nil, &reloj.Error{Codigo: "worktree_distinto", Mensaje: "la caja " + *wi + " es de modelo viejo y su worktree es " + prev.Worktree + ": no se le cambia el directorio. Migrala, o dala de alta de nuevo con un clon propio"})
+				return escribir(stdout, *jsonOut, "caja-alta", false, nil, &reloj.Error{Codigo: "worktree_distinto", Mensaje: "box " + *wi + " is of the old model and its worktree is " + prev.Worktree + ": its directory cannot change. Migrate it, or create it again with its own clone"})
 			}
 			var err error
 			if comun, err = st.ClonParaMontar(prev); err != nil {
@@ -433,12 +460,12 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			modelo = w.Modelo
 		}
 		return escribir(stdout, *jsonOut, "caja-alta", true, map[string]any{"wi": *wi, "fase": reloj.Admitido, "spec": spec, "creada": creada, "modelo": modelo, "convertido": convertir}, nil)
-	case "publicar":
-		sub := flag.NewFlagSet("publicar", flag.ContinueOnError)
+	case "publish":
+		sub := flag.NewFlagSet("publish", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		descArchivo := sub.String("descripcion", "", "archivo con la descripción del PR")
-		urgente := sub.Bool("urgente", false, "solo los gates del carril urgente; el PR sale en borrador")
+		descArchivo := sub.String("description", "", "file with the PR description")
+		urgente := sub.Bool("urgent", false, "only the urgent lane gates; the PR goes out as a draft")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
@@ -446,14 +473,14 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if *descArchivo != "" {
 			b, err := os.ReadFile(*descArchivo)
 			if err != nil {
-				return escribir(stdout, *jsonOut, "publicar", false, nil, &reloj.Error{Codigo: "descripcion", Mensaje: "no se pudo leer el archivo"})
+				return escribir(stdout, *jsonOut, "publicar", false, nil, &reloj.Error{Codigo: "descripcion", Mensaje: "could not read the file"})
 			}
 			desc = string(b)
 		}
 		// Una salida de verdad exige la caja: sin --docker los gates corren en esta máquina,
 		// con lo que tenga instalado, y eso no certifica nada. El ensayo sí puede.
-		if *salida == "ejecutar" && *aplicar && !*conDocker {
-			return escribir(stdout, *jsonOut, "publicar", false, nil, &reloj.Error{Codigo: "sin_docker", Mensaje: "publicar con --salida ejecutar exige --docker: los gates que habilitan el push corren en la caja. Sin --docker solo vale el ensayo (--salida registro)"})
+		if *salida == "execute" && *aplicar && !*conDocker {
+			return escribir(stdout, *jsonOut, "publicar", false, nil, &reloj.Error{Codigo: "sin_docker", Mensaje: "publish with --output execute requires --docker: the gates that allow the push run in the box. Without --docker only the dry run works (--output record)"})
 		}
 		reg := &reloj.Registro{}
 		// Sin --docker no hay caja: Mem queda nil para que el informe no diga
@@ -469,7 +496,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			Ahora:   time.Now,
 
 			Descripcion: desc,
-			Ensayo:      *salida == "registro",
+			Ensayo:      *salida == "record",
 			Urgente:     *urgente,
 		}
 		entrega := reloj.Entrega{Store: st, Usuario: *usuario, Calentar: obsCal.Calentar}
@@ -490,7 +517,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			opt.Runner = reloj.EnCaja{Docker: dk, ID: *wi, Usuario: *usuario}
 			opt.Robustez = rob
 		}
-		if *salida == "ejecutar" {
+		if *salida == "execute" {
 			opt.Salida = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
 		inf, err := reloj.Publicar(ctx, st, *wi, opt)
@@ -503,16 +530,16 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "publicar", false, datos, &reloj.Error{Codigo: inf.Codigo, Mensaje: inf.Detalle})
 		}
 		return escribir(stdout, *jsonOut, "publicar", true, datos, nil)
-	case "preparar":
-		sub := flag.NewFlagSet("preparar", flag.ContinueOnError)
+	case "prepare":
+		sub := flag.NewFlagSet("prepare", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		sinPre := sub.Bool("sin-preflight", false, "no chequear credenciales (solo tests u offline; queda en los eventos del WI)")
+		sinPre := sub.Bool("skip-preflight", false, "do not check credentials (tests or offline only; recorded in the WI events)")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
 		if !*conDocker || !*aplicar {
-			return escribir(stdout, *jsonOut, "preparar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "preparar exige --docker --aplicar"})
+			return escribir(stdout, *jsonOut, "preparar", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "prepare requires --docker --apply"})
 		}
 		if err := calentar(*wi); err != nil {
 			return escribir(stdout, *jsonOut, "preparar", false, nil, err)
@@ -539,8 +566,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "preparar", false, inf, &reloj.Error{Codigo: inf.Codigo})
 		}
 		return escribir(stdout, *jsonOut, "preparar", true, inf, nil)
-	case "paso":
-		sub := flag.NewFlagSet("paso", flag.ContinueOnError)
+	case "step":
+		sub := flag.NewFlagSet("step", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		gate := sub.String("gate", "", "")
@@ -571,8 +598,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "paso", false, inf, &reloj.Error{Codigo: inf.Codigo, Mensaje: inf.Detalle})
 		}
 		return escribir(stdout, *jsonOut, "paso", true, inf, nil)
-	case "destrabar":
-		sub := flag.NewFlagSet("destrabar", flag.ContinueOnError)
+	case "unblock":
+		sub := flag.NewFlagSet("unblock", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
@@ -583,13 +610,13 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "destrabar", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "destrabar", true, w, nil)
-	case "comentar":
+	case "comment":
 		// Vuelve a dejar el comentario del reloj a partir del JSON de un publicar.
-		sub := flag.NewFlagSet("comentar", flag.ContinueOnError)
+		sub := flag.NewFlagSet("comment", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		informe := sub.String("informe", "", "salida --json de un publicar")
-		descArchivo := sub.String("descripcion", "", "")
+		informe := sub.String("report", "", "--json output of a publish")
+		descArchivo := sub.String("description", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
@@ -600,43 +627,43 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		}
 		b, err := os.ReadFile(*informe)
 		if err != nil || json.Unmarshal(b, &previo) != nil {
-			return escribir(stdout, *jsonOut, "comentar", false, nil, &reloj.Error{Codigo: "informe", Mensaje: "no se pudo leer el informe"})
+			return escribir(stdout, *jsonOut, "comentar", false, nil, &reloj.Error{Codigo: "informe", Mensaje: "could not read the report"})
 		}
 		desc, _ := os.ReadFile(*descArchivo)
 		var sal reloj.Salida = &reloj.Registro{}
-		if *salida == "ejecutar" {
+		if *salida == "execute" {
 			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
 		htmlTxt, err := reloj.Comentar(ctx, st, *wi, previo.Datos.Informe, reloj.Opciones{Git: obs, Descripcion: string(desc), Salida: sal})
 		if err != nil {
 			return escribir(stdout, *jsonOut, "comentar", false, nil, err)
 		}
-		return escribir(stdout, *jsonOut, "comentar", true, map[string]any{"html": htmlTxt, "enviado": *salida == "ejecutar"}, nil)
-	case "veredicto":
+		return escribir(stdout, *jsonOut, "comentar", true, map[string]any{"html": htmlTxt, "enviado": *salida == "execute"}, nil)
+	case "verdict":
 		// La revisión de alguien que no es el autor. Vale para el commit actual del worktree.
-		sub := flag.NewFlagSet("veredicto", flag.ContinueOnError)
+		sub := flag.NewFlagSet("verdict", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		aprueba := sub.Bool("aprueba", false, "")
-		rechaza := sub.Bool("rechaza", false, "")
-		quien := sub.String("quien", "", "quién revisó")
-		nota := sub.String("nota", "", "")
+		aprueba := sub.Bool("approve", false, "")
+		rechaza := sub.Bool("reject", false, "")
+		quien := sub.String("by", "", "who reviewed")
+		nota := sub.String("note", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
 		if *aprueba == *rechaza {
-			return escribir(stdout, *jsonOut, "veredicto", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--aprueba o --rechaza"})
+			return escribir(stdout, *jsonOut, "veredicto", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--approve or --reject"})
 		}
 		w, err := reloj.AnotarVeredicto(ctx, st, obsCal, *wi, *aprueba, *quien, *nota, ahora)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "veredicto", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "veredicto", true, w, nil)
-	case "refinar":
-		sub := flag.NewFlagSet("refinar", flag.ContinueOnError)
+	case "refine":
+		sub := flag.NewFlagSet("refine", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		acs := sub.String("acs", "", `archivo {"acs": ["AC1: ..."], "carga": {...}}`)
+		acs := sub.String("acceptance", "", `file {"acs": ["AC1: ..."], "carga": {...}}`)
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
@@ -646,20 +673,20 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		}
 		return escribir(stdout, *jsonOut, "refinar", true, w, nil)
 	case "plan":
-		if len(rest) < 2 || (rest[1] != "validar" && rest[1] != "veredicto") {
-			return escribir(stdout, *jsonOut, "plan", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "plan validar | plan veredicto"})
+		if len(rest) < 2 || (rest[1] != "validate" && rest[1] != "verdict") {
+			return escribir(stdout, *jsonOut, "plan", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "plan validate | plan verdict"})
 		}
 		sub := flag.NewFlagSet("plan "+rest[1], flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		aprueba := sub.Bool("aprueba", false, "")
-		rechaza := sub.Bool("rechaza", false, "")
-		quien := sub.String("quien", "", "quién revisó")
-		nota := sub.String("nota", "", "")
+		aprueba := sub.Bool("approve", false, "")
+		rechaza := sub.Bool("reject", false, "")
+		quien := sub.String("by", "", "who reviewed")
+		nota := sub.String("note", "", "")
 		if err := sub.Parse(rest[2:]); err != nil {
 			return 2
 		}
-		if rest[1] == "validar" {
+		if rest[1] == "validate" {
 			w, problemas, err := reloj.ValidarPlan(st, *wi, ahora)
 			if err != nil {
 				return escribir(stdout, *jsonOut, "plan-validar", false, map[string]any{"problemas": problemas}, err)
@@ -667,23 +694,23 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "plan-validar", true, w, nil)
 		}
 		if *aprueba == *rechaza {
-			return escribir(stdout, *jsonOut, "plan-veredicto", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--aprueba o --rechaza"})
+			return escribir(stdout, *jsonOut, "plan-veredicto", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "--approve or --reject"})
 		}
 		w, err := reloj.AnotarPlanVeredicto(st, *wi, *aprueba, *quien, *nota, ahora)
 		if err != nil {
 			return escribir(stdout, *jsonOut, "plan-veredicto", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "plan-veredicto", true, w, nil)
-	case "cerrar":
-		sub := flag.NewFlagSet("cerrar", flag.ContinueOnError)
+	case "close":
+		sub := flag.NewFlagSet("close", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		ramaDada := sub.String("rama", "", "rama del PR, si el estado no la tiene")
+		ramaDada := sub.String("branch", "", "PR branch, if the state does not have it")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
 		var sal reloj.Salida = &reloj.Registro{}
-		if *salida == "ejecutar" {
+		if *salida == "execute" {
 			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
 		w, url, err := reloj.Cerrar(ctx, st, *wi, sal, obs, *aplicar, ahora, *ramaDada)
@@ -700,8 +727,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			}
 		}
 		return escribir(stdout, *jsonOut, "cerrar", true, datos, nil)
-	case "olvidar":
-		sub := flag.NewFlagSet("olvidar", flag.ContinueOnError)
+	case "forget":
+		sub := flag.NewFlagSet("forget", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
@@ -720,7 +747,7 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		if *conDocker {
 			vv, err := dk.Vivas(ctx)
 			if err != nil {
-				return escribir(stdout, *jsonOut, "olvidar", false, nil, &reloj.Error{Codigo: "docker", Mensaje: "no pude listar las cajas vivas"})
+				return escribir(stdout, *jsonOut, "olvidar", false, nil, &reloj.Error{Codigo: "docker", Mensaje: "could not list the live boxes"})
 			}
 			for _, v := range vv {
 				viva = viva || v.ID == *wi
@@ -731,15 +758,15 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "olvidar", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "olvidar", true, map[string]any{"movidoA": dest, "aplicado": *aplicar, "quema": plan}, nil)
-	case "conciliar":
-		sub := flag.NewFlagSet("conciliar", flag.ContinueOnError)
+	case "reconcile":
+		sub := flag.NewFlagSet("reconcile", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
 		var sal reloj.Salida = &reloj.Registro{}
-		if *salida == "ejecutar" {
+		if *salida == "execute" {
 			sal = reloj.SalidaAz{EnvFile: *supEnv, PushComo: *pushComo}
 		}
 		w, url, err := reloj.Conciliar(ctx, st, *wi, sal, obs, *aplicar, ahora)
@@ -747,8 +774,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "conciliar", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "conciliar", true, map[string]any{"fase": w.Fase, "pr": url, "aplicado": *aplicar}, nil)
-	case "reabrir":
-		sub := flag.NewFlagSet("reabrir", flag.ContinueOnError)
+	case "reopen":
+		sub := flag.NewFlagSet("reopen", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
@@ -759,8 +786,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "reabrir", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "reabrir", true, w, nil)
-	case "estado":
-		sub := flag.NewFlagSet("estado", flag.ContinueOnError)
+	case "status":
+		sub := flag.NewFlagSet("status", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
@@ -771,9 +798,9 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "estado", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "estado", true, w, nil)
-	case "latido":
+	case "heartbeat":
 		// Sin --wi observa todos. Es lo que corre el timer del nodo.
-		sub := flag.NewFlagSet("latido", flag.ContinueOnError)
+		sub := flag.NewFlagSet("heartbeat", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
 		if err := sub.Parse(rest[1:]); err != nil {
@@ -793,9 +820,9 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	case "preflight":
 		sub := flag.NewFlagSet("preflight", flag.ContinueOnError)
 		sub.SetOutput(stderr)
-		wi := sub.String("wi", "", "work item ya admitido")
-		wt := sub.String("worktree", "", "worktree, para chequear antes del alta")
-		cfg := sub.String("config", "", "harness, con --worktree")
+		wi := sub.String("wi", "", "work item already admitted")
+		wt := sub.String("worktree", "", "worktree, to check before box create")
+		cfg := sub.String("config", "", "harness, with --worktree")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
@@ -813,20 +840,20 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 				return escribir(stdout, *jsonOut, "preflight", false, nil, err)
 			}
 		default:
-			return escribir(stdout, *jsonOut, "preflight", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "preflight --wi ID, o --worktree DIR --config harness.json"})
+			return escribir(stdout, *jsonOut, "preflight", false, nil, &reloj.Error{Codigo: "uso", Mensaje: "preflight --wi ID, or --worktree DIR --config harness.json"})
 		}
 		r := correrPreflight(w)
 		if !r.OK {
 			return escribir(stdout, *jsonOut, "preflight", false, r, r.Error())
 		}
 		return escribir(stdout, *jsonOut, "preflight", true, r, nil)
-	case "lista":
-		// Una sola llamada para el panel. Con --observar refresca la etapa antes.
-		sub := flag.NewFlagSet("lista", flag.ContinueOnError)
+	case "list":
+		// Una sola llamada para el panel. Con --observe refresca la etapa antes.
+		sub := flag.NewFlagSet("list", flag.ContinueOnError)
 		sub.SetOutput(stderr)
-		observar := sub.Bool("observar", false, "recalcular la etapa de cada caja antes de listar")
-		metricas := sub.Bool("metricas", false, "sumar RAM y CPU de cada caja viva y el presupuesto del nodo")
-		quietaDias := sub.Int("quieta-dias", QuietaDiasPorDefecto, "marcar las cajas sin actividad hace N días o más (0: no marcar). No borra nada")
+		observar := sub.Bool("observe", false, "recompute the stage of each box before listing")
+		metricas := sub.Bool("metrics", false, "add RAM and CPU of each live box and the node budget")
+		quietaDias := sub.Int("idle-days", QuietaDiasPorDefecto, "mark boxes with no activity for N days or more (0: do not mark). Removes nothing")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
@@ -855,12 +882,12 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			"host": host, "perfil": *nodo, "presupuestoMb": perfil.PresupuestoMB, "burstMb": perfil.BurstMB,
 			"vivas": len(m), "techosMb": techos, "capacidad": nodoCap.Foto(ctx),
 		}}, nil)
-	case "migrar":
+	case "migrate":
 		// Pasa una caja del modelo viejo al de clon propio sin perder estado ni trabajo.
-		sub := flag.NewFlagSet("migrar", flag.ContinueOnError)
+		sub := flag.NewFlagSet("migrate", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		wi := sub.String("wi", "", "")
-		resuelta := sub.Bool("resuelta", false, "una persona ya arregló a mano una migración rota: saca la marca del estado")
+		resuelta := sub.Bool("resolved", false, "a person already fixed a broken migration by hand: clears the mark in the state")
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
 		}
@@ -893,8 +920,8 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 		return escribir(stdout, *jsonOut, "migrar", true, res, nil)
 	case "harness":
 		return verboHarness(st, *aplicar, rest[1:], stdout, stderr, *jsonOut)
-	case "tiempos":
-		sub := flag.NewFlagSet("tiempos", flag.ContinueOnError)
+	case "times":
+		sub := flag.NewFlagSet("times", flag.ContinueOnError)
 		sub.SetOutput(stderr)
 		if err := sub.Parse(rest[1:]); err != nil {
 			return 2
@@ -904,15 +931,31 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 			return escribir(stdout, *jsonOut, "tiempos", false, nil, err)
 		}
 		return escribir(stdout, *jsonOut, "tiempos", true, reloj.Medir(todos), nil)
-	case "retomar":
+	case "resume":
 		return verboRetomar(ctx, st, dk, *conDocker, dnsLista, rest[1:], stdout, stderr, *jsonOut)
-	case "enfriar":
+	case "cool":
 		return verboEnfriar(ctx, st, obs, dk, nodoCap, *conDocker, *aplicar, *enfriarMin, *contClon, rest[1:], stdout, stderr, *jsonOut)
-	case "quemar":
+	case "burn":
 		return verboQuemar(ctx, st, quemador, *conDocker, *aplicar, rest[1:], stdout, stderr, *jsonOut)
 	default:
-		return escribir(stdout, *jsonOut, rest[0], false, nil, &reloj.Error{Codigo: "uso", Mensaje: rest[0]})
+		return escribir(stdout, *jsonOut, rest[0], false, nil, &reloj.Error{Codigo: "uso", Mensaje: unknownCommand + rest[0]})
 	}
+}
+
+// unknownCommand prefixes the usage error of a command that does not exist.
+const unknownCommand = "unknown command: "
+
+// operationName is the `operacion` value of a command, for errors raised before dispatch.
+func operationName(rest []string) string {
+	old := map[string]string{"box": "caja", "publish": "publicar", "prepare": "preparar", "step": "paso",
+		"unblock": "destrabar", "comment": "comentar", "verdict": "veredicto", "refine": "refinar",
+		"close": "cerrar", "forget": "olvidar", "reconcile": "conciliar", "reopen": "reabrir",
+		"status": "estado", "heartbeat": "latido", "list": "lista", "migrate": "migrar",
+		"times": "tiempos", "resume": "retomar", "cool": "enfriar", "burn": "quemar"}
+	if op, ok := old[rest[0]]; ok {
+		return op
+	}
+	return rest[0]
 }
 
 // listar devuelve los WI. Con observar, corre el latido de todos en paralelo:

@@ -101,7 +101,7 @@ func (d Docker) Crear(ctx context.Context, s Spec) error {
 		return err
 	}
 	if s.Imagen == "" {
-		return &Error{Codigo: "imagen", Mensaje: "falta la imagen de la caja"}
+		return &Error{Codigo: "imagen", Mensaje: "the box image is missing"}
 	}
 	if _, err := ArgsResolvConf(s.Nombre, s.DNS); err != nil {
 		return err
@@ -144,7 +144,7 @@ func ArgsResolvConf(nombre string, dns []string) ([]string, error) {
 	var b strings.Builder
 	for _, ip := range dns {
 		if net.ParseIP(ip) == nil {
-			return nil, &Error{Codigo: "dns", Mensaje: "no es una IP: " + ip}
+			return nil, &Error{Codigo: "dns", Mensaje: "not an IP: " + ip}
 		}
 		b.WriteString("nameserver " + ip + "\n")
 	}
@@ -185,7 +185,7 @@ func (d Docker) Aplicar(id string, maxMB, _ int) (bool, error) {
 		return false, err
 	}
 	if real != maxMB {
-		return false, &Error{Codigo: "techo", Mensaje: fmt.Sprintf("docker no dejó el techo pedido en box-%s: se pidieron %d MB y docker inspect dice %d MB", id, maxMB, real)}
+		return false, &Error{Codigo: "techo", Mensaje: fmt.Sprintf("docker did not set the requested limit on box-%s: %d MB were requested and docker inspect says %d MB", id, maxMB, real)}
 	}
 	return false, nil
 }
@@ -198,7 +198,7 @@ func (d Docker) TechoMB(ctx context.Context, id string) (int, error) {
 	}
 	b, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
 	if err != nil {
-		return 0, &Error{Codigo: "docker", Mensaje: "inspect no devolvió el techo de box-" + id + ": " + ultimaLinea(out)}
+		return 0, &Error{Codigo: "docker", Mensaje: "inspect did not return the limit of box-" + id + ": " + ultimaLinea(out)}
 	}
 	return int(b / (1024 * 1024)), nil
 }
@@ -223,7 +223,7 @@ func (d Docker) inspeccionar(id string) (inspeccion, error) {
 	}
 	var lista []inspeccion
 	if err := json.Unmarshal([]byte(out), &lista); err != nil || len(lista) != 1 {
-		return inspeccion{}, &Error{Codigo: "docker", Mensaje: "inspect no devolvió una caja"}
+		return inspeccion{}, &Error{Codigo: "docker", Mensaje: "inspect did not return a box"}
 	}
 	return lista[0], nil
 }
@@ -294,8 +294,8 @@ exit $e`
 // zombi no cuenta). Sale 0 solo si lo confirmó. $1 es el nonce.
 const guionMatar = `f="/tmp/.boxd-gate-$1"
 g=$(cat "$f" 2>/dev/null)
-case "$g" in ''|*[!0-9]*|0|1) echo "no quedó anotado el grupo de procesos del gate"; exit 3 ;; esac
-command -v ps >/dev/null 2>&1 || { kill -KILL -- "-$g" 2>/dev/null; echo "la caja no tiene ps: se mandó la señal y no se puede confirmar"; exit 4; }
+case "$g" in ''|*[!0-9]*|0|1) echo "the process group of the gate was not recorded"; exit 3 ;; esac
+command -v ps >/dev/null 2>&1 || { kill -KILL -- "-$g" 2>/dev/null; echo "the box has no ps: the signal was sent and cannot be confirmed"; exit 4; }
 # vivo: 0 queda alguno vivo, 1 no queda ninguno, 2 ps falló (no se sabe: no es "terminó").
 vivo() {
   l=$(ps -A -o pgid= -o stat=) || return 2
@@ -314,11 +314,11 @@ while [ "$i" -lt 20 ]; do
   vivo
   r=$?
   if [ "$r" -eq 1 ]; then rm -f "$f"; exit 0; fi
-  if [ "$r" -eq 2 ]; then echo "ps falló en la caja: se mandó la señal al grupo $g y no se puede confirmar"; exit 4; fi
+  if [ "$r" -eq 2 ]; then echo "ps failed in the box: the signal was sent to group $g and cannot be confirmed"; exit 4; fi
   i=$((i+1))
   sleep 0.5
 done
-echo "siguen vivos procesos del grupo $g"
+echo "processes of group $g are still alive"
 exit 1`
 
 // PlazoMatar es cuánto espera boxd a que el grupo del gate termine después de matarlo.
@@ -357,7 +357,7 @@ func (e EnCaja) Run(ctx context.Context, dir, _ string, cmd string) (int, string
 			confirmado, detalle = e.matarGrupo(nonce)
 		}
 		if confirmado {
-			return 124, cola + "\n" + MarcaPlazo + ": se mató su grupo de procesos y se confirmó que terminó", nil
+			return 124, cola + "\n" + MarcaPlazo + ": its process group was killed and it was confirmed to have ended", nil
 		}
 		return 124, cola + "\n" + MarcaPlazo + "; " + MarcaSinConfirmar + ": " + detalle, nil
 	}

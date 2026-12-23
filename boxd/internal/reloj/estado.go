@@ -131,7 +131,7 @@ type WI struct {
 	Sesiones    []Sesion `json:"sesiones,omitempty"`
 	Actualizado string   `json:"actualizado"`
 
-	// Lo que sigue es el contrato del latido para el plugin de avisos (docs/contrato.md).
+	// Lo que sigue es el contrato del latido para el plugin de avisos (docs/contract.md).
 	// Fallo: el último gate rojo, legible. Se borra cuando ese gate pasa.
 	Fallo *Fallo `json:"fallo,omitempty"`
 	// Enfriada: la caja se paró por inactividad; el worktree queda y cualquier verbo la
@@ -160,7 +160,7 @@ type Store struct {
 
 func ValidarID(id string) error {
 	if !idOK.MatchString(id) {
-		return &Error{Codigo: "wi_invalido", Mensaje: "el id solo admite letras, numeros, punto, _ y -"}
+		return &Error{Codigo: "wi_invalido", Mensaje: "the id only allows letters, numbers, dot, _ and -"}
 	}
 	return nil
 }
@@ -180,7 +180,7 @@ func (s Store) Load(id string) (WI, error) {
 	b, err := os.ReadFile(p)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return WI{}, &Error{Codigo: "wi_no_admitido", Mensaje: "no hay alta para este WI"}
+			return WI{}, &Error{Codigo: "wi_no_admitido", Mensaje: "this WI has no box created"}
 		}
 		return WI{}, err
 	}
@@ -257,7 +257,7 @@ func Destrabar(s Store, id string, ahora time.Time) (WI, error) {
 		return WI{}, err
 	}
 	if w.Fase != Escalado && w.Fase != Frenado {
-		return WI{}, &Error{Codigo: "no_frenado", Mensaje: "solo se destraba un WI frenado o escalado"}
+		return WI{}, &Error{Codigo: "no_frenado", Mensaje: "only a stopped or escalated WI can be unblocked"}
 	}
 	w.evento(ahora, "fase", "destrabado", string(w.Fase))
 	w.Fase = Frenado
@@ -278,7 +278,7 @@ func Reabrir(s Store, id string, ahora time.Time) (WI, error) {
 		return WI{}, err
 	}
 	if !Terminado(w.Fase) {
-		return WI{}, &Error{Codigo: "no_listo", Mensaje: "solo se reabre un WI listo o cerrado"}
+		return WI{}, &Error{Codigo: "no_listo", Mensaje: "only a ready or closed WI can be reopened"}
 	}
 	w.ponerFase(Trabajando, ahora, "reabierto")
 	if err := s.Save(w); err != nil {

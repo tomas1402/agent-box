@@ -1,87 +1,95 @@
 <p align="center">
-  <img src="docs/assets/logo.svg" width="96" alt="agent-box">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo.svg" width="96" alt="agent-box">
+  </picture>
 </p>
 
 <h1 align="center">agent-box</h1>
 
 <p align="center">
-  Una caja por tarea para tus agentes de código, y un reloj que no los deja decir "listo" sin pruebas.
+  One box per task for your coding agents, and a clock that does not let them say "done" without proof.
 </p>
 
-> **Estado: alfa.** Su autor lo usa a diario para abrir PRs reales, pero la interfaz todavía
-> cambia. Comandos, mensajes y documentación están en español.
+> **Status: alpha.** Its author uses it daily to open real PRs, but the interface still changes. Some data
+> fields, identifiers and messages are still in Spanish.
 
-[Empezar](#empezar-en-5-minutos) ·
-[Primer work item](#tu-primer-work-item) ·
-[Bugs urgentes](#un-bug-urgente) ·
-[Con un agente](#usarlo-con-un-agente) ·
-[Límites](#límites-conocidos) ·
-[Documentación](#documentación)
+[Get started](#get-started-in-5-minutes) ·
+[First work item](#your-first-work-item) ·
+[Urgent bugs](#an-urgent-bug) ·
+[With an agent](#using-it-with-an-agent) ·
+[Limits](#known-limits) ·
+[Documentation](#documentation)
 
-## Qué problema resuelve
+<a id="qué-problema-resuelve"></a>
+## What problem it solves
 
-Si corrés agentes de código (Claude Code, Codex y similares) en serio, te encontrás con tres cosas:
+If you run coding agents (Claude Code, Codex and the like) seriously, you run into three things:
 
-- **El agente dice que terminó y no terminó.** Corrió los tests "más o menos", salteó el que
-  fallaba o abrió el PR con el lint roto.
-- **Varios agentes a la vez tumban la máquina.** Cada uno lanza su suite de tests y la RAM no alcanza.
-- **El agente tiene tus credenciales.** Puede abrir el PR, comentar el ticket o pushear a donde quiera.
+- **The agent says it finished and it did not.** It ran the tests "more or less", skipped the failing one or
+  opened the PR with broken lint.
+- **Several agents at once take down the machine.** Each one launches its test suite and there is not enough
+  RAM.
+- **The agent has your credentials.** It can open the PR, comment on the ticket or push wherever it wants.
 
-agent-box separa esas tres cosas del agente:
+agent-box takes those three things away from the agent:
 
-| | El agente, adentro de su caja | `boxd`, afuera |
+| | The agent, inside its box | `boxd`, outside |
 |---|---|---|
-| Editar código y correr tests | sí | no edita |
-| Decidir que los gates pasaron | no | sí: los corre de nuevo él |
-| Abrir el PR y comentar el ticket | no tiene credenciales | sí, y solo con los gates en verde |
-| Subirse la RAM | no | sí, si el nodo tiene memoria libre; si no, el gate espera en una cola |
+| Edit code and run tests | yes | does not edit |
+| Decide that the gates passed | no | yes: it runs them again itself |
+| Open the PR and comment on the ticket | has no credentials | yes, and only with the gates green |
+| Raise its own RAM | no | yes, if the node has free memory; otherwise the gate waits in a queue |
 
-## Cómo funciona
+<a id="cómo-funciona"></a>
+## How it works
 
 ```
- vos / un orquestador                       boxd (el reloj, en el host)
+ you / an orchestrator                      boxd (the clock, on the host)
         │                                            │
-        │  boxd caja alta --wi 123                   │  crea box-123 (Docker), sin credenciales
+        │  boxd box create --wi 123                  │  creates box-123 (Docker), without credentials
         ▼                                            │
- ┌─ box-123 ────────────────┐   boxd publicar        │  sube la RAM de la caja
- │ el agente edita y prueba │ ◄───────────────────── │  corre los gates ADENTRO: lint, tests, build, e2e
- │ su worktree, nada más    │                        │  exige la evidencia de e2e de esa corrida
- └──────────────────────────┘                        │  baja la RAM
-                                                     ▼
-                                  todo en cero → abre el PR y comenta el ticket
-                                  algo en rojo → "frenado"; a los 3 fallos, "escalado"
+ ┌─ box-123 ────────────────┐   boxd publish         │  raises the box's RAM
+ │ the agent edits and tests│ ◄───────────────────── │  runs the gates INSIDE: lint, tests, build, e2e
+ │ its worktree, nothing    │                        │  requires e2e evidence from that run
+ │ else                     │                        │  lowers the RAM
+ └──────────────────────────┘                        ▼
+                                  everything zero → opens the PR and comments on the ticket
+                                  something red → "frenado" (blocked); after 3 failures, "escalado" (escalated)
 ```
 
-- **Los gates salen de un archivo, no del agente.** `boxd` copia el [harness](docs/harness.md) al
-  admitir el trabajo. El agente puede cambiar el repo, pero no lo que se corre para dejarlo salir.
-- **El e2e tiene que dejar evidencia.** Un reporte de Playwright o de jest escrito en esa corrida.
-  Un test salteado o inestable no cuenta como verde.
-- **Las reglas las chequea un programa.** Tests con cada cambio de código, revisión de otro sobre el
-  commit exacto y, si lo pedís, un e2e por criterio de aceptación que `boxd` haya visto fallar antes
-  de pasar. Ver [las reglas](docs/harness.md#reglas).
-- **Cada caja dice en qué está.** Código, tests, e2e, gates o PR: `boxd` lo deduce de los archivos
-  que tocó la rama.
-- **Se sabe cuánto trabajó cada caja.** `boxd tiempos` separa horas de caja, hora reloj y paralelismo;
-  los ratos quietos no suman.
-- **Lo que no se usa se libera.** Una caja quieta se apaga y queda el worktree; en un nodo se
-  pueden borrar solas las dependencias y los compilados de los worktrees quietos (`GC_APLICAR`). Tu
-  código no se toca.
+- **The gates come from a file, not from the agent.** `boxd` copies the [harness](docs/harness.md) when it
+  admits the work. The agent can change the repo, but not what is run to let it out.
+- **The e2e has to leave evidence.** A Playwright or jest report written in that run. A skipped or flaky test
+  does not count as green.
+- **A program checks the rules.** Tests with every code change, review by someone else on the exact commit
+  and, if you ask for it, one e2e per acceptance criterion that `boxd` has seen fail before passing. See
+  [the rules](docs/harness.md#rules).
+- **Each box says what it is on.** Code, tests, e2e, gates or PR: `boxd` deduces it from the files the branch
+  touched.
+- **You know how long each box worked.** `boxd times` separates box hours, wall-clock hours and parallelism;
+  idle stretches do not add up.
+- **What is not used gets freed.** An idle box is stopped and the worktree remains; on a node, the
+  dependencies and build output of idle worktrees can be deleted on their own (`GC_APPLY`). Your code is not
+  touched.
 
-### Palabras que usa este README
+<a id="palabras-que-usa-este-readme"></a>
+### Words this README uses
 
-| Palabra | Qué es |
+| Word | What it is |
 |---|---|
-| Work item | El ticket (bug, historia) que se está resolviendo. Su número identifica a la caja: `box-123` |
-| Worktree | El clon del repo, propio de esa tarea y en su rama de trabajo, que se monta en la caja |
-| Gate | Un comando que tiene que salir con cero para que el cambio pueda salir: lint, tests, build, e2e |
-| Harness | El archivo JSON con los gates y las reglas de un repo |
-| Reloj | `boxd`: el programa que corre los gates desde afuera de la caja y decide la salida |
-| Ensayo | Un `publicar` que corre todo y no escribe nada afuera. Es el modo por defecto |
-| Nodo | Una máquina que corre cajas |
+| Work item | The ticket (bug, story) being solved. Its number identifies the box: `box-123` |
+| Worktree | The repo clone, specific to that task and on its working branch, mounted into the box |
+| Gate | A command that has to exit zero for the change to go out: lint, tests, build, e2e |
+| Harness | The JSON file with a repo's gates and rules |
+| Clock | `boxd`: the program that runs the gates from outside the box and decides the outcome |
+| Dry run | A `publish` that runs everything and writes nothing outside. It is the default mode |
+| Node | A machine that runs boxes |
 
-## Empezar en 5 minutos
+<a id="empezar-en-5-minutos"></a>
+## Get started in 5 minutes
 
-Necesitás Docker andando, Go 1.22 o más nuevo, Python 3.9 o más nuevo y `make`.
+You need Docker running, Go 1.22 or newer, Python 3.9 or newer and `make`.
 
 ```bash
 git clone https://github.com/tomas1402/agent-box.git
@@ -89,38 +97,39 @@ cd agent-box
 make demo
 ```
 
-`make demo` compila `boxd`, crea una caja de verdad, corre un gate adentro y la borra. No toca ningún
-repo tuyo ni ningún servicio externo; solo escribe en `bin/` y en `~/.cache/agent-box-demo`. Tarda
-unos segundos, más la descarga de la imagen la primera vez. Deberías ver esto:
+`make demo` builds `boxd`, creates a real box, runs a gate inside and deletes it. It touches none of your
+repos and no external service; it only writes to `bin/` and `~/.cache/agent-box-demo`. It takes a few seconds,
+plus the image download the first time. You should see this:
 
 ```
-1. Se admite el work item 9001 y se crea su caja (imagen debian:bookworm-slim).
-   caja creada: True
-   techo de RAM mientras se edita: 1200 MB
-   variables con credenciales adentro de la caja: 0
-2. publicar corre los gates ADENTRO de la caja, con la RAM subida para la corrida.
-   el gate vio: host=7f99c3a69140 techo=5368709120
-   RAM subio: True, y volvio a bajar: True
-   resultado: ensayo_verde (ensayo: los gates dieron cero y no se escribio en ningun lado)
-   lo que habria corrido con --salida ejecutar: az repos pr create ...
-   techo de RAM despues de la corrida: 1200 MB
-3. Una caja con un token en su entorno no publica: el reloj la revisa antes de correr nada.
-   resultado: credencial_en_la_caja, gates corridos: 0
-4. Se borran las cajas.
+1. Work item 9001 is admitted and its box is created (image debian:bookworm-slim).
+   box created: True
+   RAM limit while editing: 1200 MB
+   credential variables inside the box: 0
+2. publish runs the gates INSIDE the box, with RAM raised for the run.
+   the gate saw: host=7f99c3a69140 limit=5368709120
+   RAM raised: True, and lowered again: True
+   result: ensayo_verde (dry run: the gates returned zero and nothing was written anywhere)
+   what --output execute would have run: az repos pr create ...
+   RAM limit after the run: 1200 MB
+3. A box with a token in its environment does not publish: the clock checks it before running anything.
+   result: credencial_en_la_caja, gates run: 0
+4. The boxes are removed.
 ```
 
-`make ayuda` lista el resto: `demo-etapas` (la misma idea sin Docker), `panel`, `test`, `install`.
+`make help` lists the rest: `demo-etapas` (the same idea without Docker), `panel`, `test`, `install`.
 
-## Tu primer work item
+<a id="tu-primer-work-item"></a>
+## Your first work item
 
-Necesitás:
+You need:
 
-- Un clon del repo para esta tarea (`git clone`), parado en su rama de trabajo. Un `git worktree`
-  también sirve: el alta lo pasa a clon propio, para no montarle a la caja el `.git` del principal.
-- Una imagen de Docker con lo que tus gates usan. Para un proyecto Node, `node:22-bookworm`.
-- La CLI de tu tracker con sesión iniciada: `gh` para GitHub, `az` para Azure DevOps.
+- A clone of the repo for this task (`git clone`), on its working branch. A `git worktree` also works: box
+  creation turns it into its own clone, so the main clone's `.git` is not mounted into the box.
+- A Docker image with what your gates use. For a Node project, `node:22-bookworm`.
+- Your tracker's CLI with a session: `gh` for GitHub, `az` for Azure DevOps.
 
-**1. Escribí el harness de tu repo** y guardalo fuera del repo, para que el agente no lo pueda editar:
+**1. Write your repo's harness** and keep it outside the repo, so the agent cannot edit it:
 
 ```json
 {
@@ -139,45 +148,45 @@ Necesitás:
 }
 ```
 
-Todas las claves están en [`docs/harness.md`](docs/harness.md); hay ejemplos completos en
-[`examples/`](examples/).
+`reglas` (rules) turns on tests with code (`testsConCodigo`) and a review verdict (`veredicto`). All the keys
+are in [`docs/harness.md`](docs/harness.md); there are full examples in [`examples/`](examples/).
 
-**2. Instalá y dejá tus opciones fijas.** `make install` copia `boxd` y `boxctl` a `~/.local/bin`.
-Las opciones van en `~/.config/agent-box/boxd.conf`, una por línea:
+**2. Install and set your fixed options.** `make install` copies `boxd` and `boxctl` to `~/.local/bin`.
+Options go in `~/.config/agent-box/boxd.conf`, one per line:
 
 ```
 docker=true
-imagen=node:22-bookworm
+image=node:22-bookworm
 runtime=runc
 ```
 
-`runc` es el runtime común de Docker. Si tu host tiene [gVisor](https://gvisor.dev), usá `runsc`: aísla
-más. Con gVisor en una red propia agregá `dns=1.1.1.1,9.9.9.9`, porque ahí el DNS de Docker no responde.
+`runc` is Docker's common runtime. If your host has [gVisor](https://gvisor.dev), use `runsc`: it isolates
+more. With gVisor on its own network add `dns=1.1.1.1,9.9.9.9`, because Docker's DNS does not answer there.
 
-**3. Admití el work item y prepará su caja.**
+**3. Admit the work item and prepare its box.**
 
 ```bash
-boxd --aplicar caja alta --wi 123 --worktree /ruta/al/clon --config harness.json --titulo "Lo que pide el ticket"
-boxd --aplicar preparar --wi 123      # corre el setup del harness adentro de la caja
+boxd --apply box create --wi 123 --worktree /path/to/clone --config harness.json --title "What the ticket asks"
+boxd --apply prepare --wi 123      # runs the harness setup inside the box
 ```
 
-El alta chequea antes, con lecturas, que tus credenciales de git y del tracker sirven hoy.
+Box creation first checks, with reads, that your git and tracker credentials work today.
 
-**4. Trabajá.** Vos o tu agente editan el worktree. Para ver cómo viene un gate sin publicar:
+**4. Work.** You or your agent edit the worktree. To see how a gate is doing without publishing:
 
 ```bash
-boxd paso --wi 123 --gate test
-boxd estado --wi 123
-boxd lista --observar --metricas
+boxd step --wi 123 --gate test
+boxd status --wi 123
+boxd list --observe --metrics
 ```
 
-**5. Commiteá y pedí la revisión.** Con `reglas.veredicto`, la anota alguien que no es el autor y vale
-para ese commit: `boxd veredicto --wi 123 --aprueba --quien "ana"`.
+**5. Commit and ask for review.** With `reglas.veredicto`, someone who is not the author records it, and it
+holds for that commit: `boxd verdict --wi 123 --approve --by "ana"`.
 
-**6. Publicá.** Primero el ensayo, que corre todos los gates y no escribe nada afuera:
+**6. Publish.** First the dry run, which runs all the gates and writes nothing outside:
 
 ```bash
-boxd --aplicar publicar --wi 123
+boxd --apply publish --wi 123
 ```
 
 ```
@@ -186,114 +195,122 @@ boxd --aplicar publicar --wi 123
   ok    build                  exit 0       14 s
   ok    e2e                    exit 0       16 s
 
-ensayo_verde: los gates dieron cero. No se escribió en el tracker. [...] Con --salida ejecutar se publica de verdad.
+ensayo_verde: the gates exited zero. Nothing was written to the tracker. [...] --output execute publishes for real.
 ```
 
-Y después la salida de verdad, que vuelve a correr los gates, pushea la rama, abre el PR y comenta el
-work item. Nunca mergea:
+Then the real output, which runs the gates again, pushes the branch, opens the PR and comments on the work
+item. It never merges:
 
 ```bash
-boxd --aplicar --salida ejecutar publicar --wi 123 --descripcion pr.md
+boxd --apply --output execute publish --wi 123 --description pr.md
 ```
 
-Si un gate falla, `boxd` muestra el final de su salida y el work item queda `frenado`. A los tres
-fallos seguidos en el mismo gate queda `escalado` y hace falta `boxd destrabar`. Al terminar,
-`boxd --aplicar caja baja --wi 123` borra la caja; el worktree queda.
+If a gate fails, `boxd` shows the end of its output and the work item is left `frenado`. After three failures
+in a row on the same gate it is left `escalado` and `boxd unblock` is needed. When done,
+`boxd --apply box remove --wi 123` deletes the box; the worktree remains.
 
-`boxd ayuda` lista todos los verbos. Los que crean, borran o publican no hacen nada sin `--aplicar`:
-muestran lo que harían. Con `--json` cualquier verbo devuelve el objeto completo.
+`boxd help` lists all the verbs. Those that create, delete or publish do nothing without `--apply`: they show
+what they would do. With `--json` any verb returns the full object.
 
-### Sin work item, o varias cajas para el mismo
+<a id="sin-work-item-o-varias-cajas-para-el-mismo"></a>
+### Without a work item, or several boxes for the same one
 
-`--wi` es el nombre de la caja; el ticket sale del número con que empieza. `123-api` y `123-web`
-cuelgan los dos del 123. Con un nombre sin número (`--wi arreglo-login`) no hay ticket: el PR sale
-igual y el resultado de los gates queda en su descripción. `--ticket N` o `--ticket ninguno` lo
-dicen a mano.
+`--wi` is the box's name; the ticket comes from the number it starts with. `123-api` and `123-web` both hang
+from 123. With a name without a number (`--wi fix-login`) there is no ticket: the PR goes out just the same and
+the gate results stay in its description. `--ticket N` or `--ticket none` say it by hand.
 
-## Un bug urgente
+<a id="un-bug-urgente"></a>
+## An urgent bug
 
-La suite completa puede tardar más que el arreglo. El carril urgente corre pocos gates antes de abrir
-el PR **en borrador**, y el resto con el PR ya abierto:
+The full suite can take longer than the fix. The urgent lane runs a few gates before opening the PR **as a
+draft**, and the rest with the PR already open:
 
 ```bash
-boxd --aplicar caja alta --wi 123 --urgente --worktree DIR --config harness.json --titulo "..."
-boxd --aplicar preparar --wi 123
-boxd paso --wi 123 --gate repro                            # el test que reproduce el bug: tiene que fallar
-# ... arreglo y commit ...
-boxd --aplicar --salida ejecutar publicar --wi 123 --urgente   # gates cortos, PR en borrador
-# ... revisión de otro ...
-boxd --aplicar --salida ejecutar publicar --wi 123             # todos los gates, saca el borrador
+boxd --apply box create --wi 123 --urgent --worktree DIR --config harness.json --title "..."
+boxd --apply prepare --wi 123
+boxd step --wi 123 --gate repro                            # the test that reproduces the bug: it must fail
+# ... fix and commit ...
+boxd --apply --output execute publish --wi 123 --urgent    # short gates, draft PR
+# ... review by someone else ...
+boxd --apply --output execute publish --wi 123             # all gates, takes it out of draft
 ```
 
-El harness tiene que declarar `urgente`. Si la rama toca archivos de autenticación,
-permisos, pagos o migraciones, `boxd` se niega; lo decide por la ruta, así que la revisión sigue haciendo falta. Detalle y límites en [`docs/reloj.md`](docs/reloj.md#carril-urgente).
+The harness has to declare `urgente`. If the branch touches authentication, permissions, payments or migration
+files, `boxd` refuses; it decides by path, so the review is still needed. Details and limits in
+[`docs/clock.md`](docs/clock.md#urgent-lane).
 
-## Usarlo con un agente
+<a id="usarlo-con-un-agente"></a>
+## Using it with an agent
 
-El repo trae un plugin de Claude Code con la skill `usar-caja`, que le enseña al agente el recorrido
-completo y qué hacer con cada respuesta de `boxd`:
+The repo ships a Claude Code plugin with the `usar-caja` (use a box) skill, which teaches the agent the whole
+path and what to do with each `boxd` response:
 
 ```
-/plugin marketplace add /ruta/a/agent-box
+/plugin marketplace add /path/to/agent-box
 /plugin install agent-box@agent-box
 ```
 
-Después alcanza con pedirle: "trabajá el 123 en una caja; el worktree está en X y el harness en Y".
+After that it is enough to ask: "work on 123 in a box; the worktree is at X and the harness at Y".
 
-## El tablero
+<a id="el-tablero"></a>
+## The board
 
-`make panel` abre un tablero en `http://127.0.0.1:4319`: los PR abiertos de cada repo, una tarjeta por
-caja en curso con lo que está haciendo y lo que falta, y para cada caja lista un veredicto
-(`shipear`, `mirar`, `frena` o `incompleta`) con la evidencia que dejaron los tests. Lo único que
-escribe es aprobar un PR, con dos clics tuyos; nunca mergea. Cómo decide:
-[`docs/reloj.md`](docs/reloj.md#panel).
+`make panel` opens a board at `http://127.0.0.1:4319`: each repo's open PRs, one card per box in progress with
+what it is doing and what is left, and for each ready box a verdict (`shipear`, `mirar`, `frena` or
+`incompleta`: ship, look, stop or incomplete) with the evidence the tests left. The only thing it writes is
+approving a PR, with two clicks of yours; it never merges. How it decides:
+[`docs/clock.md`](docs/clock.md#panel).
 
-## Varias máquinas
+<a id="varias-máquinas"></a>
+## Several machines
 
-`boxctl` opera uno o más hosts ("nodos") por ssh: salud, capacidad, limpieza de disco y de procesos
-huérfanos, firewall de salida con lista de dominios permitidos y respaldo del trabajo sin commitear
-antes de reiniciar. Asume un nodo Linux con systemd. Para instalar uno:
-[`docs/despliegue.md`](docs/despliegue.md).
+`boxctl` operates one or more hosts ("nodes") over ssh: health, capacity, cleanup of disk and orphan
+processes, an egress firewall with a list of allowed domains and a backup of uncommitted work before
+restarting. It assumes a Linux node with systemd. To install one: [`docs/deployment.md`](docs/deployment.md).
 
-## Límites conocidos
+<a id="límites-conocidos"></a>
+## Known limits
 
-- **No es una frontera de seguridad certificada.** Con `runc` el aislamiento es el de Docker. Leé
-  [`SECURITY.md`](SECURITY.md) antes de darle a una caja acceso a algo que te importe.
-- **El agente no se lanza solo.** agent-box crea la caja y controla la salida; cómo metés al agente
-  adentro (ssh, `docker exec`, tu orquestador) queda de tu lado, igual que darle un token acotado.
-- **Trackers: GitHub y Azure DevOps.** El de GitHub tiene tests de los comandos que arma, pero todavía
-  no abrió un PR real. El adjunto del reporte e2e en Azure tampoco se probó contra un Azure real.
-- **El borrador no es un candado en Azure.** Su documentación no dice que completar un PR en borrador
-  esté bloqueado: el freno firme es una política de aprobación en la rama destino.
-- **El veredicto del tablero, `boxctl aprobar` y el seguidor de deploy solo andan con Azure DevOps**, y
-  el seguidor asume Argo CD y un repo de infra con commits `Update <x> image to <ref>:<build>`.
-- **`boxd` ve que un test falló, no por qué.** Que el rojo inicial sea por el motivo correcto lo mira
-  el revisor.
+- **It is not a certified security boundary.** With `runc` the isolation is Docker's. Read
+  [`SECURITY.md`](SECURITY.md) before giving a box access to anything you care about.
+- **The agent does not launch itself.** agent-box creates the box and controls the way out; how you put the
+  agent inside (ssh, `docker exec`, your orchestrator) is up to you, as is giving it a scoped token.
+- **Trackers: GitHub and Azure DevOps.** The GitHub one has tests of the commands it builds, but has not opened
+  a real PR yet. The e2e report attachment in Azure has not been tested against a real Azure either.
+- **Draft is not a lock in Azure.** Its documentation does not say that completing a draft PR is blocked: the
+  firm stop is an approval policy on the target branch.
+- **The board's verdict, `boxctl approve` and the deploy follower only work with Azure DevOps**, and the
+  follower assumes Argo CD and an infra repo with `Update <x> image to <ref>:<build>` commits.
+- **`boxd` sees that a test failed, not why.** That the initial red is for the right reason is for the reviewer
+  to check.
 
-## Documentación
+<a id="documentación"></a>
+## Documentation
 
-| Documento | Para qué |
+| Document | What for |
 |---|---|
-| [`docs/harness.md`](docs/harness.md) | Escribir el harness: claves, reglas, plan de e2e, trackers, deuda vieja |
-| [`docs/reloj.md`](docs/reloj.md) | Cómo decide `boxd`: verbos, estados, carril urgente, memoria, tablero |
-| [`docs/despliegue.md`](docs/despliegue.md) | Instalar o actualizar un nodo Linux |
-| [`docs/contrato.md`](docs/contrato.md) | El JSON de `boxctl` y del latido de `boxd`, para integrarlos |
-| [`docs/libreria-e2e.md`](docs/libreria-e2e.md) | El catálogo de viajes e2e (diseño, en parte sin implementar) |
+| [`docs/harness.md`](docs/harness.md) | Writing the harness: keys, rules, e2e plan, trackers, old debt |
+| [`docs/clock.md`](docs/clock.md) | How `boxd` decides: verbs, states, urgent lane, memory, board |
+| [`docs/deployment.md`](docs/deployment.md) | Installing or updating a Linux node |
+| [`docs/contract.md`](docs/contract.md) | The JSON of `boxctl` and of the `boxd` heartbeat, to integrate them |
+| [`docs/e2e-library.md`](docs/e2e-library.md) | The e2e journey catalog (design, partly not implemented) |
 
-| Carpeta | Qué hay |
+| Folder | What is there |
 |---|---|
-| `boxd/` | El reloj (Go): cajas, gates, estado, publicación |
-| `boxctl/`, `panel/` | CLI para operar nodos y servir el tablero (Python y HTML, sin dependencias) |
-| `caja/`, `image/` | Lo que corre adentro de una caja, y un Dockerfile de ejemplo |
-| `host/`, `config/`, `install.sh` | Lo que corre en un nodo: firewall, timers, configuración e instalador |
-| `plugin/`, `examples/` | Plugin de Claude Code y harness de ejemplo |
-| `ops/`, `tests/` | Demos y tests de `boxctl` y los scripts; los de `boxd` están junto al código |
+| `boxd/` | The clock (Go): boxes, gates, state, publishing |
+| `boxctl/`, `panel/` | CLI to operate nodes and serve the board (Python and HTML, no dependencies) |
+| `caja/`, `image/` | What runs inside a box, and an example Dockerfile |
+| `host/`, `config/`, `install.sh` | What runs on a node: firewall, timers, configuration and installer |
+| `plugin/`, `examples/` | Claude Code plugin and example harnesses |
+| `ops/`, `tests/` | Demos and tests of `boxctl` and the scripts; those of `boxd` live next to the code |
 
-## Contribuir
+<a id="contribuir"></a>
+## Contributing
 
-`make test` corre todo lo que no necesita Docker ni red. El resto está en
+`make test` runs everything that needs neither Docker nor network. The rest is in
 [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-## Licencia
+<a id="licencia"></a>
+## License
 
 [MIT](LICENSE).

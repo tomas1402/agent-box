@@ -1,5 +1,5 @@
 [Unit]
-Description=boxctl mantenimiento todos los dias a las 04:00
+Description=boxctl maintenance daily at 04:00
 
 [Timer]
 OnCalendar=*-*-* 04:00

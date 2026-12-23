@@ -1,6 +1,6 @@
 [Unit]
-Description=Refresca las IPs de la allowlist de egress de la caja (CDNs rotan)
+Description=Refresh the IPs of the box egress allowlist (CDNs rotate)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/sbin/agent-box-egress refrescar
+ExecStart=/usr/local/sbin/agent-box-egress refresh

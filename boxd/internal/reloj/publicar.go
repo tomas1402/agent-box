@@ -213,12 +213,12 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	}); ok && fijo != nil {
 		sucios, e := s.Sucios(ctx, w.Worktree)
 		if e != nil {
-			inf.Codigo, inf.Detalle = codReglasGit, "no se pudo comparar el worktree con el commit "+corto(fijo.SHA)+": "+mensajeDe(e)
+			inf.Codigo, inf.Detalle = codReglasGit, "could not compare the worktree with commit "+corto(fijo.SHA)+": "+mensajeDe(e)
 			return inf, nil
 		}
 		if len(sucios) > 0 {
 			inf.Codigo = "arbol_sucio"
-			inf.Detalle = fmt.Sprintf("hay %d archivos versionados modificados sin commitear (el primero: %s). publicar empuja el commit %s: commiteá o descartá esos cambios para que los gates corran sobre lo que sale", len(sucios), sucios[0], corto(fijo.SHA))
+			inf.Detalle = fmt.Sprintf("%d tracked files are modified and uncommitted (the first: %s). publish pushes commit %s: commit or discard those changes so the gates run on what goes out", len(sucios), sucios[0], corto(fijo.SHA))
 			return inf, nil
 		}
 	}
@@ -226,11 +226,11 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	reglas := w
 	if opt.Urgente {
 		if w.Urgente == nil {
-			inf.Codigo, inf.Detalle = "no_urgente", "la caja no se dio de alta con --urgente"
+			inf.Codigo, inf.Detalle = "no_urgente", "the box was not created with --urgent"
 			return inf, nil
 		}
 		if sinProveedor(w.Tracker) {
-			inf.Codigo, inf.Detalle = "tracker_incompleto", "el carril urgente termina en un PR en borrador y el harness no tiene tracker"
+			inf.Codigo, inf.Detalle = "tracker_incompleto", "the urgent lane ends in a draft PR and the harness has no tracker"
 			return inf, nil
 		}
 		reglas.Reglas.Veredicto = false // la revisión llega con el PR en borrador
@@ -244,11 +244,11 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	prov, hayProv := ProveedorDe(w.Tracker)
 	if !sinProveedor(w.Tracker) {
 		if !hayProv {
-			inf.Codigo, inf.Detalle = "tracker_desconocido", "tracker.provider tiene que ser azure, github o ninguno"
+			inf.Codigo, inf.Detalle = "tracker_desconocido", "tracker.provider has to be azure, github or ninguno"
 			return inf, nil
 		}
 		if falta := o(prov.Falta(w), map[bool]string{true: "prTarget"}[w.PRTarget == ""]); falta != "" {
-			inf.Codigo, inf.Detalle = "tracker_incompleto", "al harness le falta "+falta
+			inf.Codigo, inf.Detalle = "tracker_incompleto", "the harness is missing "+falta
 			return inf, nil
 		}
 	}
@@ -333,7 +333,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	}
 	if primero == "" && e2eCodigo == "" && w.Reglas.PlanE2E && w.Plan != nil {
 		if falta := acsSinVerde(w, ruta); len(falta) > 0 {
-			primero, inf.Codigo, inf.Detalle = "e2e", "ac_sin_verde", strings.Join(falta, ", ")+": sin test verde en el reporte e2e final"
+			primero, inf.Codigo, inf.Detalle = "e2e", "ac_sin_verde", strings.Join(falta, ", ")+": no green test in the final e2e report"
 		}
 	}
 	if primero == "" && w.Reglas.PlanE2E {
@@ -395,10 +395,10 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 	}
 
 	w.Rama = rama
-	w.ponerEtapa(EtapaPublicando, "push, PR y comentario en el WI", ahora)
+	w.ponerEtapa(EtapaPublicando, "push, PR and comment on the WI", ahora)
 	_ = st.Save(w)
 	head := shaDe(ctx, w, opt, fijo)
-	descripcion := "Reloj: gates duros en cero. Nada fue mergeado."
+	descripcion := "Clock: hard gates exit zero. Nothing was merged."
 	ticket := w.NumeroTicket()
 	if opt.Descripcion != "" {
 		descripcion = strings.TrimSpace(opt.Descripcion) + "\n\n" + resumenGates(inf.Gates)
@@ -432,7 +432,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 				// push la punta de la rama es ese commit; si el PR dice otro, alguien empujó
 				// a la rama por fuera del reloj (o el tracker todavía no lo refrescó).
 				if fijo != nil && !opt.Ensayo && p.Head != fijo.SHA {
-					return frenar("pr_otro_commit", &Error{Mensaje: "el PR abierto " + p.URL + " está en " + o(corto(p.Head), "un commit que el tracker no informa") + " y el commit certificado es " + corto(fijo.SHA) + ". Si el push recién salió, repetí publicar; si no, alguien empujó a " + rama + " por fuera del reloj"})
+					return frenar("pr_otro_commit", &Error{Mensaje: "the open PR " + p.URL + " is at " + o(corto(p.Head), "a commit the tracker does not report") + " and the certified commit is " + corto(fijo.SHA) + ". If the push just went out, repeat publish; if not, someone pushed to " + rama + " outside the clock"})
 				}
 				url, borrador = p.URL, p.Borrador
 				break
@@ -443,7 +443,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		}
 	}
 	if url != "" {
-		w.evento(ahora, "salida", "pr", map[bool]string{true: "ya mergeado: ", false: "reusa el PR abierto: "}[yaMergeado]+url)
+		w.evento(ahora, "salida", "pr", map[bool]string{true: "already merged: ", false: "reusing the open PR: "}[yaMergeado]+url)
 	} else {
 		salidaPR, err := opt.Salida.AbrirPR(ctx, prov.PR(w, rama, tituloPR(w), descripcion))
 		if err != nil {
@@ -469,7 +469,7 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 			}
 			if !hay || visto != fijo.SHA {
 				w.PR = url
-				return frenar("pr_otro_commit", &Error{Mensaje: "el PR " + url + " se abrió, pero el tracker lo muestra en " + o(corto(visto), "un commit que no informa") + " y el commit certificado es " + corto(fijo.SHA) + ": alguien empujó a " + rama + " por fuera del reloj. No queda listo"})
+				return frenar("pr_otro_commit", &Error{Mensaje: "PR " + url + " was opened, but the tracker shows it at " + o(corto(visto), "a commit it does not report") + " and the certified commit is " + corto(fijo.SHA) + ": someone pushed to " + rama + " outside the clock. Not marked ready"})
 			}
 		}
 	}
@@ -502,14 +502,14 @@ func Publicar(ctx context.Context, st Store, id string, opt Opciones) (inf Infor
 		pb, ok := prov.(ProveedorBorrador)
 		ej, ok2 := opt.Salida.(EjecutorCLI)
 		if !ok || !ok2 {
-			return frenar("pr", &Error{Codigo: "sin_borrador", Mensaje: "no hay cómo sacar el PR de borrador: " + url})
+			return frenar("pr", &Error{Codigo: "sin_borrador", Mensaje: "there is no way to take the PR out of draft: " + url})
 		}
 		for _, argv := range pb.SacarBorrador(w, url, descripcion) {
 			if _, err := ej.Correr(ctx, argv); err != nil {
 				return frenar("pr", err)
 			}
 		}
-		w.evento(ahora, "urgente", "completo", "el PR salió de borrador")
+		w.evento(ahora, "urgente", "completo", "the PR left draft")
 	}
 	w.PR = url
 	if opt.Ensayo {
@@ -592,14 +592,14 @@ func rutaDentro(raiz, rel string) (string, error) {
 // resumenGates es la línea que el reloj agrega al PR: lo que corrió él, no lo que dice el agente.
 func resumenGates(gates []GateInforme) string {
 	var b strings.Builder
-	b.WriteString("Gates corridos por el reloj, fuera de la sesión del agente: ")
+	b.WriteString("Gates run by the clock, outside the agent session: ")
 	for i, g := range gates {
 		if i > 0 {
 			b.WriteString(", ")
 		}
 		fmt.Fprintf(&b, "%s %d (%d s)", g.Nombre, g.Exit, g.MS/1000)
 	}
-	b.WriteString(". Nada fue mergeado.")
+	b.WriteString(". Nothing was merged.")
 	return b.String()
 }
 
@@ -665,7 +665,7 @@ func AltaCon(st Store, id, worktree, configPath, baselinePath string, p Perfil, 
 	}
 	var previo *WI
 	if prev, err := st.Load(id); err == nil && Terminado(prev.Fase) {
-		return Spec{}, &Error{Codigo: "ya_listo", Mensaje: "el WI ya publicó"}
+		return Spec{}, &Error{Codigo: "ya_listo", Mensaje: "the WI already published"}
 	} else if err != nil {
 		if er, ok := err.(*Error); !ok || er.Codigo != "wi_no_admitido" {
 			return Spec{}, err
@@ -677,8 +677,8 @@ func AltaCon(st Store, id, worktree, configPath, baselinePath string, p Perfil, 
 	// .git común del clon con escritura: eso solo sigue valiendo para las cajas que ya
 	// estaban dadas de alta así, hasta que se migren.
 	if Enlazado(worktree) && (previo == nil || previo.Modelo != ModeloViejo || filepath.Clean(previo.Worktree) != filepath.Clean(worktree)) {
-		return Spec{}, &Error{Codigo: "worktree_enlazado", Mensaje: worktree + " es un `git worktree`: la caja necesitaría el .git del clon montado con escritura. Usá un clon propio (`git clone URL " + worktree + "`)" +
-			map[bool]string{true: "", false: "; si la caja ya existía con el modelo viejo, `boxd migrar --wi " + id + "`"}[previo == nil]}
+		return Spec{}, &Error{Codigo: "worktree_enlazado", Mensaje: worktree + " is a `git worktree`: the box would need the clone's .git mounted writable. Use its own clone (`git clone URL " + worktree + "`)" +
+			map[bool]string{true: "", false: "; if the box already existed with the old model, `boxd migrate --wi " + id + "`"}[previo == nil]}
 	}
 	pin, err := LeerConfig(configPath)
 	if err != nil {
@@ -737,7 +737,7 @@ func AltaCon(st Store, id, worktree, configPath, baselinePath string, p Perfil, 
 	}
 	if opc.CommitBase != "" {
 		if !esSHA(opc.CommitBase) {
-			return Spec{}, &Error{Codigo: "uso", Mensaje: "--commit-base tiene que ser un commit completo (40 hex)"}
+			return Spec{}, &Error{Codigo: "uso", Mensaje: "--base-commit has to be a full commit (40 hex)"}
 		}
 		w.BaseSHA = opc.CommitBase
 	}
@@ -832,7 +832,7 @@ func PasoCon(ctx context.Context, st Store, id, gate string, run Runner, g Git, 
 		exit = -1
 	}
 	if w.Fase == Admitido {
-		w.ponerFase(Trabajando, ahora, "primer paso")
+		w.ponerFase(Trabajando, ahora, "first step")
 	}
 	w.UltimoPaso = gate
 	anotarHistorial(&w, t0, ahora)
@@ -941,7 +941,7 @@ func commitCambio(ctx context.Context, w *WI, inf *Informe, opt Opciones, fijo *
 		return false
 	}
 	inf.Codigo = "sha_cambio"
-	inf.Detalle = "el commit fijado al empezar es " + corto(fijo.SHA) + " y el worktree ahora está en " + o(corto(actual), "un estado que no se pudo leer") + ": los gates no corrieron sobre lo que se iba a publicar. Repetí publicar (y el veredicto, si la regla lo pide)"
+	inf.Detalle = "the commit pinned at the start is " + corto(fijo.SHA) + " and the worktree is now at " + o(corto(actual), "a state that could not be read") + ": the gates did not run on what was going to be published. Repeat publish (and the verdict, if the rule asks for it)"
 	w.evento(ahora, "salida", inf.Codigo, inf.Detalle)
 	inf.Fase = w.Fase
 	return true

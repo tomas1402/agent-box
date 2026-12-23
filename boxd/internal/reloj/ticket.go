@@ -5,6 +5,9 @@ import "regexp"
 // SinTicket es el valor de `caja alta --ticket` para un trabajo que no tiene work item.
 const SinTicket = "ninguno"
 
+// ticketNone es como se escribe SinTicket en la linea de comandos.
+const ticketNone = "none"
+
 var (
 	soloNumero     = regexp.MustCompile(`^[0-9]+$`)
 	numeroAlFrente = regexp.MustCompile(`^([0-9]+)(?:[^0-9].*)?$`)
@@ -27,7 +30,8 @@ func (w WI) NumeroTicket() string {
 	return ""
 }
 
-// FijarTicket guarda lo que se dijo en el alta: un número, "ninguno", o vacío (se deduce).
+// FijarTicket guarda lo que se dijo en el alta: un número, "none" (se guarda como
+// SinTicket), o vacío (se deduce).
 func FijarTicket(st Store, id, ticket string) error {
 	if ticket == "" {
 		return nil
@@ -40,12 +44,15 @@ func FijarTicket(st Store, id, ticket string) error {
 		return err
 	}
 	w.Ticket = ticket
+	if ticket == ticketNone {
+		w.Ticket = SinTicket
+	}
 	return st.Save(w)
 }
 
 func ValidarTicket(ticket string) error {
-	if ticket == "" || ticket == SinTicket || soloNumero.MatchString(ticket) {
+	if ticket == "" || ticket == ticketNone || soloNumero.MatchString(ticket) {
 		return nil
 	}
-	return &Error{Codigo: "ticket_invalido", Mensaje: "--ticket es el número del work item, o " + SinTicket}
+	return &Error{Codigo: "ticket_invalido", Mensaje: "--ticket is the work item number, or " + ticketNone}
 }

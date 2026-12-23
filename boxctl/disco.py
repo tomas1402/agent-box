@@ -10,7 +10,7 @@ Un directorio se borra si se cumplen las tres:
   3. es un worktree o el clon propio de una caja (no un clon principal), esta quieto hace `dias` y
      nadie lo usa (proceso adentro, contenedor que lo monta, u otro que apunta ahi con un symlink).
 
-Sirve igual en un nodo (boxctl gc) y en la maquina de una persona (boxctl adelgazar --raiz DIR).
+Sirve igual en un nodo (boxctl gc) y en la maquina de una persona (boxctl slim --root DIR).
 """
 from __future__ import annotations
 
@@ -139,14 +139,14 @@ def borrar(p: str, como: list[str]) -> str:
     """Borra como el dueno de los archivos, sin salir del filesystem. Devuelve el error, o vacio."""
     try:
         if not stat.S_ISDIR(os.lstat(p).st_mode):
-            return "dejo de ser un directorio"
+            return "it is no longer a directory"
     except OSError as e:
         return str(e)
     # El cache de modulos de Go se escribe en solo lectura: sin esto rm no puede vaciarlo.
     _correr([*como, "find", p, "-type", "d", "!", "-perm", "-u+w", "-exec", "chmod", "u+w", "{}", "+"])
     un_fs = "-x" if sys.platform == "darwin" else "--one-file-system"
     r = _correr([*como, "rm", "-rf", un_fs, "--", p], timeout=900)
-    return (r.stderr.strip() or "rm fallo")[:200] if r.returncode else ""
+    return (r.stderr.strip() or "rm failed")[:200] if r.returncode else ""
 
 
 def _adentro(p: str, raiz: str) -> bool:
@@ -189,14 +189,14 @@ def adelgazar(raices: list[str], dias: float, aplicar: bool, en_uso, como: list[
                  "ocupados": [], "fallos": [], "worktrees": []}
     usados = en_uso()
     if usados is None:
-        res["fallos"].append({"path": "", "motivo": "no se pudo saber que worktrees estan en uso: no se borra"})
+        res["fallos"].append({"path": "", "motivo": "could not tell which worktrees are in use: nothing is deleted"})
         usados, aplicar, res["aplicado"] = [], False, False
     visto = time.time()
     for wt, b, quieto in sorted(quietos, key=lambda x: -sum(mb.get(p, 0) for p in x[1])):
         if aplicar and time.time() - visto > 20:  # borrar tarda: se vuelve a mirar quien esta trabajando
             usados, visto = en_uso(), time.time()
             if usados is None:
-                res["fallos"].append({"path": wt, "motivo": "no se pudo saber que esta en uso: se corto ahi"})
+                res["fallos"].append({"path": wt, "motivo": "could not tell what is in use: stopped here"})
                 break
         if _ocupado(wt, [os.path.realpath(u) for u in usados], wts):
             res["ocupados"].append(wt)

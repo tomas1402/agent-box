@@ -39,7 +39,7 @@ type conHead interface {
 // AnotarVeredicto guarda la revisión del commit actual del worktree.
 func AnotarVeredicto(ctx context.Context, st Store, g Git, id string, aprobado bool, quien, nota string, ahora time.Time) (WI, error) {
 	if strings.TrimSpace(quien) == "" {
-		return WI{}, &Error{Codigo: "veredicto_sin_autor", Mensaje: "decí quién revisó con --quien"}
+		return WI{}, &Error{Codigo: "veredicto_sin_autor", Mensaje: "say who reviewed with --by"}
 	}
 	soltar, ocupado, err := st.Trabar(id, true)
 	if err != nil {
@@ -57,10 +57,10 @@ func AnotarVeredicto(ctx context.Context, st Store, g Git, id string, aprobado b
 		sha = h.Head(ctx, w.Worktree)
 	}
 	if sha == "" {
-		return WI{}, &Error{Codigo: "git", Mensaje: "no se pudo leer el commit del worktree"}
+		return WI{}, &Error{Codigo: "git", Mensaje: "could not read the worktree commit"}
 	}
 	if nom, mail, ok := leerAutor(ctx, g, w.Worktree); ok && mismoAutor(quien, nom, mail) {
-		return WI{}, &Error{Codigo: "veredicto_autor", Mensaje: "quien revisó es el autor del commit (" + nom + "). Tiene que firmar otro."}
+		return WI{}, &Error{Codigo: "veredicto_autor", Mensaje: "the reviewer is the author of the commit (" + nom + "). Someone else has to sign."}
 	}
 	w.Veredicto = &Veredicto{SHA: sha, Aprobado: aprobado, Quien: quien, Nota: nota, TS: ahora.Format(time.RFC3339)}
 	valor := "aprobado"
@@ -103,12 +103,12 @@ func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time, fijo *com
 		default:
 			c, ok := g.(conCommiteados)
 			if !ok || g == nil {
-				return codReglasGit, "la regla testsConCodigo necesita leer los commits de la rama y no hay git disponible"
+				return codReglasGit, "the testsConCodigo rule needs to read the branch commits and no git is available"
 			}
 			cambios, err = c.Commiteados(ctx, w)
 		}
 		if err != nil {
-			return codReglasGit, "la regla testsConCodigo no pudo listar lo que cambia el commit: " + mensajeDe(err)
+			return codReglasGit, "the testsConCodigo rule could not list what the commit changes: " + mensajeDe(err)
 		}
 		cod, tests, e2e := 0, 0, 0
 		for _, rel := range cambios {
@@ -122,7 +122,7 @@ func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time, fijo *com
 			}
 		}
 		if cod > 0 && tests == 0 && e2e == 0 {
-			return "sin_tests", "el commit cambia código y no trae ningún test ni e2e (los archivos sin commitear no cuentan)"
+			return "sin_tests", "the commit changes code and brings no test or e2e (uncommitted files do not count)"
 		}
 	}
 	if cod, det := chequearUrgente(ctx, w, g, fijo); cod != "" {
@@ -137,10 +137,10 @@ func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time, fijo *com
 	if w.Reglas.Veredicto || w.Reglas.Informe {
 		v := w.Veredicto
 		if v == nil {
-			return "sin_veredicto", "falta la revisión de alguien que no sea el autor: boxd veredicto --wi " + w.ID + " --aprueba --quien NOMBRE --nota \"qué miró\""
+			return "sin_veredicto", "a review by someone other than the author is missing: boxd verdict --wi " + w.ID + " --approve --by NAME --note \"what you looked at\""
 		}
 		if !v.Aprobado {
-			return "veredicto_rechazado", "la revisión de " + v.Quien + " rechazó este cambio: " + v.Nota
+			return "veredicto_rechazado", "the review by " + v.Quien + " rejected this change: " + v.Nota
 		}
 		sha, nom, mail, autorOK := "", "", "", false
 		if fijo != nil {
@@ -152,23 +152,23 @@ func chequearReglas(ctx context.Context, w WI, g Git, ahora time.Time, fijo *com
 			nom, mail, autorOK = leerAutor(ctx, g, w.Worktree)
 		}
 		if sha == "" {
-			return codReglasGit, "no se pudo leer el commit a publicar: sin él no se sabe si la revisión es de este commit"
+			return codReglasGit, "could not read the commit to publish: without it there is no knowing whether the review is for this commit"
 		}
 		if sha != v.SHA {
-			return "veredicto_viejo", "la revisión es de otro commit (" + corto(v.SHA) + "); el actual es " + corto(sha)
+			return "veredicto_viejo", "the review is for another commit (" + corto(v.SHA) + "); the current one is " + corto(sha)
 		}
 		if !autorOK {
-			return codReglasGit, "no se pudo leer el autor del commit " + corto(sha) + ": sin él no se sabe si quien revisó es otra persona"
+			return codReglasGit, "could not read the author of commit " + corto(sha) + ": without it there is no knowing whether the reviewer is someone else"
 		}
 		if mismoAutor(v.Quien, nom, mail) {
-			return "veredicto_autor", "quien revisó es el autor del commit (" + nom + "). Tiene que firmar otro."
+			return "veredicto_autor", "the reviewer is the author of the commit (" + nom + "). Someone else has to sign."
 		}
 		if w.Reglas.Informe && len([]rune(strings.TrimSpace(v.Nota))) < 20 {
-			return "veredicto_sin_nota", "la nota tiene que decir qué se miró, en una oración"
+			return "veredicto_sin_nota", "the note has to say what was looked at, in one sentence"
 		}
 	}
 	if w.Reglas.Informe && (w.Plan == nil || len(w.Plan.Journeys) == 0) {
-		return "informe_sin_plan", "la regla informe exige un plan validado, con un journey por criterio"
+		return "informe_sin_plan", "the informe rule requires a validated plan, with one journey per criterion"
 	}
 	return "", ""
 }

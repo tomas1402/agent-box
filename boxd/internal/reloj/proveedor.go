@@ -144,7 +144,7 @@ type github struct{}
 
 func (github) Falta(w WI) string {
 	if !strings.Contains(w.Tracker.Repo, "/") {
-		return "tracker.repo como dueño/repo"
+		return "tracker.repo as owner/repo"
 	}
 	return ""
 }

@@ -50,11 +50,11 @@ type MedidorPico interface {
 
 // tope es lo máximo que este nodo le da a un gate, y de dónde sale ese número.
 func (r *Robustez) tope() (int, string) {
-	mb, origen := r.TopeMB, "--presupuesto-mb"
+	mb, origen := r.TopeMB, "--budget-mb"
 	if r.Nodo != nil {
 		if total, _, _ := r.Nodo.memoria(); total > 0 {
 			if m := total - r.Nodo.margen(); m > 0 && (mb <= 0 || m < mb) {
-				mb, origen = m, "la memoria total del nodo menos --margen-mb"
+				mb, origen = m, "the total node memory minus --margin-mb"
 			}
 		}
 	}
@@ -93,7 +93,7 @@ func (v *vivo) guardar() { _ = v.st.Save(*v.w) }
 // rearrancar levanta la caja que docker dio por muerta y lo deja en los eventos.
 func (v *vivo) rearrancar(ctx context.Context, gate string, fin FinCaja) error {
 	if v.rob == nil || v.rob.Rearrancar == nil {
-		return &Error{Codigo: "caja_muerta", Mensaje: "boxd no tiene cómo arrancarla en esta corrida"}
+		return &Error{Codigo: "caja_muerta", Mensaje: "boxd has no way to start it in this run"}
 	}
 	if err := v.rob.Rearrancar(ctx, v.w.ID); err != nil {
 		v.w.evento(v.ahora(), "caja", "no_arranca", gate+": "+fin.String()+": "+err.Error())
@@ -187,7 +187,7 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 		reintentable := v.rob != nil && v.rob.Reintentar && intento == 0 && SeReintenta(causa) && r.admision == nil && r.noCorrio == ""
 		motivo, nueva := "", necesita
 		if reintentable && rearranque != nil {
-			motivo = "No se reintenta: la caja murió y no se pudo rearrancar (" + rearranque.Error() + ")"
+			motivo = "Not retrying: the box died and could not be restarted (" + rearranque.Error() + ")"
 		}
 		if reintentable && motivo == "" && causa == CausaMemoria {
 			// El doble del techo con el que murió. Si no puede subir, repetirlo con lo mismo
@@ -197,11 +197,11 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 				nueva = tope
 			}
 			if nueva <= necesita {
-				motivo = fmt.Sprintf("No se reintenta: ya corrió con %d MB, que es lo máximo que este nodo le da a un gate (%s); con el mismo techo moriría igual", necesita, origen)
+				motivo = fmt.Sprintf("Not retrying: it already ran with %d MB, which is the most this node gives a gate (%s); with the same limit it would die again", necesita, origen)
 			}
 		}
 		if reintentable && motivo == "" {
-			v.w.evento(v.ahora(), "reintento", causa, fmt.Sprintf("%s: exit %d, se reintenta una vez con %s", nombre, r.exit, gb(nueva)))
+			v.w.evento(v.ahora(), "reintento", causa, fmt.Sprintf("%s: exit %d, retrying once with %s", nombre, r.exit, gb(nueva)))
 			necesita = nueva
 			v.guardar()
 			continue
@@ -213,18 +213,18 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 		}
 		switch {
 		case r.admision != nil:
-			f.Diagnostico = "No hubo memoria para el gate: " + r.admision.Mensaje
+			f.Diagnostico = "There was no memory for the gate: " + r.admision.Mensaje
 		case r.noCorrio != "":
-			f.Diagnostico = "El gate " + nombre + " no corrió: " + r.noCorrio
+			f.Diagnostico = "Gate " + nombre + " did not run: " + r.noCorrio
 		case r.oom:
 			f.Diagnostico = diagnosticoOOM(nombre, techo, r, intento, libres, rearranque)
 			if causa == CausaTimeout {
-				f.Diagnostico += ". Además pasó su plazo: no se reintenta"
+				f.Diagnostico += ". It also exceeded its time limit: not retrying"
 			}
 		default:
 			f.Diagnostico = Diagnosticar(*f, libres)
 			if r.muerta {
-				f.Diagnostico = "La caja murió durante el gate (" + r.fin.String() + ")" + textoRearranque(rearranque) + ". " + f.Diagnostico
+				f.Diagnostico = "The box died during the gate (" + r.fin.String() + ")" + textoRearranque(rearranque) + ". " + f.Diagnostico
 			}
 		}
 		if motivo != "" {
@@ -238,28 +238,28 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 
 // etiquetaOOM es el mensaje corto de un gate que murió por memoria.
 func etiquetaOOM(gate string, techoMB int) string {
-	return fmt.Sprintf("oom (gate %s, techo %d MB)", gate, techoMB)
+	return fmt.Sprintf("oom (gate %s, limit %d MB)", gate, techoMB)
 }
 
 func textoRearranque(err error) string {
 	if err != nil {
-		return " y boxd no pudo rearrancarla"
+		return " and boxd could not restart it"
 	}
-	return "; boxd la rearrancó con su DNS, pero lo que el setup o el agente dejaron corriendo adentro no vuelve solo"
+	return "; boxd restarted it with its DNS, but what the setup or the agent left running inside does not come back by itself"
 }
 
 func diagnosticoOOM(gate string, techoMB int, r corridaGate, intento, libresMB int, rearranque error) string {
 	d := etiquetaOOM(gate, techoMB) + ": "
 	if r.muerta {
-		d += r.fin.String() + ". La caja murió entera" + textoRearranque(rearranque)
+		d += r.fin.String() + ". The whole box died" + textoRearranque(rearranque)
 	} else {
-		d += "el cgroup de la caja contó un oom_kill durante el gate"
+		d += "the box cgroup counted an oom_kill during the gate"
 	}
 	if intento > 0 {
-		d += ". Es la segunda vez: el reintento ya corrió con el doble"
+		d += ". It is the second time: the retry already ran with twice as much"
 	}
 	if libresMB > 0 {
-		d += ". El nodo tiene " + gb(libresMB) + " libres"
+		d += ". The node has " + gb(libresMB) + " free"
 	}
 	return d
 }
@@ -285,7 +285,7 @@ type corridaGate struct {
 }
 
 func noCorrio(motivo string) corridaGate {
-	return corridaGate{exit: 1, cola: "[boxd] el gate no corrió: " + motivo, noCorrio: motivo}
+	return corridaGate{exit: 1, cola: "[boxd] the gate did not run: " + motivo, noCorrio: motivo}
 }
 
 // uno corre el gate una vez: caja viva, admisión, techo de la caja, pico y cómo terminó.
@@ -303,7 +303,7 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 	if forense != nil {
 		if fin, ok := forense.Fin(ctx, id); ok && !fin.Corre() {
 			if err := v.rearrancar(ctx, nombre, fin); err != nil {
-				r := noCorrio("la caja no corre (" + fin.String() + ") y no se pudo arrancar: " + err.Error())
+				r := noCorrio("the box is not running (" + fin.String() + ") and could not be started: " + err.Error())
 				r.muerta, r.fin = true, fin
 				return r
 			}
@@ -340,7 +340,7 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 			// sin decir por qué. Bajando: correría con más de lo que reservó en el nodo, y un
 			// reintento por OOM calcularía el doble desde un número que no es el real. En los
 			// dos casos el techo de la caja no es el pedido: no corre.
-			r := noCorrio(fmt.Sprintf("no se pudo dejar el techo de memoria de la caja en %d MB (%v)", necesita, err))
+			r := noCorrio(fmt.Sprintf("could not set the box memory limit to %d MB (%v)", necesita, err))
 			r.sinTecho = true
 			return r
 		}
@@ -517,5 +517,5 @@ func cerrarCorrida(ctx context.Context, w *WI, inf *Informe, tipo string, inicio
 			return
 		}
 	}
-	w.ponerEtapa(EtapaInactiva, "terminó "+tipo, ahora)
+	w.ponerEtapa(EtapaInactiva, "finished "+tipo, ahora)
 }

@@ -1,115 +1,117 @@
-# El harness: gates, reglas y trackers
+# The harness: gates, rules and trackers
 
-El harness es el archivo JSON que le dice a `boxd` qué tiene que correr y qué tiene que exigir para
-dejar salir un cambio de un repo. Va **fuera** del repo que se está cambiando, para que el agente no
-lo pueda editar. `boxd` lo copia al admitir el work item; si lo cambiás después, volvé a correr
-`caja alta`.
+The harness is the JSON file that tells `boxd` what to run and what to require before letting a change
+out of a repo. It lives **outside** the repo being changed, so the agent cannot edit it. `boxd` copies it
+when it admits the work item; if you change it afterwards, run `box create` again.
 
-Ejemplos completos: [`harness.node.json`](../examples/harness.node.json) y
+Harness keys, error codes and values keep their original Spanish names.
+
+Full examples: [`harness.node.json`](../examples/harness.node.json) and
 [`harness.node-mongo.json`](../examples/harness.node-mongo.json).
 
-## Claves
+## Keys
 
-El harness es JSON sin comentarios. Cada gate necesita `name` y `cmd`. Con un `tracker` que no sea
-`ninguno`, `publicar` exige además `prTarget` y `tracker.repo` (`tracker_incompleto` si faltan). El
-resto es opcional.
+The harness is JSON without comments. Each gate needs `name` and `cmd`. With a `tracker` other than
+`ninguno` (none), `publish` also requires `prTarget` and `tracker.repo` (`tracker_incompleto` if missing).
+Everything else is optional.
 
-| Clave | Qué es |
+| Key | What it is |
 |---|---|
-| `setup[]` | Comandos que `boxd preparar` corre adentro de la caja (instalar dependencias, calentar caches) |
-| `gates[]` | `{name, cmd, hard, timeoutSec, memMb}`. Solo los `hard` deciden la salida. `timeoutSec` por defecto: 1800. Sin `memMb`, `boxd` pide el pico de la última corrida verde más un 30 % |
-| `urgente` | `{gates, repro, excluir}`: los gates cortos del [carril urgente](reloj.md#carril-urgente). Sin esta clave, `--urgente` se niega |
-| `e2e.artifact` | Reporte JSON (Playwright o jest) que el gate de e2e escribe en cada corrida. Es la evidencia |
-| `reglas.testsConCodigo` | La rama que toca código toca tests o e2e |
-| `reglas.veredicto` | Revisión de alguien que no es el autor, sobre el commit exacto |
-| `reglas.planE2E` | Plan de e2e por AC, rojo antes de verde y tabla en el ticket (ver abajo) |
-| `reglas.informe` | Nota de revisión, un archivo por AC en `.caja/evidencia/` y el tablero `.caja/informe.html` |
-| `feature`, `orden` | Opcionales. El mismo `feature` junta varios work items en un informe, ordenados por `orden` |
-| `stack.compose` | Archivo de compose del stack local, relativo al repo |
-| `stack.servicios[]` | Los únicos nombres de servicio que un journey puede poner en su `stack` |
-| `stack.destinos[]` | URLs a las que pegan los gates; todas tienen que ser locales |
-| `carga.reporte` | Dónde deja el gate de carga su reporte resumen |
-| `carga.defaults` | `{p95Ms, errorPct, tenants, registros}`: pisa los umbrales de `boxd` para este repo |
-| `prTarget` | Rama destino del PR |
-| `branchPrefix`, `prTitlePrefix` | Prefijo de la rama y del título del PR |
-| `tracker` | `{provider, repo, orgUrl, project}` (ver abajo) |
+| `setup[]` | Commands `boxd prepare` runs inside the box (install dependencies, warm caches) |
+| `gates[]` | `{name, cmd, hard, timeoutSec, memMb}`. Only the `hard` ones decide the outcome. Default `timeoutSec`: 1800. Without `memMb`, `boxd` asks for the peak of the last green run plus 30% |
+| `urgente` | `{gates, repro, excluir}`: the short gates of the [urgent lane](clock.md#urgent-lane). Without this key, `--urgent` is refused |
+| `e2e.artifact` | JSON report (Playwright or jest) the e2e gate writes on every run. It is the evidence |
+| `reglas.testsConCodigo` | A branch that touches code touches tests or e2e |
+| `reglas.veredicto` | Review by someone who is not the author, on the exact commit |
+| `reglas.planE2E` | E2e plan per AC (acceptance criterion), red before green and a table on the ticket (see below) |
+| `reglas.informe` | Review note, one file per AC in `.caja/evidencia/` and the board `.caja/informe.html` |
+| `feature`, `orden` | Optional. The same `feature` gathers several work items into one report, sorted by `orden` |
+| `stack.compose` | Compose file of the local stack, relative to the repo |
+| `stack.servicios[]` | The only service names a journey may put in its `stack` |
+| `stack.destinos[]` | URLs the gates hit; all must be local |
+| `carga.reporte` | Where the load gate leaves its summary report |
+| `carga.defaults` | `{p95Ms, errorPct, tenants, registros}`: override `boxd`'s load thresholds for this repo |
+| `prTarget` | Target branch of the PR |
+| `branchPrefix`, `prTitlePrefix` | Prefix of the branch and of the PR title |
+| `tracker` | `{provider, repo, orgUrl, project}` (see below) |
 
-`e2e.artifact` queda sin commitear en el worktree: agregalo a tu `.gitignore`. El mismo `feature` en
-varios work items arma un solo tablero, en el orden de `orden`.
+`e2e.artifact` stays uncommitted in the worktree: add it to your `.gitignore`. The same `feature` on
+several work items builds a single board, in `orden` order.
 
-## Reglas
+## Rules
 
-Además de los gates hay reglas de proceso, que se prenden en el harness
-(`"reglas"`) y que el agente no puede saltear, porque las chequea `boxd` antes de correr nada:
+Besides the gates there are process rules, turned on in the harness (`"reglas"`, rules), which the agent
+cannot skip because `boxd` checks them before running anything:
 
-| Regla | Qué exige | Si no se cumple |
+| Rule | What it requires | If not met |
 |---|---|---|
-| `testsConCodigo` | Una rama que cambia código cambia también tests o e2e. Si el commit está en `prTarget`, se mide desde el commit del alta | `sin_tests` |
-| `veredicto` | Alguien que no es el autor aprobó exactamente este commit. Si git dice el autor, `--quien` no puede ser ese nombre ni ese mail | `sin_veredicto`, `veredicto_viejo`, `veredicto_autor` |
-| `informe` | Además: nota de la revisión, un archivo por AC en `.caja/evidencia/` (captura si el stack tiene front, web, ui, browser, pantalla o cliente) y `.caja/informe.html` escrito por boxd | `veredicto_sin_nota`, `informe_sin_plan`, `informe_sin_evidencia` |
-| `planE2E` | Un plan de e2e con un journey por AC, validado por `boxd` y aprobado por un revisor; cada AC falló en algún `paso` antes de pasar | `plan_sin_validar`, `plan_sin_veredicto`, `plan_cambiado`, `sin_rojo_inicial`, `ac_sin_verde` |
-| (con un journey de carga) | Un reporte de carga de esta corrida que cumple los umbrales y el volumen del plan | `carga_sin_reporte`, `carga_vieja`, `carga_umbral` |
-| (siempre) | El e2e dejó su reporte en esta corrida, sin tests rojos ni salteados | `e2e_ausente`, `e2e_viejo`, `e2e_rojo` |
-| (siempre) | La caja no tiene credenciales | `credencial_en_la_caja` |
-| (siempre) | Tres fallos seguidos en el mismo gate frenan hasta que una persona destraba. Un informe incompleto no suma | `escalado` |
+| `testsConCodigo` | A branch that changes code also changes tests or e2e. If the commit is already in `prTarget`, it is measured from the commit at box creation | `sin_tests` |
+| `veredicto` | Someone who is not the author approved exactly this commit. If git names the author, `--by` cannot be that name or email | `sin_veredicto`, `veredicto_viejo`, `veredicto_autor` |
+| `informe` | Also: a review note, one file per AC in `.caja/evidencia/` (a screenshot if the stack has front, web, ui, browser, pantalla or cliente) and `.caja/informe.html` written by boxd | `veredicto_sin_nota`, `informe_sin_plan`, `informe_sin_evidencia` |
+| `planE2E` | An e2e plan with one journey per AC, validated by `boxd` and approved by a reviewer; each AC failed in some `step` before passing | `plan_sin_validar`, `plan_sin_veredicto`, `plan_cambiado`, `sin_rojo_inicial`, `ac_sin_verde` |
+| (with a load journey) | A load report from this run that meets the plan's thresholds and volume | `carga_sin_reporte`, `carga_vieja`, `carga_umbral` |
+| (always) | The e2e left its report in this run, with no red or skipped tests | `e2e_ausente`, `e2e_viejo`, `e2e_rojo` |
+| (always) | The box has no credentials | `credencial_en_la_caja` |
+| (always) | Three failures in a row on the same gate block until a person unblocks. An incomplete report does not count | `escalado` |
 
-La revisión la anota quien revisa, desde afuera de la caja, y vale para un commit:
+The review is recorded by whoever reviews, from outside the box, and holds for one commit:
 
 ```bash
-boxd veredicto --wi 123 --aprueba --quien "ana"
-boxd veredicto --wi 123 --rechaza --quien "ana" --nota "falta el caso de lista vacía"
+boxd verdict --wi 123 --approve --by "ana"
+boxd verdict --wi 123 --reject --by "ana" --note "the empty list case is missing"
 ```
 
-En el [carril urgente](reloj.md#carril-urgente) solo rigen `testsConCodigo` y `veredicto`, y el
-veredicto se pide antes de sacar el PR de borrador, no antes de abrirlo.
+In the [urgent lane](clock.md#urgent-lane) only `testsConCodigo` and `veredicto` apply, and the verdict is
+required before taking the PR out of draft, not before opening it.
 
-## Plan de e2e por criterio de aceptación
+## E2e plan per acceptance criterion
 
-Con `"reglas": {"planE2E": true}` el recorrido de un work item suma una fase, **refinar**, entre
-`preparar` y el código:
+With `"reglas": {"planE2E": true}` a work item's path gets one more phase, **refine**, between
+`prepare` and the code:
 
-1. **Los criterios los pasa el host, no la caja.** Un archivo fuera del repo con
-   `{"acs": ["AC1: ...", "AC2: ..."], "carga": {"p95Ms": 500}}` y
-   `boxd refinar --wi 123 --acs criterios.json`. `carga` es opcional y pisa los umbrales para esa US.
-2. **La caja escribe el plan** en `.caja/e2e-plan.json`: un journey por AC, titulado `AC<n>: ...`,
-   con `clase` (`funcional`, `compuesta` o `carga`), `stack`, `datos` (fixtures, volumen, tenants)
-   y, para carga, `umbrales`.
-3. **`boxd plan validar --wi 123`** chequea la forma: cada AC tiene un journey y uno solo, ninguno
-   de otro criterio, todos con stack y datos, los compuestos con dos servicios o más y el stack
-   local. Después **otro agente** lo revisa contra los AC y lo anota con
-   `boxd plan veredicto --wi 123 --aprueba --quien agente-revisor`. La aprobación vale para ese
-   archivo: si cambia, hay que revisarlo de nuevo.
-4. **E2E en rojo, después código.** Cada `boxd paso` lee el reporte e2e (jest o Playwright) y anota
-   por AC si falló o pasó; el AC sale del título del test (`AC2: ...`).
-5. **Publicar** exige rojo inicial y verde final por AC, adjunta el reporte al work item y comenta la
-   tabla.
+1. **The host passes the criteria, not the box.** A file outside the repo with
+   `{"acs": ["AC1: ...", "AC2: ..."], "carga": {"p95Ms": 500}}` and
+   `boxd refine --wi 123 --acceptance criteria.json`. `carga` (load) is optional and overrides the thresholds
+   for that story.
+2. **The box writes the plan** in `.caja/e2e-plan.json`: one journey per AC, titled `AC<n>: ...`,
+   with `clase` (class: `funcional`, `compuesta` or `carga`, meaning functional, composite or load),
+   `stack`, `datos` (data: fixtures, volume, tenants) and, for load, `umbrales` (thresholds).
+3. **`boxd plan validate --wi 123`** checks the shape: each AC has one and only one journey, none for
+   another criterion, all with a stack and data, composite ones with two services or more, and a local
+   stack. Then **another agent** reviews it against the ACs and records it with
+   `boxd plan verdict --wi 123 --approve --by reviewer-agent`. The approval holds for that file: if it
+   changes, it has to be reviewed again.
+4. **E2E red, then code.** Each `boxd step` reads the e2e report (jest or Playwright) and records per AC
+   whether it failed or passed; the AC comes from the test title (`AC2: ...`).
+5. **Publish** requires an initial red and a final green per AC, attaches the report to the work item and
+   comments the table.
 
-Los umbrales de carga, de menor a mayor prioridad: los de `boxd` (p95 menor a 1000 ms, 0% de
-errores, 3 tenants por 100.000 registros), `carga.defaults` del harness y `carga` del archivo de
-`refinar`. `boxd` no levanta el stack ni corre k6: lo hace el gate del harness; `boxd` valida el
-reporte resumen (`{"p95Ms", "errorPct", "throughput", "tenants", "registros"}`, o el
-`--summary-export` de k6 con `tenants` y `registros` en la raíz). El diseño completo está en
-[`reloj.md`](reloj.md#evidencia-e2e-por-criterio-de-aceptacion).
+Load thresholds, from lowest to highest priority: `boxd`'s (p95 under 1000 ms, 0% errors, 3 tenants per
+100,000 records), the harness `carga.defaults`, and `carga` in the `refine` file. `boxd` does not bring up
+the stack or run k6: the harness gate does; `boxd` validates the summary report
+(`{"p95Ms", "errorPct", "throughput", "tenants", "registros"}`, or k6's `--summary-export` with `tenants`
+and `registros` at the root). The full design is in
+[`clock.md`](clock.md#e2e-evidence-per-acceptance-criterion).
 
 ## Trackers
 
-`tracker.provider` en el harness elige la integración. `boxd` no guarda credenciales: usa la CLI
-del proveedor, que es la que tiene tu sesión.
+`tracker.provider` in the harness picks the integration. `boxd` stores no credentials: it uses the
+provider's CLI, which holds your session.
 
-| `provider` | CLI | Work item | Notas |
+| `provider` | CLI | Work item | Notes |
 |---|---|---|---|
-| `github` | `gh` | Un issue de `tracker.repo` (`dueño/repo`) | El PR referencia el issue |
-| `azure` | `az` | Un work item de Azure Boards | `orgUrl` y `project` opcionales; el PR queda linkeado; con `orgUrl`, el reporte e2e se adjunta al WI |
-| `ninguno` | — | — | Los gates deciden; no se comenta ni se abre nada |
+| `github` | `gh` | An issue in `tracker.repo` (`owner/repo`) | The PR references the issue |
+| `azure` | `az` | An Azure Boards work item | `orgUrl` and `project` optional; the PR gets linked; with `orgUrl`, the e2e report is attached to the WI |
+| `ninguno` (none) | — | — | The gates decide; nothing is commented or opened |
 
-Sumar otro (GitLab, Jira) es implementar la interfaz `Proveedor` de
-[`boxd/internal/reloj/proveedor.go`](../boxd/internal/reloj/proveedor.go): tres funciones que arman comandos.
+Adding another one (GitLab, Jira) means implementing the `Proveedor` interface in
+[`boxd/internal/reloj/proveedor.go`](../boxd/internal/reloj/proveedor.go): three functions that build commands.
 
-## Gates que no castigan la deuda vieja
+## Gates that do not punish old debt
 
-En un repo real, el lint y los tests ya vienen con cosas rotas. Dos herramientas que se montan en
-la caja (`--herramientas caja/herramientas`) resuelven eso sin aflojar el control:
+In a real repo, lint and tests already come with broken things. Two tools mounted into the box
+(`--tools caja/herramientas`) solve that without loosening control:
 
-- [`lint-diff.js`](../caja/herramientas/lint-diff.js): falla solo por errores en líneas que la rama agregó o cambió.
-- [`jest-nuevos.js`](../caja/herramientas/jest-nuevos.js): si un test falla, lo corre también sobre la
-  rama base. Lo que ya fallaba ahí se informa; lo que rompió la rama, frena.
+- [`lint-diff.js`](../caja/herramientas/lint-diff.js): fails only on errors in lines the branch added or changed.
+- [`jest-nuevos.js`](../caja/herramientas/jest-nuevos.js): if a test fails, it also runs it on the base
+  branch. What already failed there is reported; what the branch broke blocks.

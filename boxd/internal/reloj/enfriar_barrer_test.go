@@ -67,7 +67,7 @@ func TestDebeEnfriar(t *testing.T) {
 	if si, m := DebeEnfriar(quieta, ahora, 30*time.Minute, init, nil, false, false); !si {
 		t.Fatal(m)
 	}
-	if si, m := DebeEnfriar(quieta, ahora, 30*time.Minute, init, []string{"claude /wt"}, false, true); !si || !strings.Contains(m, "agente quieto") {
+	if si, m := DebeEnfriar(quieta, ahora, 30*time.Minute, init, []string{"claude /wt"}, false, true); !si || !strings.Contains(m, "agent idle") {
 		t.Fatal("un agente sin CPU y sin escrituras se enfría:", m)
 	}
 	reciente := WI{ID: "1", Actividad: &Actividad{Etapa: EtapaCodigo, UltimoCambio: hace(10), Desde: hace(10)}}
@@ -108,7 +108,7 @@ func TestBarrerEnfriaYCalentarLaVuelve(t *testing.T) {
 	e := Enfriador{Docker: dk, Umbral: 30 * time.Minute, ContenedorAgentes: "orca-agent-box", Ahora: ahoraFijo}
 	// Ensayo: no para nada.
 	rs, err := e.Barrer(context.Background(), st, false, "")
-	if err != nil || len(rs) != 1 || rs[0].Enfriada || !strings.HasPrefix(rs[0].Motivo, "se enfriaría") || len(dk.paradas) != 0 {
+	if err != nil || len(rs) != 1 || rs[0].Enfriada || !strings.HasPrefix(rs[0].Motivo, "would cool down") || len(dk.paradas) != 0 {
 		t.Fatalf("%v %+v %v", err, rs, dk.paradas)
 	}
 	// Con un agente trabajando sobre el worktree no se enfría.
