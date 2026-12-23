@@ -1,6 +1,7 @@
 # Agentes continuos: diseño
 
-> **Estado: borrador.** La primera parte (abajo) solo simula: ninguna acción sale a otro sistema.
+> **Estado: parte 1 implementada (simulación).** Ninguna acción sale a otro sistema: termina en
+> `simulada`. El uso está en [Cómo se usa](#cómo-se-usa).
 
 Una caja de work item nace con un ticket y muere con su PR. Un **agente continuo** no tiene PR: vive
 semanas, reacciona a eventos y decide acciones sobre otros sistemas. Este documento dice cómo hacerlo
@@ -101,6 +102,122 @@ que mandar el último hash a otro lado (parte 3).
 
 Con tope diario de avisos. Lo que falta también avisa: si un agente debía despertar y no despertó, el
 nodo lo informa como `atrasado`.
+
+## Cómo se usa
+
+`make demo-agente` lo muestra entero con Docker real. Hay un mandato de ejemplo en
+[`examples/mandato.agente.json`](../examples/mandato.agente.json) (hay que ponerle un `venceEn`
+vigente).
+
+```
+boxd --aplicar agente alta --id triage --mandato mandato.json
+boxd agente evento --id triage --clave ticket-123 --archivo evento.json
+boxd --docker --aplicar agente turno --id triage     # uno ahora
+boxd --docker --aplicar agente tic                   # todos los que tocan
+boxd agente lista
+boxd agente estado --id triage                       # trae --accion y --hash de lo que espera OK
+boxd agente aprobar  --id triage --accion CLAVE --hash H --quien NOMBRE
+boxd agente rechazar --id triage --accion CLAVE --hash H --quien NOMBRE
+boxd agente frenar   --id triage --motivo "por qué"
+boxd agente reanudar --id triage --quien NOMBRE
+boxd agente auditoria --id triage                    # verifica la cadena
+boxd --aplicar agente baja --id triage
+```
+
+`alta`, `turno`, `tic` y `baja` sin `--aplicar` no hacen nada. `evento`, `frenar`, `reanudar`,
+`aprobar` y `rechazar` actúan directo.
+
+Opciones generales (también en `boxd.conf`): `agentes-paralelos` (turnos a la vez en el nodo, 1),
+`aviso-cmd` (ejecutable que recibe el aviso en JSON por stdin) y `runtime`. **Sin `aviso-cmd` no
+sale ningún aviso.**
+
+El timer `agent-box-agentes.timer` corre `agente tic` cada minuto. `install.sh` copia las unidades
+pero no lo prende: `systemctl enable --now agent-box-agentes.timer`. Con el timer, `estado-dir` y lo
+demás salen de `/etc/agent-box/boxd.conf`.
+
+### El mandato
+
+Todo campo es obligatorio salvo aclaración, un campo desconocido es un error y los topes van desde 1:
+
+| Campo | Máximo |
+|---|---|
+| `venceEn` (RFC3339) | 90 días |
+| `cadenciaMin` | 10080 |
+| `turno.timeoutSec` | 1800 |
+| `turno.memMb` (mínimo 16) | 8192 |
+| `turno.cpus` (admite decimales, mínimo 0.01) | 16 |
+| `turno.pids` / `turno.tmpMb` | 1024 / 1024 |
+| `topes.turnosPorDia` | 1440 |
+| `topes.accionesPorTurno` / `accionesPorDia` | 50 / 1000 |
+| `topes.fallosSeguidos` | 20 |
+| `topes.eventosEnCola` | 1000 |
+| `topes.avisosPorDia` | 100 |
+| `acciones` (cada una con `porDia`) | 20 tipos, 20 campos, `porDia` 1000 |
+
+`turno.cmd` son los argumentos del contenedor: si la imagen declara `ENTRYPOINT`, se agregan a él.
+La imagen conviene tenerla bajada: si no, la descarga cuenta dentro del plazo del primer turno.
+
+### Lo que ve el turno
+
+Por stdin:
+
+```json
+{"agente": "triage", "turno": 4, "proposito": "...",
+ "evento": {"clave": "ticket-123", "datos": {}},
+ "acciones": [{"tipo": "comentar", "campos": ["ticket", "texto"]}],
+ "ultimas": [{"tipo": "comentar", "campos": {}, "estado": "simulada"}]}
+```
+
+`evento` es `null` si despertó por la cadencia. `datos` es el JSON del archivo del evento, o su texto
+como cadena. Por stdout contesta `{"resumen": "...", "acciones": [{"tipo": "...", "campos": {}}]}`,
+las dos claves obligatorias y hasta 256 KB.
+
+El contenedor corre como `65534`, sin red, sin montajes, sin variables de entorno, con la raíz de
+solo lectura y `/tmp` en memoria.
+
+### Estados y códigos
+
+`turno` contesta por qué no corrió: `baja`, `vencido`, `frenado`, `mandato_alterado`, `ocupado`
+(ya corre un turno de ese agente), `tope_turnos`, `nodo_ocupado`, `sin_lugar` (memoria, CPU o
+gates en cola), `no_entra` o `auditoria`. Si corrió mal: `plazo`, `salida_excedida`,
+`salida_error` o `salida_invalida`. Cada acción rechazada lleva `tipo_no_declarado`,
+`campo_no_declarado`, `campo_faltante`, `campo_grande` (más de 4 KB), `repetida`, `tope_turno`,
+`tope_dia`, `tope_tipo` o `persona`.
+
+Un evento sale de la cola cuando su turno termina bien. Al tercer intento fallido pasa a
+`apartados/`. La clave de un evento se recuerda entre las últimas 5000. Frenado, el agente sigue
+encolando eventos; vencido o dado de baja, no. Un id usado no se vuelve a usar, ni tras la baja.
+
+Una acción repetida no consume tope. Las rechazadas por tope o por el mandato se pueden volver a
+proponer; la que rechazó una persona, no. De cada turno se miran hasta 100 propuestas.
+
+### Si la auditoría se rompe
+
+Si la última línea está cortada o cambiada, o faltan líneas al final, el agente queda frenado
+(`auditoria_rota`) y ningún verbo escribe nada más. No se repara solo ni lo levanta `reanudar`:
+una persona restaura `<estado-dir>/agentes/<id>/auditoria.jsonl` (o borra la línea a medio escribir
+que dejó una caída) y después `reanudar`. El freno es lo único que `boxd` escribe sin auditar.
+`boxd agente auditoria` además recorre la cadena entera y encuentra ediciones en el medio.
+
+### Avisos
+
+`aviso-cmd` recibe `{"agente", "duenio", "nivel", "causa", "texto", "ts"}`; `nivel` es `decision`,
+`problema` o `resumen`. Cada causa sale una vez, hasta `avisosPorDia` por día UTC; el último lugar
+se usa para decir que se llegó al tope. Si el comando falla o tarda más de 10 s queda en la auditoría
+y se reintenta en el próximo tic, dentro del mismo tope. "Por vencer" son 72 horas antes. El resumen
+es del último día con actividad.
+
+### Límites de esta versión
+
+- La auditoría y el estado los protege el permiso del directorio (`0700`/`0600`), no una firma: ver
+  [Auditoría](#auditoría).
+- `frenar` no mata un turno que ya está corriendo: descarta lo que conteste. `baja --docker` sí lo
+  corta.
+- Si `boxd` muere durante un turno, el contenedor puede seguir hasta la pasada siguiente, que lo
+  borra y cuenta el turno como fallido.
+- Los agentes entran por la memoria real y no pasan delante de un gate en cola, pero un turno que ya
+  corre ocupa uno de los lugares de `gates-paralelos` hasta que termina.
+- `tic` espera a sus turnos: con turnos largos, los demás agentes esperan al tic siguiente.
 
 ## Qué no entra en la primera versión
 
