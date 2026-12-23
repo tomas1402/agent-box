@@ -150,6 +150,7 @@ else hacer "habilitar timers agent-box-* (GC en modo $( grep -q '^GC_APLICAR=--a
 if systemctl is-enabled agent-box-actualizar.timer >/dev/null 2>&1; then info "ok actualizacion automatica prendida"
 elif [ "$AUTO" = 1 ]; then hacer "prender la actualizacion automatica" systemctl enable --now agent-box-actualizar.timer
 else info "actualizacion automatica apagada (pasar --auto-actualizar)"; fi
+[ -f /etc/agent-box/firmantes ] || aviso "falta /etc/agent-box/firmantes: sin la llave de quien publica no se instala ninguna version nueva (docs/despliegue.md)"
 
 paso "7. Caja"
 if [ "$RECREAR" = 1 ]; then

@@ -112,7 +112,7 @@ con `sudo systemctl enable --now agent-box-actualizar.timer`.
 **No corta nada.** `boxd` no es un servicio: cada gate es un proceso que ya tiene abierto su
 binario, y el reemplazo es un rename. No para ni recrea cajas.
 
-Antes de instalar compara el sha256 del paquete y corre la version nueva contra una copia del estado
+Antes de instalar verifica la firma, compara el sha256 del paquete y corre la version nueva contra una copia del estado
 del nodo: tiene que ver las mismas cajas que la instalada. Despues la vuelve a probar en su lugar.
 Si algo falla, repone la anterior, lo anota en `/var/log/agent-box.jsonl` y no reintenta esa version.
 
@@ -126,12 +126,43 @@ sudo systemctl disable --now agent-box-actualizar.timer
 allowlist, el firewall, la imagen, las unidades systemd y las cajas de modelo viejo (`boxd migrar`).
 Si una version necesita algo de eso, sus notas lo dicen y va con `install.sh`.
 
-**En quien confia**: en el repo de `actualizar.conf`. Quien pueda publicar una version ahi instala
-como root en el nodo; el sha256 detecta una descarga rota, no una cuenta tomada. Usa tu propio fork
-si no mantenes el original, y segundo factor en esa cuenta.
+**En quien confia**: en las llaves de `/etc/agent-box/firmantes`, no en la cuenta de GitHub. Se firma
+el `manifest.json`, que trae la version y el sha256 de cada paquete. Una version sin firma, o firmada
+con otra llave, no se instala, y sin ese archivo no se instala ninguna. Quien tome la cuenta puede
+frenar las versiones nuevas; para meter algo suyo necesita que lo apruebes al firmar. Si mantenes tu propio fork, usa tu llave.
 
-**Publicar una version**: un tag `vX.Y.Z` sobre `main`. El workflow `release` corre los tests, arma
-los paquetes (`ops/armar-release.sh`) y publica. Un merge a `main` sin tag no llega a los nodos.
+La llave se crea una vez, **con clave** y en la maquina de quien publica (nunca en GitHub ni en un
+nodo):
+
+```
+ssh-keygen -t ed25519 -C agent-box-release -f ~/.ssh/agent-box-release
+```
+
+y su parte publica se pone en cada nodo:
+
+```
+echo "agent-box-release namespaces=\"agent-box-release\" $(cat ~/.ssh/agent-box-release.pub)" |
+  ssh nodo-a 'sudo tee /etc/agent-box/firmantes'
+```
+
+Para cambiarla, se agrega la nueva en otra linea, se publica con ella y se borra la vieja. El
+actualizador de `v0.2.0` y anteriores no mira la firma: la exige desde la version siguiente.
+
+**Antes de publicar la primera version firmada, pone `firmantes` en todos los nodos.** La instalan
+igual, pero el que no lo tenga queda en esa version, con un error cada 15 minutos en
+`/var/log/agent-box.jsonl`, hasta que lo pongas. Despues confirma que quedo el actualizador nuevo:
+`grep -c verificar_firma /usr/local/bin/agent-box-actualizar`. Da 0 si la instalacion fallo y
+`v0.2.0` repuso el suyo.
+
+**Publicar una version**:
+
+1. Un tag `vX.Y.Z` sobre `main`. El workflow `release` corre los tests; no publica nada.
+2. `ops/publicar.sh vX.Y.Z`, en la maquina que tiene la llave. Muestra los commits y archivos que
+   entran desde la ultima version firmada, pide confirmacion, compila desde el tag, firma y publica.
+   La primera vez no hay una firmada: lleva el commit desde el que revisar, `ops/publicar.sh vX.Y.Z <commit>`.
+
+Un merge a `main`, o un tag sin el paso 2, no llega a los nodos. Antes de confirmar, mira los commits
+de la lista: la firma dice que los aprobaste.
 
 ## Que deja instalado y donde
 
@@ -140,6 +171,7 @@ los paquetes (`ops/armar-release.sh`) y publica. Un merge a `main` sin tag no ll
 | Limites del nodo (no se pisa si existe) | `/etc/agent-box/box.env` |
 | CLI y shell de agentes | `/usr/local/bin/boxctl` y sus módulos (`disco.py`, `shipeo.py`), `orca-agent-shell`, `orca-secret-set` |
 | Actualizador y de donde toma las versiones | `/usr/local/bin/agent-box-actualizar`, `/etc/agent-box/actualizar.conf`; versiones anteriores en `/var/lib/agent-box/actualizar` |
+| Llaves que pueden firmar una version (se pone a mano) | `/etc/agent-box/firmantes` |
 | Firewall de egress y su allowlist | `/usr/local/sbin/agent-box-egress`, `/etc/agent-box/egress-allowlist.txt` |
 | Unidades systemd | `/etc/systemd/system/agent-box-*.service` y `.timer` |
 | Bitacora de operaciones (JSON, una por linea) | `/var/log/agent-box.jsonl` |

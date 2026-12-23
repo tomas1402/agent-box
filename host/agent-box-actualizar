@@ -9,6 +9,9 @@ No corta nada: boxd no es un servicio, cada gate es un proceso que ya tiene su b
 y el reemplazo es un rename. No reinicia cajas ni toca box.env, boxd.conf, los harness, las
 herramientas, orca-agent-shell, el firewall, la imagen ni las unidades systemd.
 
+Solo acepta versiones firmadas por una llave de /etc/agent-box/firmantes. Sin ese archivo no
+instala nada.
+
 Antes de instalar prueba la version nueva contra una copia del estado del nodo; despues vuelve a
 probar instalada. Si algo falla repone lo anterior y no reintenta esa version.
 Ver docs/despliegue.md, "Actualizacion automatica".
@@ -37,6 +40,8 @@ from pathlib import Path
 BIN = Path("/usr/local/bin")
 CONF = Path("/etc/agent-box/actualizar.conf")
 BOXD_CONF = Path("/etc/agent-box/boxd.conf")
+FIRMANTES = Path("/etc/agent-box/firmantes")   # formato allowed_signers de ssh-keygen
+FIRMA = "agent-box-release"      # identidad y namespace: una firma hecha para otra cosa no sirve
 DATOS = Path("/var/lib/agent-box/actualizar")
 LOG = Path("/var/log/agent-box.jsonl")
 GUARDAR = 3                      # versiones anteriores que quedan para volver
@@ -114,16 +119,41 @@ def dir_estado() -> Path:
     return Path(leer_conf(BOXD_CONF).get("estado-dir") or "/var/lib/agent-box/wi")
 
 
+def verificar_firma(manifest: bytes, firma: bytes) -> None:
+    """El manifest trae la version y el sha256 de cada paquete: firmado el, queda firmado todo."""
+    with tempfile.TemporaryDirectory(prefix="agent-box-firma-") as d:
+        sig = Path(d) / "manifest.json.sig"
+        sig.write_bytes(firma)
+        try:
+            r = subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(FIRMANTES), "-I", FIRMA,
+                                "-n", FIRMA, "-s", str(sig)], input=manifest, capture_output=True, timeout=30)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Falla(f"no se pudo verificar la firma: {e}") from e
+    if r.returncode != 0:
+        detalle = (r.stderr or r.stdout).decode(errors="replace").strip()[-200:]
+        raise Falla(f"la version publicada no esta firmada por una llave de {FIRMANTES}: no se instala ({detalle})")
+
+
 def ultima(repo: str) -> dict:
     """El manifest de la ultima version publicada; vacio si el repo todavia no publico ninguna."""
     if not re.match(r"^[\w.-]+/[\w.-]+$", repo or ""):
         raise Falla(f"{CONF}: falta repo=<duenio>/<repo>")
     try:
-        m = json.loads(bajar(f"https://github.com/{repo}/releases/latest/download/manifest.json"))
+        crudo = bajar(f"https://github.com/{repo}/releases/latest/download/manifest.json")
     except urllib.error.HTTPError as e:
         if e.code == 404:
             return {}
         raise
+    if not FIRMANTES.is_file():
+        raise Falla(f"falta {FIRMANTES}: sin la llave de quien publica no se instala ninguna version")
+    try:
+        firma = bajar(f"https://github.com/{repo}/releases/latest/download/manifest.json.sig")
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise Falla("la version publicada no trae firma: no se instala") from e
+        raise
+    verificar_firma(crudo, firma)      # antes de leer nada de lo que dice
+    m = json.loads(crudo)
     if not VERSION.match(str(m.get("version", ""))):
         raise Falla(f"version publicada invalida: {m.get('version')!r}")
     return m
@@ -195,8 +225,11 @@ def respaldar(nombres, version: str) -> Path:
 
 def reponer(respaldo: Path, nombres) -> None:
     tenia = {p.name for p in respaldo.iterdir()}
-    poner(respaldo, tenia)
-    for n in set(nombres) - tenia - {"agent-box-actualizar"}:
+    yo = "agent-box-actualizar"
+    # Uno anterior a las firmas instalaria cualquier version: queda el de ahora.
+    vuelven = {n for n in tenia if n != yo or "def verificar_firma" in (respaldo / n).read_text()}
+    poner(respaldo, vuelven)
+    for n in set(nombres) - tenia - {yo}:
         (BIN / n).unlink(missing_ok=True)
 
 
