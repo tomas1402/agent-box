@@ -211,7 +211,7 @@ func TestQuemarConElHeadQueConfirmoElTracker(t *testing.T) {
 	w.HeadMergeado = gitT(t, wt, "rev-parse", "HEAD")
 	st.Save(w)
 	p, err := Quemador{Remoto: lsDe(raiz), Raiz: raiz, Docker: &cajaFalsa{estados: map[string]string{}}}.Quemar(context.Background(), st, "1234", false, false)
-	if err != nil || !strings.Contains(p.Verificado, "PR mergeado") {
+	if err != nil || !strings.Contains(p.Verificado, "merged PR") {
 		t.Fatal(err, p)
 	}
 }

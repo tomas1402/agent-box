@@ -94,10 +94,10 @@ func ramaValida(r string) bool {
 func RamaDestino(w WI) (string, error) {
 	rama := strings.TrimPrefix(o(w.Rama, w.BranchPrefix+w.ID), "refs/heads/")
 	if !ramaValida(rama) {
-		return "", &Error{Codigo: "rama_invalida", Mensaje: "la rama de salida " + strconvQuote(rama) + " no es un nombre de rama válido"}
+		return "", &Error{Codigo: "rama_invalida", Mensaje: "output branch " + strconvQuote(rama) + " is not a valid branch name"}
 	}
 	if ramasProtegidas[rama] || ramasProtegidas[strings.ToLower(rama)] || rama == w.PRTarget {
-		return "", &Error{Codigo: "rama_protegida", Mensaje: "boxd no publica a " + rama + ": es una rama protegida o el destino del PR. La rama de salida es branchPrefix+ID (" + w.BranchPrefix + w.ID + ") o la registrada en el alta"}
+		return "", &Error{Codigo: "rama_protegida", Mensaje: "boxd does not publish to " + rama + ": it is a protected branch or the PR target. The output branch is branchPrefix+ID (" + w.BranchPrefix + w.ID + ") or the one registered when the box was created"}
 	}
 	return rama, nil
 }

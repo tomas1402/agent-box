@@ -1,5 +1,5 @@
 [Unit]
-Description=GC de disco diario a las 04:30
+Description=Daily disk GC at 04:30
 
 [Timer]
 OnCalendar=*-*-* 04:30

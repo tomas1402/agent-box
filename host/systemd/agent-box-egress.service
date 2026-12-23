@@ -1,5 +1,5 @@
 [Unit]
-Description=Reaplica la allowlist de egress de la caja al arrancar (las reglas de iptables no persisten)
+Description=Reapply the box egress allowlist at boot (iptables rules do not persist)
 After=docker.service network-online.target
 Wants=network-online.target
 ConditionPathExists=/etc/agent-box/egress-habilitado
@@ -7,9 +7,9 @@ ConditionPathExists=/etc/agent-box/egress-habilitado
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/usr/local/sbin/agent-box-egress aplicar --deadman 600
+ExecStart=/usr/local/sbin/agent-box-egress apply --deadman 600
 # Al boot se confirma directo (falla cerrado): las reglas ya se verificaron una vez a mano al habilitarlas.
-ExecStartPost=/usr/local/sbin/agent-box-egress confirmar
+ExecStartPost=/usr/local/sbin/agent-box-egress confirm
 
 [Install]
 WantedBy=multi-user.target

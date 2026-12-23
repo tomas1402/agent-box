@@ -223,7 +223,7 @@ func Latido(ctx context.Context, st Store, g Git, id string, ahora time.Time) (W
 	w.Actividad.Archivos = a.Archivos
 	w.Actividad.UltimoCambio = a.UltimoCambio
 	if w.Fase == Admitido && a.Etapa != EtapaSinCambios {
-		w.ponerFase(Trabajando, ahora, "primer archivo tocado")
+		w.ponerFase(Trabajando, ahora, "first file touched")
 		cambio = true
 	}
 	if !cambio {

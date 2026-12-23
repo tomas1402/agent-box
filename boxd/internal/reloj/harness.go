@@ -57,7 +57,7 @@ func AplicarHarness(st Store, id, configPath string, aplicar bool, ahora time.Ti
 			return res, err
 		}
 		if ocupado {
-			return res, &Error{Codigo: "en_curso", Mensaje: "hay un gate corriendo sobre este WI: probá cuando termine"}
+			return res, &Error{Codigo: "en_curso", Mensaje: "a gate is running on this WI: try again when it finishes"}
 		}
 		defer soltar()
 	}
@@ -66,14 +66,14 @@ func AplicarHarness(st Store, id, configPath string, aplicar bool, ahora time.Ti
 		return res, err
 	}
 	if Terminado(w.Fase) || w.Quemada {
-		return res, &Error{Codigo: "ya_listo", Mensaje: "el WI ya publicó o se cerró: no hay caja a la que aplicarle el harness"}
+		return res, &Error{Codigo: "ya_listo", Mensaje: "the WI already published or was closed: there is no box to apply the harness to"}
 	}
 	if w.Worktree != "" && dentroDe(w.Worktree, configPath) {
-		return res, &Error{Codigo: "harness_en_worktree", Mensaje: "el harness tiene que estar fuera del worktree de la caja (ahí escribe el agente)"}
+		return res, &Error{Codigo: "harness_en_worktree", Mensaje: "the harness has to be outside the box worktree (the agent writes there)"}
 	}
 	crudo, err := leerArchivo(configPath)
 	if err != nil {
-		return res, &Error{Codigo: "config", Mensaje: "no se pudo leer " + configPath}
+		return res, &Error{Codigo: "config", Mensaje: "could not read " + configPath}
 	}
 	suma := sha256.Sum256(crudo)
 	res.Hash = hex.EncodeToString(suma[:])[:12]
@@ -91,7 +91,7 @@ func AplicarHarness(st Store, id, configPath string, aplicar bool, ahora time.Ti
 		g := &w.Gates[i]
 		n, ok := nuevos[g.Nombre]
 		if !ok {
-			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": no está en el harness nuevo; la caja lo conserva")
+			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": not in the new harness; the box keeps it")
 			continue
 		}
 		delete(nuevos, g.Nombre)
@@ -102,8 +102,8 @@ func AplicarHarness(st Store, id, configPath string, aplicar bool, ahora time.Ti
 			// El rojo de la base era de otro comando: con el nuevo ya no excusa nada.
 			if _, hay := w.Baseline[g.Nombre]; hay {
 				delete(w.Baseline, g.Nombre)
-				detalle = append(detalle, g.Nombre+": se quitó de la base")
-				res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": su rojo de la base (baseline) era del comando anterior y se quitó; un rojo del comando nuevo frena")
+				detalle = append(detalle, g.Nombre+": removed from the baseline")
+				res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": its baseline red was from the previous command and was removed; a red from the new command stops it")
 			}
 		}
 		if n.MemMB != g.MemMB {
@@ -112,15 +112,15 @@ func AplicarHarness(st Store, id, configPath string, aplicar bool, ahora time.Ti
 			g.MemMB = n.MemMB
 		}
 		if n.Hard != g.Hard {
-			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": cambió hard; este verbo solo aplica cmd y memMb")
+			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": hard changed; this verb only applies cmd and memMb")
 		}
 		if n.TimeoutSec != g.TimeoutSec {
-			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": cambió timeoutSec; este verbo solo aplica cmd y memMb")
+			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": timeoutSec changed; this verb only applies cmd and memMb")
 		}
 	}
 	for _, g := range pin.Gates {
 		if _, sigue := nuevos[g.Nombre]; sigue {
-			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": es nuevo en el harness; no se agrega a una caja viva")
+			res.NoTocado = append(res.NoTocado, "gate "+g.Nombre+": it is new in the harness; it is not added to a live box")
 		}
 	}
 	if !aplicar || len(res.Cambios) == 0 {

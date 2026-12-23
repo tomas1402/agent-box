@@ -16,5 +16,5 @@ func sinDependencias(w WI) bool {
 }
 
 func detalleSinDependencias(w WI) string {
-	return "la limpieza de disco borró las dependencias de este worktree quieto; el código está intacto. Correr: boxd preparar --wi " + w.ID
+	return "disk cleanup deleted the dependencies of this idle worktree; the code is intact. Run: boxd prepare --wi " + w.ID
 }

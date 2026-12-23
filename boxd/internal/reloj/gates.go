@@ -51,7 +51,7 @@ var leerArchivo = os.ReadFile
 // sobre estos mismos bytes, no sobre una segunda lectura del archivo.
 func LeerConfigBytes(b []byte) (WI, error) {
 	if len(b) > 0 && b[0] != '{' {
-		return WI{}, &Error{Codigo: "config_no_json", Mensaje: "harness.config.json tiene que ser JSON, sin comentarios"}
+		return WI{}, &Error{Codigo: "config_no_json", Mensaje: "harness.config.json has to be JSON, without comments"}
 	}
 	var c configArchivo
 	if err := json.Unmarshal(b, &c); err != nil {
@@ -76,7 +76,7 @@ func LeerConfigBytes(b []byte) (WI, error) {
 	}
 	for _, g := range c.Gates {
 		if g.Name == "" || g.Cmd == "" {
-			return WI{}, &Error{Codigo: "gate_incompleto", Mensaje: "cada gate necesita name y cmd"}
+			return WI{}, &Error{Codigo: "gate_incompleto", Mensaje: "every gate needs name and cmd"}
 		}
 		w.Gates = append(w.Gates, Gate{Nombre: g.Name, Cmd: g.Cmd, Hard: g.Hard, TimeoutSec: g.TimeoutSec, MemMB: g.MemMB})
 	}

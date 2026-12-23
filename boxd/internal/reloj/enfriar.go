@@ -137,10 +137,10 @@ const CPUAgenteQuieto = 1.0
 // existiendo pero no está trabajando.
 func DebeEnfriar(w WI, ahora time.Time, umbral time.Duration, procCaja, procAgentes []string, ocupado, cpuBajo bool) (bool, string) {
 	if w.Quemada || w.Enfriada {
-		return false, "ya fría"
+		return false, "already cold"
 	}
 	if ocupado {
-		return false, "boxd está corriendo un gate"
+		return false, "boxd is running a gate"
 	}
 	quieto := false
 	if cpuBajo && len(procAgentes) > 0 {
@@ -156,21 +156,21 @@ func DebeEnfriar(w WI, ahora time.Time, umbral time.Duration, procCaja, procAgen
 		etapa = w.Actividad.Etapa
 	}
 	if !EnfriarPermitido(etapa, len(procAgentes) > 0, false, append(append([]string(nil), procCaja...), procAgentes...)) {
-		return false, "agente o gate activo"
+		return false, "agent or gate active"
 	}
 	if HayTrabajo(procCaja) {
-		return false, "hay procesos trabajando en la caja"
+		return false, "there are processes working in the box"
 	}
 	if len(procAgentes) > 0 {
-		return false, "hay procesos del agente sobre el worktree"
+		return false, "there are agent processes on the worktree"
 	}
 	ultima := UltimaActividad(w)
 	if !ultima.IsZero() && ahora.Sub(ultima) < umbral {
-		return false, "actividad hace " + ahora.Sub(ultima).Round(time.Minute).String()
+		return false, "activity within the last " + ahora.Sub(ultima).Round(time.Minute).String()
 	}
-	msg := "sin actividad desde " + ultima.Format(time.RFC3339)
+	msg := "no activity since " + ultima.Format(time.RFC3339)
 	if quieto {
-		msg = "agente quieto, " + msg
+		msg = "agent idle, " + msg
 	}
 	return true, msg
 }
@@ -279,7 +279,7 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 		}
 		r := ResultadoEnfriar{WI: w.ID}
 		if !agentesOK {
-			r.Motivo = "no pude leer los procesos de " + e.ContenedorAgentes
+			r.Motivo = "could not read the processes of " + e.ContenedorAgentes
 			out = append(out, r)
 			continue
 		}
@@ -288,7 +288,7 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 			return out, err
 		}
 		if ocupado {
-			r.Motivo = "boxd está corriendo un gate"
+			r.Motivo = "boxd is running a gate"
 			out = append(out, r)
 			continue
 		}
@@ -302,7 +302,7 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 			if e.Git != nil {
 				a, err := Observar(ctx, e.Git, w, ahora)
 				if err != nil {
-					r.Motivo = "no pude mirar el worktree: no se enfría a ciegas"
+					r.Motivo = "could not look at the worktree: not cooling down blind"
 					return
 				}
 				if w.Actividad == nil {
@@ -315,7 +315,7 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 			}
 			procs, err := e.Docker.Procesos(ctx, w.ID)
 			if err != nil {
-				r.Motivo = "no pude leer los procesos de la caja"
+				r.Motivo = "could not read the box processes"
 				return
 			}
 			enGate := e.Nodo != nil && (e.Nodo.Corriendo(w.ID) || e.Nodo.PosicionEnCola(w.ID) != nil)
@@ -326,11 +326,11 @@ func (e Enfriador) Barrer(ctx context.Context, st Store, aplicar bool, solo stri
 				return
 			}
 			if !aplicar {
-				r.Motivo = "se enfriaría (ensayo): " + motivo
+				r.Motivo = "would cool down (dry run): " + motivo
 				return
 			}
 			if err := e.Docker.Parar(ctx, w.ID); err != nil {
-				r.Motivo = "docker stop falló: " + err.Error()
+				r.Motivo = "docker stop failed: " + err.Error()
 				return
 			}
 			w.Enfriada, w.EnfriadaDesde = true, ahora.Format(time.RFC3339)
@@ -358,9 +358,9 @@ func Calentar(ctx context.Context, st Store, dk Calefactor, id string, dns []str
 			return false, err
 		}
 	case "":
-		return false, &Error{Codigo: "caja_ausente", Mensaje: "no existe el contenedor box-" + id + ": `boxd caja alta --docker --aplicar` lo vuelve a crear (el worktree sigue)"}
+		return false, &Error{Codigo: "caja_ausente", Mensaje: "there is no container box-" + id + ": `boxd box create --docker --apply` recreates it (the worktree stays)"}
 	default:
-		return false, &Error{Codigo: "caja_" + estado, Mensaje: "la caja box-" + id + " está " + estado}
+		return false, &Error{Codigo: "caja_" + estado, Mensaje: "box box-" + id + " is " + estado}
 	}
 	// Sin esperar el lock: si otro boxd corre sobre este WI (un gate, o uno en cola), la caja
 	// ya está arrancada y el verbo que sigue devuelve en_curso. Esperar acá colgaría hasta 60 min.
@@ -377,7 +377,7 @@ func Calentar(ctx context.Context, st Store, dk Calefactor, id string, dns []str
 		return estado != "running", err
 	}
 	if w.Enfriada || estado != "running" {
-		w.evento(ahora, "calentar", "arrancada", "estaba "+o(estado, "fría"))
+		w.evento(ahora, "calentar", "arrancada", "was "+o(estado, "cold"))
 		w.Enfriada, w.EnfriadaDesde = false, ""
 		return true, st.Save(w)
 	}

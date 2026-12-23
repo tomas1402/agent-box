@@ -60,6 +60,6 @@ func (d Docker) asegurarTopes(ctx context.Context, id string) {
 		return
 	}
 	if _, err := d.salida(ctx, append(args, "box-"+id)...); err != nil && d.Avisar != nil {
-		d.Avisar(fmt.Sprintf("box-%s sigue sin techo de CPU o de procesos: %v", id, err))
+		d.Avisar(fmt.Sprintf("box-%s still has no CPU or process limit: %v", id, err))
 	}
 }

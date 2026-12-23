@@ -17,7 +17,7 @@ fs.mkdirSync(path.join(raiz, '.caja'), { recursive: true });
 function correr(dir, args, salida) {
   if (fs.existsSync(salida)) fs.unlinkSync(salida);
   const r = spawnSync('npx', ['jest', ...args, '--json', `--outputFile=${salida}`], { cwd: dir, stdio: ['ignore', 'ignore', 'inherit'] });
-  if (!fs.existsSync(salida)) { console.error(`jest no dejo reporte (exit ${r.status})`); process.exit(2); }
+  if (!fs.existsSync(salida)) { console.error(`jest left no report (exit ${r.status})`); process.exit(2); }
   return JSON.parse(fs.readFileSync(salida, 'utf8'));
 }
 
@@ -27,14 +27,14 @@ function rojos(reporte, dir) {
   for (const s of reporte.testResults) {
     if (s.status !== 'failed') continue;
     const nombres = s.assertionResults.filter((a) => a.status === 'failed').map((a) => a.fullName);
-    out.set(path.relative(dir, s.name), nombres.length ? nombres : ['<el archivo no cargo>']);
+    out.set(path.relative(dir, s.name), nombres.length ? nombres : ['<the file did not load>']);
   }
   return out;
 }
 
 const mio = correr(raiz, extra, path.join(raiz, '.caja', 'test.json'));
 const rotos = rojos(mio, raiz);
-console.log(`jest: ${mio.numPassedTests} pasaron, ${mio.numFailedTests} fallaron, ${mio.numPendingTests} salteados, ${mio.numTotalTestSuites} archivos`);
+console.log(`jest: passed ${mio.numPassedTests}, failed ${mio.numFailedTests}, skipped ${mio.numPendingTests}, files ${mio.numTotalTestSuites}`);
 if (!rotos.size) process.exit(0);
 
 const copia = '/tmp/caja-base';
@@ -64,11 +64,11 @@ for (const [archivo, nombres] of rotos) {
   const yaRotos = new Set(viejos.get(archivo) || []);
   const otraVez = new Set(deNuevo.get(archivo) || []);
   for (const n of nombres) {
-    if (yaRotos.has(n)) { previos++; console.log(`ya estaba roto en ${base}: ${archivo} :: ${n}`); }
-    else if (otraVez.size === 0) { inestables++; console.log(`inestable (paso al correrlo solo): ${archivo} :: ${n}`); }
-    else if (otraVez.has(n) || n.startsWith('<') || [...otraVez][0].startsWith('<')) { propios++; console.log(`ROTO POR ESTA RAMA: ${archivo} :: ${n}`); }
-    else { inestables++; console.log(`inestable (paso al correrlo solo): ${archivo} :: ${n}`); }
+    if (yaRotos.has(n)) { previos++; console.log(`already broken in ${base}: ${archivo} :: ${n}`); }
+    else if (otraVez.size === 0) { inestables++; console.log(`flaky (passed when run alone): ${archivo} :: ${n}`); }
+    else if (otraVez.has(n) || n.startsWith('<') || [...otraVez][0].startsWith('<')) { propios++; console.log(`BROKEN BY THIS BRANCH: ${archivo} :: ${n}`); }
+    else { inestables++; console.log(`flaky (passed when run alone): ${archivo} :: ${n}`); }
   }
 }
-console.log(`jest: ${propios} roto(s) por esta rama; ${previos} ya fallaban en ${base} y ${inestables} inestable(s) (no frenan)`);
+console.log(`jest: broken by this branch: ${propios}; already failing on ${base}: ${previos}, flaky: ${inestables} (these do not block)`);
 process.exit(propios ? 1 : 0);

@@ -1,6 +1,6 @@
 [Unit]
-Description=Mantenimiento diario de la box de agentes (boxctl mantenimiento)
+Description=Daily maintenance of the agent box (boxctl maintenance)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/local/bin/boxctl --json mantenimiento
+ExecStart=/usr/local/bin/boxctl --json maintenance

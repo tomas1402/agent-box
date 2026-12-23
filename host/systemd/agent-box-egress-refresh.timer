@@ -1,5 +1,5 @@
 [Unit]
-Description=Refresco de egress cada 30 min
+Description=Egress refresh every 30 min
 
 [Timer]
 OnBootSec=5min

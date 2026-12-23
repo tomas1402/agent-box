@@ -129,7 +129,7 @@ func (f FinCaja) Corre() bool { return f.Estado == "running" }
 func (f FinCaja) OOM() bool { return !f.Corre() && (f.OOMKilled || f.Exit == 137) }
 
 func (f FinCaja) String() string {
-	oom := "sin OOMKilled"
+	oom := "without OOMKilled"
 	if f.OOMKilled {
 		oom = "OOMKilled"
 	}

@@ -1,7 +1,7 @@
 [Unit]
-Description=GC de la caja: huerfanos de agentes muertos y suites que pasan su tope (boxctl gc)
+Description=Box GC: orphans of dead agents and suites over their limit (boxctl gc)
 
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/agent-box/box.env
-ExecStart=/usr/local/bin/boxctl --json gc --alcance procesos $GC_APLICAR
+ExecStart=/usr/local/bin/boxctl --json gc --scope processes $GC_APPLY

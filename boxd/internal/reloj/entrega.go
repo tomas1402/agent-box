@@ -83,7 +83,7 @@ const (
 
 func errEntrega(msj string) error { return &Error{Codigo: "entrega", Mensaje: msj} }
 
-var errSinCommits = errors.New("la rama no tiene commits")
+var errSinCommits = errors.New("the branch has no commits")
 
 func salidaGit(ctx context.Context, argv []string, env ...string) (string, error) {
 	c := comandoArgv(ctx, argv)
@@ -105,7 +105,7 @@ func asegurarRepo(ctx context.Context, repo string) error {
 		return err
 	}
 	if _, err := salidaGit(ctx, gitNeutro("", "init", "-q", "--bare", repo)); err != nil {
-		return errEntrega("no se pudo crear el repo de boxd en " + repo + ": " + mensajeDe(err))
+		return errEntrega("could not create the boxd repo at " + repo + ": " + mensajeDe(err))
 	}
 	return nil
 }
@@ -162,25 +162,25 @@ func (s Store) ubicar(w WI) (ubicGit, error) {
 	wt := filepath.Clean(w.Worktree)
 	st, err := os.Lstat(filepath.Join(wt, ".git"))
 	if err != nil {
-		return ubicGit{}, errEntrega("el worktree " + wt + " no tiene .git")
+		return ubicGit{}, errEntrega("worktree " + wt + " has no .git")
 	}
 	if st.IsDir() {
 		return ubicGit{raiz: wt, dir: ".git", comun: ".git"}, nil
 	}
 	if st.Mode()&os.ModeSymlink != 0 {
-		return ubicGit{}, errClon("el .git de " + wt + " es un enlace simbólico")
+		return ubicGit{}, errClon("the .git of " + wt + " is a symbolic link")
 	}
 	clon := s.ClonDe(w)
 	if clon == "" {
-		return ubicGit{}, errClon(wt + " es un `git worktree` y boxd no sabe de qué clon: registralo con `boxd caja alta --clon RUTA/.git` (o WORKSPACE en box.env), o migrá la caja")
+		return ubicGit{}, errClon(wt + " is a `git worktree` and boxd does not know from which clone: register it with `boxd box create --clone PATH/.git` (or WORKSPACE in box.env), or migrate the box")
 	}
 	if cst, err := os.Stat(clon); err != nil || !cst.IsDir() {
-		return ubicGit{}, errClon("el clon " + clon + " no existe")
+		return ubicGit{}, errClon("clone " + clon + " does not exist")
 	}
 	txt, err := leerConfinado(wt, ".git", 4096)
 	d, okP := strings.CutPrefix(strings.TrimSpace(string(txt)), "gitdir:")
 	if err != nil || !okP {
-		return ubicGit{}, errClon("no se entiende el .git de " + wt)
+		return ubicGit{}, errClon("cannot understand the .git of " + wt)
 	}
 	// El clon y el worktree son rutas de confianza (salen del estado): se comparan también
 	// resueltas, porque git escribe en esos archivos la ruta real.
@@ -195,13 +195,13 @@ func (s Store) ubicar(w WI) (ubicGit, error) {
 	nombre := filepath.Base(d)
 	padre := filepath.Dir(d)
 	if (padre != filepath.Join(clon, "worktrees") && padre != filepath.Join(clonReal, "worktrees")) || nombre == "." || nombre == ".." || strings.ContainsAny(nombre, "/\\\x00") {
-		return ubicGit{}, errClon("el .git de " + wt + " apunta a " + d + ", que no es un worktree del clon " + clon)
+		return ubicGit{}, errClon("the .git of " + wt + " points to " + d + ", which is not a worktree of clone " + clon)
 	}
 	rel := filepath.Join("worktrees", nombre)
 	vuelta, err := leerConfinado(clon, filepath.Join(rel, "gitdir"), 4096)
 	v := filepath.Clean(strings.TrimSpace(string(vuelta)))
 	if err != nil || (v != filepath.Join(wt, ".git") && v != filepath.Join(wtReal, ".git")) {
-		return ubicGit{}, errClon("el clon " + clon + " no reconoce a " + wt + " como worktree suyo")
+		return ubicGit{}, errClon("clone " + clon + " does not recognize " + wt + " as one of its worktrees")
 	}
 	return ubicGit{raiz: clon, dir: rel, comun: "."}, nil
 }
@@ -244,13 +244,13 @@ func (u ubicGit) cabeza() (gitLeido, error) {
 	var g gitLeido
 	head, ok := u.leer(filepath.Join(u.dir, "HEAD"), 4096)
 	if !ok {
-		return g, errEntrega("no se pudo leer HEAD de " + u.raiz)
+		return g, errEntrega("could not read HEAD of " + u.raiz)
 	}
 	head = strings.TrimSpace(head)
 	ref, esRef := strings.CutPrefix(head, "ref:")
 	if !esRef {
 		if !esSHA(head) {
-			return g, errEntrega("HEAD de " + u.raiz + " no es un commit")
+			return g, errEntrega("HEAD of " + u.raiz + " is not a commit")
 		}
 		g.SHA = head
 		return g, nil
@@ -258,7 +258,7 @@ func (u ubicGit) cabeza() (gitLeido, error) {
 	ref = strings.TrimSpace(ref)
 	rama, esRama := strings.CutPrefix(ref, "refs/heads/")
 	if !esRama || !ramaValida(rama) {
-		return g, errEntrega("HEAD de " + u.raiz + " apunta a algo que no es una rama")
+		return g, errEntrega("HEAD of " + u.raiz + " points to something that is not a branch")
 	}
 	g.Rama = rama
 	if s := u.ref(ref); s != "" {
@@ -269,7 +269,7 @@ func (u ubicGit) cabeza() (gitLeido, error) {
 		_, e := r.Stat(filepath.Join(u.comun, "reftable"))
 		r.Cerrar()
 		if e == nil {
-			return g, errEntrega("el repo de " + u.raiz + " usa reftable, un formato de refs que boxd no lee")
+			return g, errEntrega("the repo of " + u.raiz + " uses reftable, a ref format boxd does not read")
 		}
 	}
 	return g, errSinCommits
@@ -313,7 +313,7 @@ func (e Entrega) enCaja(ctx context.Context, w WI, salida *os.File, argv ...stri
 	out, errTxt, err := correr()
 	if err != nil && e.Docker.EstadoCaja(ctx, w.ID) != "running" {
 		if e.Calentar == nil {
-			return "", &Error{Codigo: "sin_datos", Mensaje: "la caja box-" + w.ID + " no está corriendo: no hay datos de git (boxd no corre git en el host sobre el clon del agente)"}
+			return "", &Error{Codigo: "sin_datos", Mensaje: "box box-" + w.ID + " is not running: there is no git data (boxd does not run git on the host over the agent's clone)"}
 		}
 		if e := e.Calentar(ctx, w.ID); e != nil {
 			return "", e
@@ -321,7 +321,7 @@ func (e Entrega) enCaja(ctx context.Context, w WI, salida *os.File, argv ...stri
 		out, errTxt, err = correr()
 	}
 	if err != nil {
-		return out, &Error{Codigo: "entrega", Mensaje: "en la caja, " + strings.Join(argv[:min(3, len(argv))], " ") + " falló: " + Saneado(errTxt)}
+		return out, &Error{Codigo: "entrega", Mensaje: "inside the box, " + strings.Join(argv[:min(3, len(argv))], " ") + " failed: " + Saneado(errTxt)}
 	}
 	return out, nil
 }
@@ -369,15 +369,15 @@ func (e Entrega) Autor(ctx context.Context, w WI, sha string) (string, string, b
 func (e Entrega) Cambios(ctx context.Context, w WI, sha string) ([]string, error) {
 	repo := e.repoDe(w)
 	if !esSHA(w.BaseSHA) {
-		return nil, &Error{Codigo: "git", Mensaje: "el estado no tiene el commit del alta: pasalo con `boxd caja alta ... --commit-base SHA`"}
+		return nil, &Error{Codigo: "git", Mensaje: "the state does not have the box-creation commit: pass it with `boxd box create ... --base-commit SHA`"}
 	}
 	if !tieneCommit(ctx, repo, sha) || !tieneCommit(ctx, repo, w.BaseSHA) {
-		return nil, &Error{Codigo: "git", Mensaje: "el commit del alta (" + corto(w.BaseSHA) + ") no está en la historia de " + corto(sha)}
+		return nil, &Error{Codigo: "git", Mensaje: "the box-creation commit (" + corto(w.BaseSHA) + ") is not in the history of " + corto(sha)}
 	}
 	c := comandoArgv(ctx, gitNeutro(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z", w.BaseSHA+"..."+sha))
 	out, err := c.Output()
 	if err != nil {
-		return nil, &Error{Codigo: "git", Mensaje: "no se pudo comparar " + corto(sha) + " con el commit del alta (" + corto(w.BaseSHA) + "): no tienen historia en común"}
+		return nil, &Error{Codigo: "git", Mensaje: "could not compare " + corto(sha) + " with the box-creation commit (" + corto(w.BaseSHA) + "): they have no common history"}
 	}
 	var lista []string
 	for _, x := range bytes.Split(out, []byte{0}) {
@@ -416,7 +416,7 @@ func (e Entrega) importar(ctx context.Context, w WI, conIndice bool) (string, er
 	if pideHead {
 		pedir = append(pedir, pedido{"HEAD", refLlegando})
 	} else if _, err := salidaGit(ctx, gitNeutro(repo, "update-ref", refLlegando, g.SHA)); err != nil {
-		return "", errEntrega("no se pudo anotar el commit: " + mensajeDe(err))
+		return "", errEntrega("could not record the commit: " + mensajeDe(err))
 	}
 	if conIndice {
 		pedir = append(pedir, pedido{refIndiceCaja, refIndice})
@@ -446,27 +446,27 @@ func (e Entrega) importar(ctx context.Context, w WI, conIndice bool) (string, er
 		}
 		// El bundle es un dato: se verifica contra el repo de boxd antes de traer nada.
 		if _, err := salidaGit(ctx, gitNeutro(repo, "bundle", "verify", "-q", archivo)); err != nil {
-			return "", errEntrega("el bundle de la caja no pasa `git bundle verify`: " + mensajeDe(err))
+			return "", errEntrega("the box bundle does not pass `git bundle verify`: " + mensajeDe(err))
 		}
 		args := []string{"fetch", "-q", "--no-tags", "--no-write-fetch-head", archivo}
 		for _, p := range pedir {
 			args = append(args, "+"+p.nombre+":"+p.destino)
 		}
 		if _, err := salidaGit(ctx, gitNeutro(repo, args...)); err != nil {
-			return "", errEntrega("el bundle de la caja no se pudo importar: " + mensajeDe(err))
+			return "", errEntrega("the box bundle could not be imported: " + mensajeDe(err))
 		}
 		// El commit sale de lo que quedó en el repo de boxd, no de lo que dijo la caja.
 		if pideHead {
 			if sha = refDe(ctx, repo, refLlegando); sha == "" {
-				return "", errEntrega("el bundle de la caja no trae un commit en HEAD")
+				return "", errEntrega("the box bundle does not carry a commit at HEAD")
 			}
 		}
 	}
 	if !tieneCommit(ctx, repo, sha) {
-		return "", errEntrega("el commit " + corto(sha) + " no llegó al repo de boxd")
+		return "", errEntrega("commit " + corto(sha) + " did not reach the boxd repo")
 	}
 	if _, err := salidaGit(ctx, gitNeutro(repo, "update-ref", refEntrega, sha)); err != nil {
-		return "", errEntrega("no se pudo anotar el commit importado: " + mensajeDe(err))
+		return "", errEntrega("could not record the imported commit: " + mensajeDe(err))
 	}
 	return sha, nil
 }
@@ -531,10 +531,10 @@ func (e Entrega) bundleDeEspejo(ctx context.Context, w WI, archivo string, nombr
 			sha = u.ref(n)
 		}
 		if !esSHA(sha) {
-			return errEntrega("el clon no tiene " + n)
+			return errEntrega("the clone does not have " + n)
 		}
 		if _, err := salidaGit(ctx, gitNeutro(espejo, "update-ref", "--no-deref", n, sha)); err != nil {
-			return errEntrega("los objetos de " + corto(sha) + " no están enteros en el clon (¿shallow, parcial o con alternates?): " + mensajeDe(err))
+			return errEntrega("the objects of " + corto(sha) + " are not complete in the clone (shallow, partial or with alternates?): " + mensajeDe(err))
 		}
 	}
 	var excl []string
@@ -545,7 +545,7 @@ func (e Entrega) bundleDeEspejo(ctx context.Context, w WI, archivo string, nombr
 	}
 	args := append(append([]string{"bundle", "create", "-q", archivo}, nombres...), excl...)
 	if _, err := salidaGit(ctx, gitNeutro(espejo, args...)); err != nil {
-		return errEntrega("no se pudo armar el bundle: " + mensajeDe(err))
+		return errEntrega("could not build the bundle: " + mensajeDe(err))
 	}
 	return nil
 }
@@ -561,16 +561,16 @@ func copiarObjetos(u ubicGit, destino string) error {
 	objetos := filepath.Join(u.comun, "objects")
 	for _, alt := range []string{"info/alternates", "info/http-alternates"} {
 		if b, err := r.Leer(filepath.Join(objetos, alt), 1<<20); err == nil && len(bytes.TrimSpace(b)) > 0 {
-			return &Error{Codigo: "alternates", Mensaje: "el clon declara objetos en otro directorio (objects/" + alt + "): boxd no los sigue. Hacé un clon completo"}
+			return &Error{Codigo: "alternates", Mensaje: "the clone declares objects in another directory (objects/" + alt + "): boxd does not follow them. Make a full clone"}
 		} else if err != nil && !os.IsNotExist(err) {
-			return &Error{Codigo: "alternates", Mensaje: "objects/" + alt + " no se puede leer como archivo común: " + err.Error()}
+			return &Error{Codigo: "alternates", Mensaje: "objects/" + alt + " cannot be read as a regular file: " + err.Error()}
 		}
 	}
 	var andar func(rel string, nivel int) error
 	andar = func(rel string, nivel int) error {
 		ents, err := r.Listar(filepath.Join(objetos, rel))
 		if err != nil {
-			return errEntrega("no se pudo leer objects/" + rel + " del clon: " + err.Error())
+			return errEntrega("could not read objects/" + rel + " of the clone: " + err.Error())
 		}
 		for _, x := range ents {
 			hijo := filepath.Join(rel, x.Name())
@@ -599,7 +599,7 @@ func copiarObjetos(u ubicGit, destino string) error {
 				}
 				b, err := r.Leer(filepath.Join(objetos, hijo), 8<<30)
 				if err != nil {
-					return errEntrega("no se pudo copiar objects/" + hijo + ": " + err.Error())
+					return errEntrega("could not copy objects/" + hijo + ": " + err.Error())
 				}
 				if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 					return err

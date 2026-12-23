@@ -80,7 +80,7 @@ func estadoArbol(ctx context.Context, repo, worktree, sha string, sinTrackear bo
 			leer = []string{"read-tree", "--empty"}
 		}
 		if _, err := git(leer...); err != nil {
-			return nil, &Error{Codigo: "git", Mensaje: "no se pudo armar el índice de boxd para " + worktree}
+			return nil, &Error{Codigo: "git", Mensaje: "could not build the boxd index for " + worktree}
 		}
 		_ = os.WriteFile(indice+".de", []byte(marca+"\n"), 0o644)
 	}
@@ -89,7 +89,7 @@ func estadoArbol(ctx context.Context, repo, worktree, sha string, sinTrackear bo
 	_, _ = git("update-index", "-q", "--refresh", "--ignore-submodules")
 	out, err := git("diff-files", "--name-only", "-z", "--ignore-submodules=all", "--no-ext-diff")
 	if err != nil {
-		return nil, &Error{Codigo: "git", Mensaje: "no se pudo comparar " + worktree + " con su commit"}
+		return nil, &Error{Codigo: "git", Mensaje: "could not compare " + worktree + " with its commit"}
 	}
 	var lista []cambio
 	for _, c := range bytes.Split(out, []byte{0}) {
@@ -100,7 +100,7 @@ func estadoArbol(ctx context.Context, repo, worktree, sha string, sinTrackear bo
 	if sinTrackear {
 		out, err := git("ls-files", "--others", "--exclude-standard", "-z")
 		if err != nil {
-			return nil, &Error{Codigo: "git", Mensaje: "no se pudieron listar los archivos nuevos de " + worktree}
+			return nil, &Error{Codigo: "git", Mensaje: "could not list the new files of " + worktree}
 		}
 		for _, c := range bytes.Split(out, []byte{0}) {
 			if len(c) > 0 {
@@ -123,7 +123,7 @@ func enStage(ctx context.Context, repo string, u ubicGit, sha string) ([]string,
 		if os.IsNotExist(err) && sha == "" {
 			return nil, nil
 		}
-		return nil, &Error{Codigo: "git", Mensaje: "no se pudo leer el índice de la caja: " + err.Error()}
+		return nil, &Error{Codigo: "git", Mensaje: "could not read the box index: " + err.Error()}
 	}
 	copia := filepath.Join(repo, "indice-agente")
 	if err := os.WriteFile(copia, b, 0o600); err != nil {
@@ -135,7 +135,7 @@ func enStage(ctx context.Context, repo string, u ubicGit, sha string) ([]string,
 	c.Env = append(c.Env, "GIT_INDEX_FILE="+copia)
 	out, err := c.Output()
 	if err != nil {
-		return nil, &Error{Codigo: "git", Mensaje: "no se pudo comparar el índice de la caja con su commit (¿índice partido o dañado?)"}
+		return nil, &Error{Codigo: "git", Mensaje: "could not compare the box index with its commit (split or damaged index?)"}
 	}
 	var lista []string
 	for _, x := range bytes.Split(out, []byte{0}) {
@@ -240,7 +240,7 @@ func (g GitCLI) Commiteados(ctx context.Context, w WI) ([]string, error) {
 		return nil, err
 	}
 	if sha == "" {
-		return nil, &Error{Codigo: "git", Mensaje: "el worktree " + w.Worktree + " no es un repo git"}
+		return nil, &Error{Codigo: "git", Mensaje: "worktree " + w.Worktree + " is not a git repo"}
 	}
 	return e.Cambios(ctx, w, sha)
 }
@@ -300,13 +300,13 @@ func ExcluirCaja(_ context.Context, worktree string) error {
 	}
 	r, err := abrirRaiz(worktree)
 	if err != nil {
-		return &Error{Codigo: "git", Mensaje: "no pude abrir " + worktree}
+		return &Error{Codigo: "git", Mensaje: "could not open " + worktree}
 	}
 	defer r.Cerrar()
 	const rel = ".git/info/exclude"
 	previo, err := r.Leer(rel, 1<<20)
 	if err != nil && !os.IsNotExist(err) {
-		return &Error{Codigo: "git", Mensaje: "no pude leer " + rel + " de " + worktree + ": " + err.Error()}
+		return &Error{Codigo: "git", Mensaje: "could not read " + rel + " of " + worktree + ": " + err.Error()}
 	}
 	for _, l := range strings.Split(string(previo), "\n") {
 		if t := strings.TrimSpace(l); t == ".caja/" || t == ".caja" || t == "/.caja/" {
@@ -317,7 +317,7 @@ func ExcluirCaja(_ context.Context, worktree string) error {
 	if len(previo) > 0 && !bytes.HasSuffix(previo, []byte("\n")) {
 		sep = "\n"
 	}
-	return r.Escribir(rel, append(previo, []byte(sep+"# agent-box: reportes y evidencia de la caja\n.caja/\n")...), 0o644)
+	return r.Escribir(rel, append(previo, []byte(sep+"# agent-box: reports and evidence of the box\n.caja/\n")...), 0o644)
 }
 
 // borrarRamaLocal saca refs/heads/<rama> de un clon editando archivos (el ref suelto, su

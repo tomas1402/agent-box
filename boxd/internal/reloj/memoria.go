@@ -22,10 +22,10 @@ func PerfilDe(edicionMB, burstMB, presupuestoMB int) Perfil {
 
 func (p Perfil) validar() error {
 	if p.EdicionHighMB <= 0 || p.EdicionMaxMB <= p.EdicionHighMB {
-		return &Error{Codigo: "perfil", Mensaje: "memory.high tiene que ser menor que memory.max"}
+		return &Error{Codigo: "perfil", Mensaje: "memory.high has to be lower than memory.max"}
 	}
 	if p.BurstMB < p.EdicionMaxMB || p.PresupuestoMB < p.BurstMB {
-		return &Error{Codigo: "perfil", Mensaje: "el burst no entra en el presupuesto del nodo"}
+		return &Error{Codigo: "perfil", Mensaje: "the burst does not fit in the node budget"}
 	}
 	return nil
 }

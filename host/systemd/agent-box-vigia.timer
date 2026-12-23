@@ -1,5 +1,5 @@
 [Unit]
-Description=Vigia de memoria cada 30 s (bajo gVisor el OOM del cgroup mata la caja entera)
+Description=Memory watchdog every 30 s (under gVisor a cgroup OOM kills the whole box)
 
 [Timer]
 OnBootSec=2min

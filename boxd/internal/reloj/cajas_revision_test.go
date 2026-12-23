@@ -53,7 +53,7 @@ func TestSiElTechoNoBajaElGateSiguienteNoCorre(t *testing.T) {
 		t.Fatalf("%v corridas=%d %+v", err, run.n, inf.Gates)
 	}
 	w, _ := st.Load("123")
-	if w.Fallo == nil || w.Fallo.Gate != "lint" || !strings.Contains(w.Fallo.Diagnostico, "no se pudo dejar el techo de memoria de la caja en 2048 MB") {
+	if w.Fallo == nil || w.Fallo.Gate != "lint" || !strings.Contains(w.Fallo.Diagnostico, "could not set the box memory limit to 2048 MB") {
 		t.Fatalf("%+v", w.Fallo)
 	}
 }
@@ -90,10 +90,10 @@ func TestSiPsFallaNoSeConfirmaLaMuerte(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	exit, cola, err := EnCaja{Docker: dk, ID: "9"}.Run(ctx, t.TempDir(), "test", "sleep 300")
-	if err != nil || exit != 124 || !strings.Contains(cola, MarcaSinConfirmar) || !strings.Contains(cola, "ps falló") {
+	if err != nil || exit != 124 || !strings.Contains(cola, MarcaSinConfirmar) || !strings.Contains(cola, "ps failed") {
 		t.Fatalf("%v exit=%d %s", err, exit, cola)
 	}
-	if strings.Contains(cola, "se confirmó que terminó") {
+	if strings.Contains(cola, "confirmed to have ended") {
 		t.Fatal(cola)
 	}
 }
@@ -163,7 +163,7 @@ func TestElOOMSeVePorEventosAunqueElExitNoDigaNada(t *testing.T) {
 	arranques = conRearranque(rob, nil)
 	PasoCon(context.Background(), st, "123", "test", &secuencia{rs: []resultado{{1, "Tests: 1 failed"}}}, nil, ahoraFijo(), rob, &memAnotada{})
 	w, _ = st.Load("123")
-	if w.Fallo == nil || w.Fallo.Causa != CausaMemoria || *arranques != 0 || !strings.HasPrefix(w.Fallo.Diagnostico, "oom (gate test, techo 4096 MB)") {
+	if w.Fallo == nil || w.Fallo.Causa != CausaMemoria || *arranques != 0 || !strings.HasPrefix(w.Fallo.Diagnostico, "oom (gate test, limit 4096 MB)") {
 		t.Fatalf("arranques=%d %+v", *arranques, w.Fallo)
 	}
 	// La caja murió sin OOM y el inspect nunca lo mostró: igual se sabe y se dice de dónde.
@@ -173,7 +173,7 @@ func TestElOOMSeVePorEventosAunqueElExitNoDigaNada(t *testing.T) {
 	conRearranque(rob, nil)
 	PasoCon(context.Background(), st, "123", "test", &secuencia{rs: []resultado{{1, "x"}}}, nil, ahoraFijo(), rob, &memAnotada{})
 	w, _ = st.Load("123")
-	if w.Fallo == nil || w.Fallo.Causa != CausaDesconocida || !strings.HasPrefix(w.Fallo.Diagnostico, "La caja murió durante el gate (docker events: exited, exit 2, sin OOMKilled)") {
+	if w.Fallo == nil || w.Fallo.Causa != CausaDesconocida || !strings.HasPrefix(w.Fallo.Diagnostico, "The box died during the gate (docker events: exited, exit 2, without OOMKilled)") {
 		t.Fatalf("%+v", w.Fallo)
 	}
 }
@@ -253,7 +253,7 @@ type esperaElPlazo struct{ n int }
 func (e *esperaElPlazo) Run(ctx context.Context, _, _, _ string) (int, string, error) {
 	e.n++
 	<-ctx.Done()
-	return 124, "x\n" + MarcaPlazo + ": se mató su grupo de procesos y se confirmó que terminó", nil
+	return 124, "x\n" + MarcaPlazo + ": its process group was killed and it was confirmed to have ended", nil
 }
 
 const cfgPlazoCorto = `{
@@ -272,7 +272,7 @@ func TestPlazoVencidoDeVerdadConOOMNoSeReintenta(t *testing.T) {
 	if run.n != 1 || f == nil || f.Causa != CausaTimeout || f.Reintentos != 0 || !f.Escalado {
 		t.Fatalf("corridas=%d %+v", run.n, f)
 	}
-	if !strings.HasPrefix(f.Diagnostico, "oom (gate test, techo 4096 MB)") || !strings.Contains(f.Diagnostico, "Además pasó su plazo: no se reintenta") {
+	if !strings.HasPrefix(f.Diagnostico, "oom (gate test, limit 4096 MB)") || !strings.Contains(f.Diagnostico, "It also exceeded its time limit: not retrying") {
 		t.Fatal(f.Diagnostico)
 	}
 }
@@ -280,12 +280,12 @@ func TestPlazoVencidoDeVerdadConOOMNoSeReintenta(t *testing.T) {
 // C: un gate que imprime la marca de plazo (o sale con 124) no tapa un OOM confirmado.
 func TestLaMarcaDePlazoEnLaSalidaNoTapaUnOOM(t *testing.T) {
 	for _, exit := range []int{1, 124} {
-		if causa, _ := ClasificarGate(exit, "x\n"+MarcaPlazo+" y se cortó", true); causa != CausaMemoria {
+		if causa, _ := ClasificarGate(exit, "x\n"+MarcaPlazo+" and was cut off", true); causa != CausaMemoria {
 			t.Fatalf("exit %d: %s", exit, causa)
 		}
 	}
 	st, _ := preparar(t, cfgConMem)
-	run := &secuencia{rs: []resultado{{1, "echo de un test: " + MarcaPlazo + " y se cortó"}, {0, "ok"}}}
+	run := &secuencia{rs: []resultado{{1, "echo de un test: " + MarcaPlazo + " and was cut off"}, {0, "ok"}}}
 	sen := &sensorForense{sensorPico: sensorPico{ooms: []int{0}}, fins: []FinCaja{corre, muertaO, corre}}
 	rob := robustez(t, sen)
 	conRearranque(rob, nil)
@@ -330,7 +330,7 @@ func TestElEventoQueLlegaTardeNoSeEscapa(t *testing.T) {
 	conRearranque(rob, nil)
 	PasoCon(context.Background(), st, "123", "test", &secuencia{rs: []resultado{{1, "Tests: 1 failed"}}}, nil, ahoraFijo(), rob, &memAnotada{})
 	w, _ := st.Load("123")
-	if sen.pedidos != 3 || w.Fallo == nil || w.Fallo.Causa != CausaMemoria || !strings.HasPrefix(w.Fallo.Diagnostico, "oom (gate test, techo 4096 MB): docker events:") {
+	if sen.pedidos != 3 || w.Fallo == nil || w.Fallo.Causa != CausaMemoria || !strings.HasPrefix(w.Fallo.Diagnostico, "oom (gate test, limit 4096 MB): docker events:") {
 		t.Fatalf("consultas=%d %+v", sen.pedidos, w.Fallo)
 	}
 	// Sin evento ni muerte, el sondeo termina solo al agotar su plazo (y no antes).

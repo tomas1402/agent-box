@@ -58,13 +58,13 @@ if [ "$compuesto" = 0 ]; then
 fi
 
 {
-  printf 'BLOQUEADO por cola-suites.sh (cola obligatoria de suites de la caja)\n\n'
-  printf 'Las suites de test esperan turno: los slots se calculan por la RAM libre de la caja.\n'
+  printf 'BLOCKED by cola-suites.sh (mandatory test suite queue of the box)\n\n'
+  printf 'Test suites wait their turn: slots are computed from the free RAM of the box.\n'
   if [ -n "$sugerido" ]; then
-    printf 'Reintenta exactamente asi:\n\n  %s\n' "$sugerido"
+    printf 'Retry exactly like this:\n\n  %s\n' "$sugerido"
   else
-    printf 'El comando es compuesto: envolve SOLO la parte de tests, por ejemplo:\n\n  cd <dir> && %s test auto -- npx jest --maxWorkers=2\n' "$LOCK"
+    printf 'The command is compound: wrap ONLY the test part, for example:\n\n  cd <dir> && %s test auto -- npx jest --maxWorkers=2\n' "$LOCK"
   fi
-  printf '\nNo busques una variante que esquive la cola.\n'
+  printf '\nDo not look for a variant that dodges the queue.\n'
 } >&2
 exit 2

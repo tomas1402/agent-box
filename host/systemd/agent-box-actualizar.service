@@ -1,9 +1,9 @@
 [Unit]
-Description=Deja boxd y boxctl en la ultima version publicada, sin cortar cajas ni gates
+Description=Keep boxd and boxctl on the latest published version, without interrupting boxes or gates
 Wants=network-online.target
 After=network-online.target
 
 [Service]
 Type=oneshot
 Nice=10
-ExecStart=/usr/local/bin/agent-box-actualizar --aplicar
+ExecStart=/usr/local/bin/agent-box-actualizar --apply

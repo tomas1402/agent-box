@@ -77,7 +77,7 @@ func LeerMeminfo(ruta string) (total, disp int, err error) {
 		}
 	}
 	if total == 0 {
-		return 0, 0, &Error{Codigo: "meminfo", Mensaje: "sin MemTotal en " + ruta}
+		return 0, 0, &Error{Codigo: "meminfo", Mensaje: "no MemTotal in " + ruta}
 	}
 	return total, disp, nil
 }
@@ -404,7 +404,7 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		if techo := c.MemTotalMB - c.MargenMB; c.MemTotalMB > 0 && necesitaMB > techo {
 			salirDeCola()
 			soltarLock()
-			return nil, &Error{Codigo: "no_entra", Mensaje: fmt.Sprintf("el gate %s pide %s y el nodo tiene %s en total (menos %s de margen)", gate, gb(necesitaMB), gb(c.MemTotalMB), gb(c.MargenMB))}
+			return nil, &Error{Codigo: "no_entra", Mensaje: fmt.Sprintf("gate %s asks for %s and the node has %s in total (minus %s of margin)", gate, gb(necesitaMB), gb(c.MemTotalMB), gb(c.MargenMB))}
 		}
 		pos := 0
 		for i, t := range cola {
@@ -441,13 +441,13 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		motivo := ""
 		switch {
 		case caliente:
-			motivo = fmt.Sprintf("memoria: caja al %d%% (aviso %d%%), ninguna suite nueva entra", usoPct(c), n.alertaPct())
+			motivo = fmt.Sprintf("memory: box at %d%% (warning at %d%%), no new suite gets in", usoPct(c), n.alertaPct())
 		case !entraMem:
-			motivo = fmt.Sprintf("memoria: pide %s y hay %s libres", gb(necesitaMB), gb(maxInt(c.LibresMB, 0)))
+			motivo = fmt.Sprintf("memory: asks for %s and %s is free", gb(necesitaMB), gb(maxInt(c.LibresMB, 0)))
 		case !entraCPU:
-			motivo = fmt.Sprintf("cpu: %d gates corriendo (tope %d)", gatesOnly(corr), c.Slots)
+			motivo = fmt.Sprintf("cpu: %d gates running (limit %d)", gatesOnly(corr), c.Slots)
 		default:
-			motivo = "turno: hay gates antes en la cola"
+			motivo = "turn: there are earlier gates in the queue"
 		}
 		if n.NoWait {
 			soltarLock()
@@ -487,7 +487,7 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		ultimo = ahora
 		if n.ahora().Sub(inicio) >= maxEspera {
 			salirDeCola()
-			return nil, &Error{Codigo: "cola_vencida", Mensaje: fmt.Sprintf("esperó %d min en la cola del nodo: el gate %s pide %s y el nodo tiene %s libres", int(maxEspera/time.Minute), gate, gb(necesitaMB), gb(maxInt(c.LibresMB, 0)))}
+			return nil, &Error{Codigo: "cola_vencida", Mensaje: fmt.Sprintf("waited %d min in the node queue: gate %s asks for %s and the node has %s free", int(maxEspera/time.Minute), gate, gb(necesitaMB), gb(maxInt(c.LibresMB, 0)))}
 		}
 		select {
 		case <-ctx.Done():

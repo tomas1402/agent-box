@@ -106,7 +106,7 @@ func TestMemoriaDosVecesEscalaConDiagnostico(t *testing.T) {
 	if f == nil || f.Causa != CausaMemoria || f.Reintentos != 1 || !f.Escalado || f.PicoMB != 5000 {
 		t.Fatalf("%+v", f)
 	}
-	if !strings.HasPrefix(f.Diagnostico, "oom (gate test, techo 8192 MB): el cgroup de la caja contó un oom_kill durante el gate. Es la segunda vez") || f.PedidoMB != 8192 {
+	if !strings.HasPrefix(f.Diagnostico, "oom (gate test, limit 8192 MB): the box cgroup counted an oom_kill during the gate. It is the second time") || f.PedidoMB != 8192 {
 		t.Fatal(f.Diagnostico)
 	}
 	if w.Fase == Escalado {
@@ -126,7 +126,7 @@ func TestCodigoNoSeReintentaYNombraLosTests(t *testing.T) {
 	if run.n != 1 || f == nil || f.Causa != CausaCodigo || !f.Escalado || f.Reintentos != 0 || f.Corrida != "paso" {
 		t.Fatalf("corridas=%d %+v", run.n, f)
 	}
-	if f.Diagnostico != "Fallaron 2 tests: Pedido › rechaza sin cantidad, Pedido › calcula el total" {
+	if f.Diagnostico != "2 tests failed: Pedido › rechaza sin cantidad, Pedido › calcula el total" {
 		t.Fatal(f.Diagnostico)
 	}
 	if n := strings.Count(f.Salida, "\n") + 1; n != LineasFallo {
@@ -142,7 +142,7 @@ func TestCodigoNoSeReintentaYNombraLosTests(t *testing.T) {
 
 func TestSinRobustezIgualDejaElFalloPeroNoReintenta(t *testing.T) {
 	st, _ := preparar(t, cfgConMem)
-	run := &secuencia{rs: []resultado{{124, "x\n[boxd] el gate pasó su plazo y se cortó"}}}
+	run := &secuencia{rs: []resultado{{124, "x\n[boxd] the gate exceeded its time limit and was cut off"}}}
 	Paso(context.Background(), st, "123", "test", run, nil, ahoraFijo())
 	w, _ := st.Load("123")
 	// Un timeout no se reintenta nunca: no se arregla solo.

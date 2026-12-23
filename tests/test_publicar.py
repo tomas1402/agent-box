@@ -33,7 +33,7 @@ class Publicar(unittest.TestCase):
             p.mkdir(parents=True)
         self.env = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
                     "PATH": f"{d / 'bin'}:{os.environ['PATH']}", "HOME": str(d), "GIT_CONFIG_NOSYSTEM": "1",
-                    "LLAVE_RELEASE": str(d / "llave"), "SALIDA": str(self.salida), "PRUEBAS": "success", "ANTES": ""}
+                    "RELEASE_KEY": str(d / "llave"), "SALIDA": str(self.salida), "PRUEBAS": "success", "ANTES": ""}
         (d / "bin" / "gh").write_text(GH)
         (d / "bin" / "gh").chmod(0o755)
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(d / "llave")], check=True)
@@ -108,16 +108,16 @@ class Publicar(unittest.TestCase):
     def test_la_version_anterior_no_es_tuya(self):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.d / "ajena")], check=True)
         antes = self.anterior(self.git("rev-parse", "v0.1.0"), "ajena")
-        self.no_publica("no esta firmada con tu llave", desde=None, ANTES=antes)
+        self.no_publica("is not signed with your key", desde=None, ANTES=antes)
 
     def test_sin_version_anterior_pide_la_base(self):
-        self.no_publica("no esta firmada con tu llave", desde=None)
+        self.no_publica("is not signed with your key", desde=None)
 
     def test_tag_movido_en_origin(self):
         self.commit("ajeno")
         self.git("push", "-q", "origin", "main")
         self.git("push", "-q", "-f", "origin", "main:refs/tags/v0.2.0")
-        self.no_publica("alguien lo movio")
+        self.no_publica("someone moved it")
 
     def test_un_merge_con_contenido_propio_se_ve(self):
         (self.repo / "puerta.txt").write_text("x")
@@ -150,13 +150,13 @@ if [ "$2" = sign ]; then exec {shutil.which("ssh-keygen")} -Y sign -f {self.d / 
 exec {shutil.which("ssh-keygen")} "$@"
 """)
         falso.chmod(0o755)
-        self.no_publica("la firma no verifica")
+        self.no_publica("the signature does not verify")
 
     def test_base_que_no_sirve(self):
-        self.no_publica("no hay nada nuevo", desde="v0.2.0")
+        self.no_publica("nothing new", desde="v0.2.0")
         self.git("checkout", "-q", "-b", "otra", "v0.1.0")
         self.commit("de costado")
-        self.no_publica("no es anterior", desde="HEAD")
+        self.no_publica("does not come before", desde="HEAD")
 
     def test_filtros_de_git(self):
         (self.repo / "sub").mkdir()
@@ -164,29 +164,29 @@ exec {shutil.which("ssh-keygen")} "$@"
         self.commit("con filtro")
         self.git("tag", "v0.3.0")
         self.git("push", "-q", "origin", "main", "v0.3.0")
-        self.no_publica("usa filtros", "v0.3.0")
+        self.no_publica("uses filters", "v0.3.0")
 
     def test_sin_confirmar(self):
-        self.no_publica("cancelado", confirma="si")
+        self.no_publica("cancelled", confirma="si")
 
     def test_tests_sin_verde(self):
         for estado in ("failure", ""):
             with self.subTest(estado):
-                self.no_publica("no estan en verde", PRUEBAS=estado)
+                self.no_publica("are not green", PRUEBAS=estado)
 
     def test_tag_fuera_de_main(self):
         self.git("checkout", "-q", "-b", "otra")
         self.commit("tres")
         self.git("tag", "v0.3.0")
         self.git("push", "-q", "origin", "v0.3.0")
-        self.no_publica("no esta en main", "v0.3.0")
+        self.no_publica("is not in main", "v0.3.0")
 
     def test_tag_que_no_esta_en_origin(self):
         self.git("tag", "v0.4.0")
-        self.no_publica("no esta en origin", "v0.4.0")
+        self.no_publica("is not on origin", "v0.4.0")
 
     def test_sin_llave(self):
-        self.no_publica("falta la llave", LLAVE_RELEASE=str(self.d / "no-hay"))
+        self.no_publica("missing key", RELEASE_KEY=str(self.d / "no-hay"))
 
 
 if __name__ == "__main__":

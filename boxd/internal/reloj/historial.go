@@ -72,7 +72,7 @@ func chequearRojo(w WI) (codigo, detalle string) {
 		return "", ""
 	}
 	if falta := journeysSinRojo(w); len(falta) > 0 {
-		return "sin_rojo_inicial", strings.Join(falta, ", ") + ": nunca fallaron en un boxd paso antes de pasar; corré el e2e antes de implementar y mostrá el rojo"
+		return "sin_rojo_inicial", strings.Join(falta, ", ") + ": they never failed in a boxd step before passing; run the e2e before implementing and show the red"
 	}
 	return "", ""
 }

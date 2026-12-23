@@ -34,7 +34,7 @@ func TestEvidenciaDistingueAC1DeAC10YPideCapturaEnUI(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "AC2-respuesta.json"), []byte(`{"ok":true}`), 0o644)
 	os.WriteFile(filepath.Join(dir, "AC1-alta.json"), []byte(`{}`), 0o644)
 	w.Worktree = wt
-	if _, det := chequearEvidenciaInforme(w); !strings.Contains(det, "AC1:sin-captura") {
+	if _, det := chequearEvidenciaInforme(w); !strings.Contains(det, "AC1:no-screenshot") {
 		t.Fatal(det)
 	}
 	os.WriteFile(filepath.Join(dir, "AC1-alta.png"), []byte("png"), 0o644)
@@ -133,7 +133,7 @@ func TestInformeJuntaElStackYSeparaLaEvidencia(t *testing.T) {
 		t.Fatal("la evidencia del otro PR no puede colgarse de la carpeta de este")
 	}
 	b2, err := os.ReadFile(filepath.Join(wt2, RutaInforme))
-	if err != nil || !strings.Contains(string(b2), "AC1-saludo.png") || !strings.Contains(string(b2), ">este<") {
+	if err != nil || !strings.Contains(string(b2), "AC1-saludo.png") || !strings.Contains(string(b2), ">this one<") {
 		t.Fatalf("el otro PR no tiene su tablero: %v", err)
 	}
 	if os.Getenv("INFORME_PREVIEW") != "" {

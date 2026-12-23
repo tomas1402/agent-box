@@ -1,5 +1,5 @@
 [Unit]
-Description=GC de disco: /tmp de la caja, caches de worktrees inactivos, worktrees seguros (boxctl gc)
+Description=Disk GC: box /tmp, caches of idle worktrees, safe worktrees (boxctl gc)
 
 [Service]
 Type=oneshot
@@ -7,4 +7,4 @@ Type=oneshot
 Nice=19
 IOSchedulingClass=idle
 EnvironmentFile=/etc/agent-box/box.env
-ExecStart=/usr/local/bin/boxctl --json gc --alcance disco $GC_APLICAR
+ExecStart=/usr/local/bin/boxctl --json gc --scope disk $GC_APPLY

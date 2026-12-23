@@ -161,9 +161,9 @@ class LimpiarSigue(unittest.TestCase):
         self.assertEqual(r["fallos"], [{"path": "/ws/malo", "motivo": "Permission denied"}])
 
     def test_con_el_disco_apretado_alcanza_un_dia(self):
-        self.assertEqual(bx.dias_para_adelgazar({"GC_CACHE_DIAS": "3"}, 60), 3)
-        self.assertEqual(bx.dias_para_adelgazar({"GC_CACHE_DIAS": "3"}, 80), 1)
-        self.assertEqual(bx.dias_para_adelgazar({"GC_CACHE_DIAS": "3", "GC_DISCO_PCT": "95"}, 90), 3)
+        self.assertEqual(bx.dias_para_adelgazar({"GC_CACHE_DAYS": "3"}, 60), 3)
+        self.assertEqual(bx.dias_para_adelgazar({"GC_CACHE_DAYS": "3"}, 80), 1)
+        self.assertEqual(bx.dias_para_adelgazar({"GC_CACHE_DAYS": "3", "GC_DISK_PCT": "95"}, 90), 3)
 
 
 if __name__ == "__main__":

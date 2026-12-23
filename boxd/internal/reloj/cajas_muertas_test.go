@@ -90,11 +90,11 @@ func TestOOMSinLugarParaSubirNoReintentaYDicePorQue(t *testing.T) {
 	if run.n != 1 || f == nil || f.Causa != CausaMemoria || !f.Escalado || f.Reintentos != 0 {
 		t.Fatalf("corridas=%d %+v", run.n, f)
 	}
-	if !strings.HasPrefix(f.Diagnostico, "oom (gate test, techo 4096 MB): docker inspect: exited, exit 137, OOMKilled") ||
-		!strings.Contains(f.Diagnostico, "No se reintenta: ya corrió con 4096 MB") || !strings.Contains(f.Diagnostico, "--presupuesto-mb") {
+	if !strings.HasPrefix(f.Diagnostico, "oom (gate test, limit 4096 MB): docker inspect: exited, exit 137, OOMKilled") ||
+		!strings.Contains(f.Diagnostico, "Not retrying: it already ran with 4096 MB") || !strings.Contains(f.Diagnostico, "--budget-mb") {
 		t.Fatal(f.Diagnostico)
 	}
-	if !strings.Contains(inf.Gates[0].Cola, "[boxd] oom (gate test, techo 4096 MB)") {
+	if !strings.Contains(inf.Gates[0].Cola, "[boxd] oom (gate test, limit 4096 MB)") {
 		t.Fatal(inf.Gates[0].Cola)
 	}
 	// Aunque no hubo reintento, el techo con el que murió queda: la próxima no arranca más abajo.
@@ -125,7 +125,7 @@ func TestOOMSiLaCajaNoArrancaNoReintenta(t *testing.T) {
 	conRearranque(rob, errors.New("docker start: no"))
 	PasoCon(context.Background(), st, "123", "test", run, nil, ahoraFijo(), rob, &memAnotada{})
 	w, _ := st.Load("123")
-	if run.n != 1 || w.Fallo == nil || !strings.Contains(w.Fallo.Diagnostico, "no se pudo rearrancar") || !hayEvento(w, "caja", "no_arranca") {
+	if run.n != 1 || w.Fallo == nil || !strings.Contains(w.Fallo.Diagnostico, "could not be restarted") || !hayEvento(w, "caja", "no_arranca") {
 		t.Fatalf("corridas=%d %+v", run.n, w.Fallo)
 	}
 }
@@ -142,7 +142,7 @@ func TestCajaMuertaSinOOMSeRearrancaYNoSeInventaCausa(t *testing.T) {
 	if run.n != 1 || *arranques != 1 || f == nil || f.Causa != CausaDesconocida {
 		t.Fatalf("corridas=%d arranques=%d %+v", run.n, *arranques, f)
 	}
-	if !strings.HasPrefix(f.Diagnostico, "La caja murió durante el gate (docker inspect: exited, exit 1, sin OOMKilled); boxd la rearrancó") {
+	if !strings.HasPrefix(f.Diagnostico, "The box died during the gate (docker inspect: exited, exit 1, without OOMKilled); boxd restarted it") {
 		t.Fatal(f.Diagnostico)
 	}
 }
@@ -168,7 +168,7 @@ func TestTimeoutNoSeReintenta(t *testing.T) {
 	if run.n != 1 || f == nil || f.Causa != CausaTimeout || !f.Escalado || f.Reintentos != 0 {
 		t.Fatalf("corridas=%d %+v", run.n, f)
 	}
-	if !strings.Contains(f.Diagnostico, "no se reintenta") || !strings.Contains(f.Diagnostico, "puede quedar memoria tomada") {
+	if !strings.Contains(f.Diagnostico, "is not retried") || !strings.Contains(f.Diagnostico, "memory may still be held") {
 		t.Fatal(f.Diagnostico)
 	}
 }
@@ -190,7 +190,7 @@ func TestSiElTechoNoSubeElGateNoCorre(t *testing.T) {
 	if run.n != 0 || inf.Gates[0].Exit == 0 || f == nil || f.Causa != CausaMemoria || !f.Escalado {
 		t.Fatalf("corridas=%d %+v %+v", run.n, inf.Gates, f)
 	}
-	if !strings.HasPrefix(f.Diagnostico, "El gate test no corrió: no se pudo dejar el techo de memoria de la caja en 4096 MB") {
+	if !strings.HasPrefix(f.Diagnostico, "Gate test did not run: could not set the box memory limit to 4096 MB") {
 		t.Fatal(f.Diagnostico)
 	}
 }
@@ -215,7 +215,7 @@ func TestLaBaseNoTapaInfraestructura(t *testing.T) {
 		fins   []FinCaja
 		causa  string
 	}{
-		{"timeout", 124, "x\n" + MarcaPlazo + " y se cortó", []FinCaja{corre}, CausaTimeout},
+		{"timeout", 124, "x\n" + MarcaPlazo + " and was cut off", []FinCaja{corre}, CausaTimeout},
 		{"oom", 1, noCorre, []FinCaja{corre, muertaO}, CausaMemoria},
 		{"sin reporte", 1, "corriendo dotnet test\nsin reporte trx en TestResults", []FinCaja{corre}, CausaDesconocida},
 	}
@@ -332,7 +332,7 @@ func TestClasificadorSinMarcasSueltas(t *testing.T) {
 		{"gvisor sí", 1, "gvisor_sentry invoked oom-killer", CausaMemoria},
 		{"errno de red sí", 1, "FetchError: request to https://registry.npmjs.org/x failed, reason: connect ETIMEDOUT 1.2.3.4:443", CausaRed},
 		{"nuget sí", 1, "error NU1301: Unable to load the service index for source https://api.nuget.org/v3/index.json", CausaRed},
-		{"el plazo gana al texto", 124, "JavaScript heap out of memory\n" + MarcaPlazo + " y se cortó", CausaTimeout},
+		{"el plazo gana al texto", 124, "JavaScript heap out of memory\n" + MarcaPlazo + " and was cut off", CausaTimeout},
 	}
 	for _, c := range casos {
 		t.Run(c.nombre, func(t *testing.T) {
@@ -350,21 +350,21 @@ func TestClasificadorSinMarcasSueltas(t *testing.T) {
 func TestDiagnosticoDesconocidaDiceLoQueLaSalidaDice(t *testing.T) {
 	pw := "Running 12 tests using 4 workers\n  12 passed (1.4m)\nglobalTeardown: se cayó"
 	d := Diagnosticar(Fallo{Gate: "e2e", Causa: CausaDesconocida, Exit: 1, Salida: pw}, 0)
-	if !strings.Contains(d, "La salida dice 12 passed y ningún test rojo") {
+	if !strings.Contains(d, "The output says 12 passed and no failing test") {
 		t.Fatal(d)
 	}
 	dn := "Passed!  - Failed:     0, Passed:   120, Skipped: 0\nsin reporte trx en TestResults/"
 	d = Diagnosticar(Fallo{Gate: "test", Causa: CausaDesconocida, Exit: 2, Salida: dn}, 0)
-	if !strings.Contains(d, "120 passed") || !strings.Contains(d, "falta el reporte de tests") || !strings.Contains(d, "sin reporte trx") {
+	if !strings.Contains(d, "120 passed") || !strings.Contains(d, "the test report is missing") || !strings.Contains(d, "sin reporte trx") {
 		t.Fatal(d)
 	}
 	// Con tests rojos no se dice que pasaron.
 	d = Diagnosticar(Fallo{Gate: "e2e", Causa: CausaDesconocida, Exit: 1, Salida: "  11 passed\n  1 failed"}, 0)
-	if strings.Contains(d, "ningún test rojo") {
+	if strings.Contains(d, "no failing test") {
 		t.Fatal(d)
 	}
 	d = Diagnosticar(Fallo{Gate: "x", Causa: CausaDesconocida, Exit: 3, Salida: "paso 1\nfatal: no such file or directory: reporte\nlimpiando\nchau"}, 0)
-	if !strings.Contains(d, "Primera línea con error: fatal: no such file") {
+	if !strings.Contains(d, "First line with an error: fatal: no such file") {
 		t.Fatal(d)
 	}
 }
@@ -453,7 +453,7 @@ func TestPlazoVencidoMataElGrupoDelGateYConfirma(t *testing.T) {
 	if err != nil || exit != 124 {
 		t.Fatalf("%v exit=%d %s", err, exit, cola)
 	}
-	if !strings.Contains(cola, "arrancó") || !strings.Contains(cola, MarcaPlazo+": se mató su grupo de procesos y se confirmó que terminó") {
+	if !strings.Contains(cola, "arrancó") || !strings.Contains(cola, MarcaPlazo+": its process group was killed and it was confirmed to have ended") {
 		t.Fatal(cola)
 	}
 	b, err := os.ReadFile(hijo)
@@ -492,7 +492,7 @@ func TestAplicarConfirmaElTechoConInspect(t *testing.T) {
 	// docker volvió sin error pero el techo es otro.
 	os.WriteFile(filepath.Join(dir, "inspect"), []byte("1258291200\n"), 0o644)
 	_, err := dk.Aplicar("9", 4096, 0)
-	if err == nil || !strings.Contains(err.Error(), "docker inspect dice 1200 MB") {
+	if err == nil || !strings.Contains(err.Error(), "docker inspect says 1200 MB") {
 		t.Fatal(err)
 	}
 }

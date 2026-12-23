@@ -21,9 +21,9 @@ const PreflightTimeout = 15 * time.Second
 
 // FinPreflight cierra el mensaje de una credencial rota o una red caída. Lo lee un agente:
 // tiene que parar y avisar, no buscar otro camino.
-const FinPreflight = "PARA. No sigas: avisale a quien opera el nodo que renueve la credencial."
+const FinPreflight = "STOP. Do not continue: tell whoever operates the node to renew the credential."
 
-const finPreflightOtro = "PARA. No sigas: avisale a quien opera el nodo, con este mensaje."
+const finPreflightOtro = "STOP. Do not continue: tell whoever operates the node, with this message."
 
 // Códigos estables del preflight.
 const (
@@ -123,7 +123,7 @@ func (p Preflight) Correr(ctx context.Context, w WI) ResultadoPreflight {
 	}
 	prov, ok := ProveedorDe(w.Tracker)
 	if !ok {
-		return p.cerrar(res, []ChequeoPreflight{{Nombre: "tracker", Codigo: PreflightError, Detalle: "proveedor desconocido: " + w.Tracker.Provider}})
+		return p.cerrar(res, []ChequeoPreflight{{Nombre: "tracker", Codigo: PreflightError, Detalle: "unknown provider: " + w.Tracker.Provider}})
 	}
 
 	// El chequeo va por URL y desde /: el git que lleva la credencial no entra al repo que
@@ -143,23 +143,23 @@ func (p Preflight) Correr(ctx context.Context, w WI) ResultadoPreflight {
 	pc, clonQuien := prefijoDueño(w.Worktree)
 	pp, pushQuien := prefijoPush(w.Worktree, p.PushComo)
 	clonArgv, pushArgv := conPrefijo(pc, ls), conPrefijo(pp, ls)
-	cs := []chequeo{{nombre: "clon", como: "git ls-remote origin HEAD como " + clonQuien, argv: clonArgv}}
+	cs := []chequeo{{nombre: "clon", como: "git ls-remote origin HEAD as " + clonQuien, argv: clonArgv}}
 	if p.ContenedorClon != "" {
 		cs[0] = p.clonEnContenedor(ctx, w)
 	}
 	if strings.Join(pushArgv, "\x00") != strings.Join(cs[0].argv, "\x00") {
-		cs = append(cs, chequeo{nombre: "push", como: "git ls-remote origin HEAD como " + pushQuien, argv: pushArgv})
+		cs = append(cs, chequeo{nombre: "push", como: "git ls-remote origin HEAD as " + pushQuien, argv: pushArgv})
 	}
 	rama, err := RamaDestino(w)
 	if err != nil {
 		return p.cerrar(res, []ChequeoPreflight{{Nombre: "rama", Codigo: PreflightError, Detalle: mensajeDe(err)}})
 	}
 	trk := chequeo{nombre: "tracker", argv: prov.PRsDeRama(w, rama)}
-	trk.como = nombreCmd(trk.argv) + " con el env del supervisor"
+	trk.como = nombreCmd(trk.argv) + " with the supervisor env"
 	if env, err := LeerEnvFile(p.EnvFile); err != nil {
-		e := &Error{Codigo: CredencialAusente, Mensaje: "no se pudo leer " + p.EnvFile}
+		e := &Error{Codigo: CredencialAusente, Mensaje: "could not read " + p.EnvFile}
 		if errors.Is(errSys(p.EnvFile), fs.ErrPermission) {
-			e.Mensaje += " (permiso denegado: boxd tiene que correr con sudo para leerlo)"
+			e.Mensaje += " (permission denied: boxd has to run with sudo to read it)"
 			res.NoGuardar = true
 		}
 		trk.errPrevio = e
@@ -185,7 +185,7 @@ func (p Preflight) Correr(ctx context.Context, w WI) ResultadoPreflight {
 // contenedor de los agentes: no depende de que el worktree esté montado en el mismo path.
 func (p Preflight) clonEnContenedor(ctx context.Context, w WI) chequeo {
 	worktree := w.Worktree
-	c := chequeo{nombre: "clon", como: "git ls-remote origin HEAD en el contenedor " + p.ContenedorClon}
+	c := chequeo{nombre: "clon", como: "git ls-remote origin HEAD in container " + p.ContenedorClon}
 	ctx, cancel := context.WithTimeout(ctx, PreflightTimeout)
 	defer cancel()
 	exe := p.Exec
@@ -194,13 +194,13 @@ func (p Preflight) clonEnContenedor(ctx context.Context, w WI) chequeo {
 	}
 	url := urlRemoto(ctx, exe, w)
 	if url == "" {
-		c.errPrevio = &Error{Codigo: PreflightError, Mensaje: "no se pudo leer la URL de origin del worktree " + worktree}
+		c.errPrevio = &Error{Codigo: PreflightError, Mensaje: "could not read the origin URL of worktree " + worktree}
 		return c
 	}
 	c.argv = []string{"docker", "exec"}
 	if p.UsuarioClon != "" {
 		c.argv = append(c.argv, "-u", p.UsuarioClon)
-		c.como += " como " + p.UsuarioClon
+		c.como += " as " + p.UsuarioClon
 	}
 	c.argv = append(c.argv, p.ContenedorClon, "env", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "git", "ls-remote", "--exit-code", "--", url, "HEAD")
 	return c
@@ -238,12 +238,12 @@ func (p Preflight) uno(ctx context.Context, c chequeo) ChequeoPreflight {
 		return ch
 	}
 	if ctx.Err() == context.DeadlineExceeded {
-		ch.Codigo, ch.Detalle = RedCaida, "no respondió en "+strconv.Itoa(int(plazo/time.Second))+" s"
+		ch.Codigo, ch.Detalle = RedCaida, "did not respond within "+strconv.Itoa(int(plazo/time.Second))+" s"
 		return ch
 	}
 	ch.Codigo = ClasificarFallo(salida)
 	ch.Detalle = Saneado(salida)
-	if ch.Detalle == "sin detalle en stderr" {
+	if ch.Detalle == "no detail in stderr" {
 		ch.Detalle = Saneado(err.Error())
 	}
 	return ch
@@ -273,7 +273,7 @@ func (p Preflight) cerrar(res ResultadoPreflight, cs []ChequeoPreflight) Resulta
 	if res.Codigo == PreflightError {
 		fin = finPreflightOtro
 	}
-	res.Mensaje = "el preflight de credenciales falló, " + strings.Join(partes, "; ") + ". " + fin
+	res.Mensaje = "the credential preflight failed, " + strings.Join(partes, "; ") + ". " + fin
 	return res
 }
 
@@ -299,7 +299,7 @@ var (
 	// 401/403 solos: un path como /wt/14013 no es un código HTTP.
 	reHTTPAuth    = regexp.MustCompile(`(^|[^0-9/])40[13]([^0-9]|$)`)
 	marcasAusente = []string{"could not read username", "could not read password", "terminal prompts disabled",
-		"az login", "az devops login", "gh auth login", "no se pudo leer el env", "no credentials"}
+		"az login", "az devops login", "gh auth login", "could not read the supervisor env", "no credentials"}
 )
 
 // ClasificarFallo traduce la salida de git, az o gh a un código estable. Lo que no se
@@ -330,10 +330,10 @@ func ClasificarFallo(salida string) string {
 func prefijoDueño(worktree string) ([]string, string) {
 	if os.Geteuid() == 0 {
 		if uid := dueño(worktree); uid > 0 {
-			return []string{"sudo", "-u", "#" + strconv.Itoa(uid), "-H", "--"}, "uid " + strconv.Itoa(uid) + " (dueño del worktree)"
+			return []string{"sudo", "-u", "#" + strconv.Itoa(uid), "-H", "--"}, "uid " + strconv.Itoa(uid) + " (worktree owner)"
 		}
 	}
-	return nil, "el usuario que corre boxd"
+	return nil, "the user running boxd"
 }
 
 // prefijoPush es la identidad del git push de publicar. Empujar y el preflight usan esta
@@ -348,10 +348,10 @@ func prefijoPush(worktree, pushComo string) ([]string, string) {
 		}
 	}
 	switch {
-	case como == "actual":
-		return nil, "el usuario que corre boxd"
+	case como == "current":
+		return nil, "the user running boxd"
 	case como != "":
-		return []string{"sudo", "-u", como, "-H", "--"}, "el usuario " + como
+		return []string{"sudo", "-u", como, "-H", "--"}, "user " + como
 	}
 	return prefijoDueño(worktree)
 }
@@ -414,7 +414,7 @@ func AnotarPreflight(st Store, id string, r *ResultadoPreflight, ahora time.Time
 func anotarPreflight(w *WI, r *ResultadoPreflight, ahora time.Time) {
 	switch {
 	case r == nil:
-		w.evento(ahora, "preflight", "omitido", "--sin-preflight: no se chequearon las credenciales")
+		w.evento(ahora, "preflight", "omitido", "--skip-preflight: credentials were not checked")
 	case r.OK:
 		w.evento(ahora, "preflight", "ok", "")
 	default:

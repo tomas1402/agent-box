@@ -160,7 +160,7 @@ func TestPreflightRedCaidaPorPlazo(t *testing.T) {
 func TestPreflightErrorDesconocidoNoPideRenovarLaCredencial(t *testing.T) {
 	f := &execFake{salidas: map[string]string{"git": "fatal: 'origin' does not appear to be a git repository"}}
 	r := Preflight{Exec: f.Exec, EnvFile: envSupervisor(t)}.Correr(context.Background(), wiAzure("/tmp/wt"))
-	if r.OK || r.Codigo != PreflightError || strings.Contains(r.Mensaje, "renueve") || !strings.Contains(r.Mensaje, "PARA.") {
+	if r.OK || r.Codigo != PreflightError || strings.Contains(r.Mensaje, "renew") || !strings.Contains(r.Mensaje, "STOP.") {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -285,7 +285,7 @@ func TestPreflightClonEnElContenedorDeLosAgentes(t *testing.T) {
 	if strings.Join(docker, " ") != want {
 		t.Fatalf("argv %q", docker)
 	}
-	if r.OK || r.Codigo != CredencialVencida || !strings.Contains(r.Mensaje, "en el contenedor orca-agent-box") {
+	if r.OK || r.Codigo != CredencialVencida || !strings.Contains(r.Mensaje, "in container orca-agent-box") {
 		t.Fatalf("%+v", r)
 	}
 	// El push sigue chequeándose en el host: es de ahí que empuja publicar.

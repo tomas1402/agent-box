@@ -108,7 +108,7 @@ class Veredicto(unittest.TestCase):
     def test_ac_sin_test_no_es_shipear(self):
         wi = {"tipo": "User Story", "ac": [{"id": "AC1", "texto": "x"}, {"id": "AC2", "texto": "y"}]}
         r = self.v(caja_lista(), wi=wi)
-        self.assertEqual((r["veredicto"], r["chips"]["ac"]["texto"]), ("mirar", "1/2 AC con test"))
+        self.assertEqual((r["veredicto"], r["chips"]["ac"]["texto"]), ("mirar", "1/2 AC with a test"))
 
     def test_sin_leer_nunca_es_verde(self):
         r = sh.veredicto(caja_lista(), None, None, None)
@@ -146,7 +146,7 @@ class Actividad(unittest.TestCase):
     def test_sin_cpu_ni_archivos_mucho_tiempo_es_estancada(self):
         c = {"fase": "trabajando", "actividad": {"etapa": "inactiva", "ultimoCambio": iso(0)},
              "actualizado": iso(1), "metricas": {"viva": True, "cpuPct": 0.1}}
-        self.assertEqual(sh.actividad(c, self.AHORA)["palabra"], "estancada")
+        self.assertEqual(sh.actividad(c, self.AHORA)["palabra"], "stalled")
 
     def test_sin_contenedor_es_apagada(self):
         c = {"fase": "trabajando", "actividad": {"etapa": "codigo"}, "metricas": {"viva": False}}
@@ -156,7 +156,7 @@ class Actividad(unittest.TestCase):
         base = {"fase": "trabajando", "actividad": {"etapa": "inactiva", "ultimoCambio": iso(100)},
                 "metricas": {"viva": True, "cpuPct": 0}}
         self.assertEqual(sh.actividad({**base, "sesionAgente": "working"}, self.AHORA)["tono"], "activo")
-        self.assertEqual(sh.actividad({**base, "sesionAgente": "done"}, self.AHORA)["palabra"], "el agente termino y no publico")
+        self.assertEqual(sh.actividad({**base, "sesionAgente": "done"}, self.AHORA)["palabra"], "the agent finished without publishing")
 
     def test_agente_esperando(self):
         c = {"fase": "trabajando", "actividad": {"etapa": "inactiva", "ultimoCambio": iso(100)},
@@ -203,7 +203,7 @@ class Deploy(unittest.TestCase):
                                T0 + dt.timedelta(minutes=30))
         self.assertEqual(s["paso"], "desplegando")
         self.assertIn("progress deadline", s["texto"])
-        self.assertIn("223 y 224", s["texto"])
+        self.assertIn("223 and 224", s["texto"])
 
     def test_salud_del_servicio_no_de_la_app(self):
         rec = {"web": {"health": "Healthy", "sync": "Synced"}, "api": {"health": "Degraded", "sync": "Synced"}}
@@ -228,7 +228,7 @@ class Deploy(unittest.TestCase):
         d = sh.despliegue(c, {"tipo": "Bug", "env": "QA"}, merges, conf, bumps, {"app": argo(["h/x/api:222-qa"])},
                           T0 + dt.timedelta(minutes=30))
         self.assertIsNone(d["propuesta"])
-        self.assertIn("no lo veo sano", d["tarjeta"]["aviso"])
+        self.assertIn("not seen healthy", d["tarjeta"]["aviso"])
 
     def test_tarjeta_sin_ambiente_configurado_no_propone(self):
         conf = {"repos": {"r": {"servicios": [{"imagen": "api"}], "qa": {"argo": "app"}}}}

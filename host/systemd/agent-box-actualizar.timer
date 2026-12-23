@@ -1,5 +1,5 @@
 [Unit]
-Description=Busca una version nueva de agent-box cada 15 minutos
+Description=Check for a new agent-box version every 15 minutes
 
 [Timer]
 OnBootSec=5min

@@ -81,20 +81,20 @@ type acsArchivo struct {
 func Refinar(st Store, id, archivo string, ahora time.Time) (WI, error) {
 	b, err := os.ReadFile(archivo)
 	if err != nil {
-		return WI{}, &Error{Codigo: "acs", Mensaje: "no se pudo leer el archivo de criterios"}
+		return WI{}, &Error{Codigo: "acs", Mensaje: "could not read the criteria file"}
 	}
 	var a acsArchivo
 	if json.Unmarshal(b, &a) != nil || len(a.ACs) == 0 {
-		return WI{}, &Error{Codigo: "acs", Mensaje: `el archivo es {"acs": ["AC1: ...", ...], "carga": {...}} y trae al menos un criterio`}
+		return WI{}, &Error{Codigo: "acs", Mensaje: `the file is {"acs": ["AC1: ...", ...], "carga": {...}} and has at least one criterion`}
 	}
 	vistos := map[string]bool{}
 	for _, ac := range a.ACs {
 		k := ClaveAC(ac)
 		if k == "" || !reTituloAC.MatchString(ac) {
-			return WI{}, &Error{Codigo: "acs", Mensaje: "cada criterio empieza con AC<n>: y trae texto: " + recortar(ac, 60)}
+			return WI{}, &Error{Codigo: "acs", Mensaje: "every criterion starts with AC<n>: and has text: " + recortar(ac, 60)}
 		}
 		if vistos[k] {
-			return WI{}, &Error{Codigo: "acs", Mensaje: k + " está repetido"}
+			return WI{}, &Error{Codigo: "acs", Mensaje: k + " is repeated"}
 		}
 		vistos[k] = true
 	}
@@ -165,7 +165,7 @@ type planArchivo struct {
 func problemasDePlan(acs []string, p planArchivo, servicios []string) []string {
 	var pr []string
 	if len(p.Journeys) == 0 {
-		return []string{"el plan no tiene journeys"}
+		return []string{"the plan has no journeys"}
 	}
 	porAC := map[string]int{}
 	titulos := map[string]bool{}
@@ -175,25 +175,25 @@ func problemasDePlan(acs []string, p planArchivo, servicios []string) []string {
 			nom = recortar(t, 50)
 		}
 		if strings.TrimSpace(j.Titulo) == "" {
-			pr = append(pr, nom+": sin título")
+			pr = append(pr, nom+": no title")
 			continue
 		}
 		k := ClaveAC(j.Titulo)
 		if !reTituloAC.MatchString(j.Titulo) {
-			pr = append(pr, nom+": el título tiene que ser AC<n>: <texto>")
+			pr = append(pr, nom+": the title has to be AC<n>: <text>")
 		} else {
 			porAC[k]++
 			if porAC[k] > 1 {
-				pr = append(pr, k+": tiene más de un journey (los casos negativos van dentro del mismo journey)")
+				pr = append(pr, k+": has more than one journey (negative cases go inside the same journey)")
 			}
 		}
 		norm := strings.ToLower(strings.Join(strings.Fields(j.Titulo), " "))
 		if titulos[norm] {
-			pr = append(pr, nom+": título duplicado")
+			pr = append(pr, nom+": duplicate title")
 		}
 		titulos[norm] = true
 		if !clasesJourney[j.Clase] {
-			pr = append(pr, nom+": clase tiene que ser funcional, compuesta o carga")
+			pr = append(pr, nom+": clase has to be funcional, compuesta or carga")
 		}
 		stackOK := false
 		for _, s := range j.Stack {
@@ -201,28 +201,28 @@ func problemasDePlan(acs []string, p planArchivo, servicios []string) []string {
 				stackOK = true
 			}
 			if len(servicios) > 0 && !DestinoNoLocal(s) && !contiene(servicios, s) {
-				pr = append(pr, nom+": el servicio "+recortar(s, 40)+" no está en stack.servicios del harness")
+				pr = append(pr, nom+": service "+recortar(s, 40)+" is not in the harness stack.servicios")
 			}
 			if DestinoNoLocal(s) {
-				pr = append(pr, nom+": el stack tiene que ser local, "+recortar(s, 40)+" no lo es")
+				pr = append(pr, nom+": the stack has to be local, "+recortar(s, 40)+" is not")
 			}
 		}
 		if !stackOK {
-			pr = append(pr, nom+": sin stack")
+			pr = append(pr, nom+": no stack")
 		}
 		if j.Clase == "compuesta" && len(j.Stack) < 2 {
-			pr = append(pr, nom+": un journey compuesto cruza al menos dos servicios")
+			pr = append(pr, nom+": a composite journey crosses at least two services")
 		}
 		if len(j.Datos.Fixtures) == 0 && j.Datos.Volumen <= 0 && j.Datos.Tenants <= 0 {
-			pr = append(pr, nom+": sin datos (fixtures, volumen o tenants)")
+			pr = append(pr, nom+": no data (fixtures, volume or tenants)")
 		}
 		if j.Clase == "carga" && j.Umbrales != nil && (j.Umbrales.P95Ms <= 0 || j.Umbrales.ErrorPct < 0) {
-			pr = append(pr, nom+": umbrales inválidos (p95Ms > 0, errorPct >= 0)")
+			pr = append(pr, nom+": invalid thresholds (p95Ms > 0, errorPct >= 0)")
 		}
 	}
 	for _, ac := range acs {
 		if k := ClaveAC(ac); porAC[k] == 0 {
-			pr = append(pr, k+": no tiene journey")
+			pr = append(pr, k+": has no journey")
 		}
 	}
 	conocidos := map[string]bool{}
@@ -231,11 +231,11 @@ func problemasDePlan(acs []string, p planArchivo, servicios []string) []string {
 	}
 	for k := range porAC {
 		if !conocidos[k] {
-			pr = append(pr, k+": el journey es de un criterio que la US no tiene")
+			pr = append(pr, k+": the journey belongs to a criterion the US does not have")
 		}
 	}
 	if p.Effort != nil && (p.Effort.Propuesto <= 0 || strings.TrimSpace(p.Effort.Motivo) == "") {
-		pr = append(pr, "effort: la corrección lleva propuesto > 0 y el motivo")
+		pr = append(pr, "effort: the correction needs propuesto > 0 and the reason")
 	}
 	return pr
 }
@@ -254,7 +254,7 @@ func ValidarPlan(st Store, id string, ahora time.Time) (WI, []string, error) {
 		return WI{}, nil, err
 	}
 	if w.Plan == nil || len(w.Plan.ACs) == 0 {
-		return w, nil, &Error{Codigo: "plan_sin_criterios", Mensaje: "primero boxd refinar --wi " + id + " --acs ARCHIVO con los criterios de la US"}
+		return w, nil, &Error{Codigo: "plan_sin_criterios", Mensaje: "first boxd refine --wi " + id + " --acceptance FILE with the US criteria"}
 	}
 	full, err := rutaDentro(w.Worktree, RutaPlan)
 	if err != nil {
@@ -262,15 +262,15 @@ func ValidarPlan(st Store, id string, ahora time.Time) (WI, []string, error) {
 	}
 	sha, b, err := hashArchivo(full)
 	if err != nil {
-		return w, nil, &Error{Codigo: "plan_ausente", Mensaje: "la caja no escribió " + RutaPlan}
+		return w, nil, &Error{Codigo: "plan_ausente", Mensaje: "the box did not write " + RutaPlan}
 	}
 	var pa planArchivo
 	if json.Unmarshal(b, &pa) != nil {
-		return w, nil, &Error{Codigo: "plan_no_json", Mensaje: RutaPlan + " no es JSON válido"}
+		return w, nil, &Error{Codigo: "plan_no_json", Mensaje: RutaPlan + " is not valid JSON"}
 	}
 	ce := w.cargaEfectiva()
 	if pr := problemasDePlan(w.Plan.ACs, pa, serviciosDe(w)); len(pr) > 0 {
-		w.evento(ahora, "plan", "invalido", fmt.Sprintf("%d problemas", len(pr)))
+		w.evento(ahora, "plan", "invalido", fmt.Sprintf("%d problems", len(pr)))
 		_ = st.Save(w)
 		return w, pr, &Error{Codigo: "plan_invalido", Mensaje: strings.Join(pr, "; ")}
 	}
@@ -300,7 +300,7 @@ func ValidarPlan(st Store, id string, ahora time.Time) (WI, []string, error) {
 // archivo que se validó; la anota quien revisa, desde el host.
 func AnotarPlanVeredicto(st Store, id string, aprobado bool, quien, nota string, ahora time.Time) (WI, error) {
 	if strings.TrimSpace(quien) == "" {
-		return WI{}, &Error{Codigo: "veredicto_sin_autor", Mensaje: "decí quién revisó con --quien"}
+		return WI{}, &Error{Codigo: "veredicto_sin_autor", Mensaje: "say who reviewed with --by"}
 	}
 	soltar, _, err := st.Trabar(id, true)
 	if err != nil {
@@ -312,7 +312,7 @@ func AnotarPlanVeredicto(st Store, id string, aprobado bool, quien, nota string,
 		return WI{}, err
 	}
 	if w.Plan == nil || w.Plan.SHA == "" {
-		return WI{}, &Error{Codigo: "plan_sin_validar", Mensaje: "boxd plan validar --wi " + id + " antes de revisar"}
+		return WI{}, &Error{Codigo: "plan_sin_validar", Mensaje: "boxd plan validate --wi " + id + " before reviewing"}
 	}
 	if cod, det := hashVigente(w); cod != "" {
 		return WI{}, &Error{Codigo: cod, Mensaje: det}
@@ -330,14 +330,14 @@ func AnotarPlanVeredicto(st Store, id string, aprobado bool, quien, nota string,
 func hashVigente(w WI) (codigo, detalle string) {
 	full, err := rutaDentro(w.Worktree, RutaPlan)
 	if err != nil {
-		return "plan_ausente", RutaPlan + " fuera del worktree"
+		return "plan_ausente", RutaPlan + " is outside the worktree"
 	}
 	sha, _, err := hashArchivo(full)
 	if err != nil {
-		return "plan_ausente", "la caja ya no tiene " + RutaPlan
+		return "plan_ausente", "the box no longer has " + RutaPlan
 	}
 	if sha != w.Plan.SHA {
-		return "plan_cambiado", "el plan cambió después de validarlo (" + corto(w.Plan.SHA) + " -> " + corto(sha) + "): boxd plan validar y nueva revisión"
+		return "plan_cambiado", "the plan changed after it was validated (" + corto(w.Plan.SHA) + " -> " + corto(sha) + "): boxd plan validate and a new review"
 	}
 	return "", ""
 }
@@ -349,17 +349,17 @@ func chequearPlan(w WI) (codigo, detalle string) {
 		return "", ""
 	}
 	if w.Plan == nil || w.Plan.SHA == "" {
-		return "plan_sin_validar", "falta el plan de e2e: refinar (boxd refinar), escribir " + RutaPlan + " y boxd plan validar --wi " + w.ID
+		return "plan_sin_validar", "the e2e plan is missing: refine (boxd refine), write " + RutaPlan + " and boxd plan validate --wi " + w.ID
 	}
 	v := w.Plan.Aprobado
 	if v == nil {
-		return "plan_sin_veredicto", "falta la revisión del plan: boxd plan veredicto --wi " + w.ID + " --aprueba --quien NOMBRE"
+		return "plan_sin_veredicto", "the plan review is missing: boxd plan verdict --wi " + w.ID + " --approve --by NAME"
 	}
 	if !v.Aprobado {
-		return "plan_rechazado", "la revisión de " + v.Quien + " rechazó el plan: " + v.Nota
+		return "plan_rechazado", "the review by " + v.Quien + " rejected the plan: " + v.Nota
 	}
 	if v.SHA != w.Plan.SHA {
-		return "plan_viejo", "la revisión es de otra versión del plan"
+		return "plan_viejo", "the review is for another version of the plan"
 	}
 	return hashVigente(w)
 }

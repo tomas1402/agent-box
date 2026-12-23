@@ -49,7 +49,7 @@ func running(t *testing.T, state string) []string {
 
 func reserve(state, status, mem string, cmd ...string) (int, string, string) {
 	var out, errOut bytes.Buffer
-	args := append([]string{"--estado-dir", state, "reserve", "--id", "job-1", "--mem-mb", mem, "--status-file", status, "--"}, cmd...)
+	args := append([]string{"--state-dir", state, "reserve", "--id", "job-1", "--mem-mb", mem, "--status-file", status, "--"}, cmd...)
 	code := Ejecutar(args, &out, &errOut)
 	return code, out.String(), errOut.String()
 }
@@ -151,7 +151,7 @@ func TestReserveBinaryForwardsStdinAndSignals(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(strconv.Itoa(int(sig)), func(t *testing.T) {
 			// Sent to boxd only. The child reads a line from stdin, then waits for the signal.
-			cmd := exec.Command(bin, "--estado-dir", dir, "reserve", "--id", "job-1", "--mem-mb", "1",
+			cmd := exec.Command(bin, "--state-dir", dir, "reserve", "--id", "job-1", "--mem-mb", "1",
 				"--status-file", filepath.Join(dir, "status.json"), "--", "sh", "-c",
 				`trap 'kill $! 2>/dev/null; echo got; exit 9' INT TERM; read line; sleep 30 >/dev/null 2>&1 & echo "$line"; wait`)
 			cmd.Env = append(os.Environ(), "AGENT_BOX_CONF="+os.DevNull)

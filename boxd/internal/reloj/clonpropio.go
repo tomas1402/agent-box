@@ -35,7 +35,7 @@ func (c ClonPropio) argv(worktree string) ([]string, error) {
 		return append(a, c.Contenedor), nil
 	}
 	if os.Geteuid() == 0 && dueño(worktree) <= 0 {
-		return nil, &Error{Codigo: "worktree_enlazado", Mensaje: worktree + " es un `git worktree` de root y boxd no corre git como root sobre un repo ajeno. Usá un clon propio (`git clone URL " + worktree + "`)"}
+		return nil, &Error{Codigo: "worktree_enlazado", Mensaje: worktree + " is a `git worktree` owned by root and boxd does not run git as root on someone else's repo. Use its own clone (`git clone URL " + worktree + "`)"}
 	}
 	pre, _ := prefijoDueño(worktree)
 	return append([]string{}, pre...), nil
@@ -59,10 +59,10 @@ func (c ClonPropio) Convertir(ctx context.Context, w WI) error {
 	defer cancel()
 	out, err := exe(ctx, nil, append(argv, "sh", "-c", guionClonPropio, "clon-propio", w.Worktree, destino, RemotoDeWI(w)))
 	if err != nil {
-		return &Error{Codigo: "worktree_enlazado", Mensaje: w.Worktree + " es un `git worktree` y no se pudo pasar a clon propio: " + Saneado(o(strings.TrimSpace(out), err.Error())) + ". Usá un clon propio (`git clone URL " + w.Worktree + "`)"}
+		return &Error{Codigo: "worktree_enlazado", Mensaje: w.Worktree + " is a `git worktree` and could not be turned into its own clone: " + Saneado(o(strings.TrimSpace(out), err.Error())) + ". Use its own clone (`git clone URL " + w.Worktree + "`)"}
 	}
 	if Enlazado(w.Worktree) {
-		return &Error{Codigo: "worktree_enlazado", Mensaje: w.Worktree + " sigue siendo un `git worktree` después de convertirlo: el contenedor no ve el mismo directorio que boxd"}
+		return &Error{Codigo: "worktree_enlazado", Mensaje: w.Worktree + " is still a `git worktree` after converting it: the container does not see the same directory as boxd"}
 	}
 	return nil
 }

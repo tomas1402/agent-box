@@ -92,7 +92,7 @@ func TestClonPropioFallidoNoTocaNada(t *testing.T) {
 	gitdir := gitClon(t, wt, "rev-parse", "--git-dir")
 	os.WriteFile(filepath.Join(gitdir, "MERGE_HEAD"), []byte(gitClon(t, wt, "rev-parse", "HEAD")+"\n"), 0o644)
 	err := (ClonPropio{}).Convertir(context.Background(), WI{ID: "7", Worktree: wt})
-	if err == nil || !strings.Contains(err.Error(), "a medias") || !strings.Contains(err.Error(), "worktree_enlazado") {
+	if err == nil || !strings.Contains(err.Error(), "half-done") || !strings.Contains(err.Error(), "worktree_enlazado") {
 		t.Fatalf("%v", err)
 	}
 	os.Remove(filepath.Join(gitdir, "MERGE_HEAD"))
@@ -110,7 +110,7 @@ func TestClonPropioVuelveAtrasDespuesDelCambio(t *testing.T) {
 	gitClon(t, clon, "config", "status.showUntrackedFiles", "no") // el clon nuevo no la hereda
 	enlace, _ := os.ReadFile(filepath.Join(wt, ".git"))
 	err := (ClonPropio{}).Convertir(context.Background(), WI{ID: "7", Worktree: wt})
-	if err == nil || !strings.Contains(err.Error(), "git status no da lo mismo") {
+	if err == nil || !strings.Contains(err.Error(), "git status does not give the same") {
 		t.Fatalf("%v", err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(wt, ".git")); string(b) != string(enlace) {
@@ -133,7 +133,7 @@ func TestClonPropioCorreEnElContenedorDeLosAgentes(t *testing.T) {
 		t.Fatal(got)
 	}
 	// El contenedor dijo que sí pero el directorio no cambió.
-	if err == nil || !strings.Contains(err.Error(), "no ve el mismo directorio") {
+	if err == nil || !strings.Contains(err.Error(), "does not see the same directory") {
 		t.Fatalf("%v", err)
 	}
 }

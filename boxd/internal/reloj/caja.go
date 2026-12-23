@@ -42,7 +42,7 @@ func PlanCaja(id, worktree string, p Perfil) (Spec, error) {
 		return Spec{}, err
 	}
 	if worktree == "" || !filepath.IsAbs(worktree) {
-		return Spec{}, &Error{Codigo: "worktree", Mensaje: "el worktree tiene que ser un path absoluto"}
+		return Spec{}, &Error{Codigo: "worktree", Mensaje: "the worktree has to be an absolute path"}
 	}
 	s := Spec{
 		Nombre:       "box-" + id,
@@ -64,7 +64,7 @@ func SpecLimpia(s Spec) error {
 	for _, m := range s.Montajes {
 		bajo := strings.ToLower(m)
 		if strings.Contains(bajo, "docker.sock") || strings.Contains(bajo, "supervisor.env") {
-			return &Error{Codigo: "caja_sucia", Mensaje: "montaje prohibido: " + m}
+			return &Error{Codigo: "caja_sucia", Mensaje: "forbidden mount: " + m}
 		}
 	}
 	for _, e := range s.Env {
@@ -79,7 +79,7 @@ func SpecLimpia(s Spec) error {
 		}
 	}
 	if s.MemoryHighMB <= 0 || s.MemoryHighMB >= s.MemoryMaxMB {
-		return &Error{Codigo: "perfil", Mensaje: "memory.high tiene que ser menor que memory.max"}
+		return &Error{Codigo: "perfil", Mensaje: "memory.high has to be lower than memory.max"}
 	}
 	return nil
 }
@@ -92,7 +92,7 @@ type Sonda interface {
 
 func sondaLimpia(s Sonda, id string) error {
 	if s == nil {
-		return &Error{Codigo: "sonda_ausente", Mensaje: "sin sonda no se corre publicar"}
+		return &Error{Codigo: "sonda_ausente", Mensaje: "publish does not run without a probe"}
 	}
 	env, err := s.Env(id)
 	if err != nil {
@@ -119,10 +119,10 @@ func montajesDeClon(s Sonda, w WI) (codigo, detalle string) {
 	}
 	mont, err := s.Montajes(w.ID)
 	if err != nil {
-		return "caja_sucia", "no se pudieron leer los montajes de la caja: " + mensajeDe(err)
+		return "caja_sucia", "could not read the box mounts: " + mensajeDe(err)
 	}
 	if m := montajeDeGitAjeno(mont, w.Worktree); m != "" {
-		return "caja_sucia", "la caja tiene montado " + m + ": es un .git fuera de su worktree. Una caja de clon propio solo monta su worktree"
+		return "caja_sucia", "the box has " + m + " mounted: it is a .git outside its worktree. An own-clone box only mounts its worktree"
 	}
 	return "", ""
 }

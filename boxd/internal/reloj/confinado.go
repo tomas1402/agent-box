@@ -19,7 +19,7 @@ import (
 // abre con openat y O_NOFOLLOW desde un descriptor de la raíz, así que no hay ventana entre
 // chequear y abrir. Lo que se escribe va a un temporal exclusivo y se renombra.
 
-var errEnlace = errors.New("hay un enlace simbólico en el camino")
+var errEnlace = errors.New("there is a symbolic link in the path")
 
 type raizConf struct {
 	fd   int
@@ -41,7 +41,7 @@ func (r *raizConf) Cerrar() { _ = syscall.Close(r.fd) }
 func partes(rel string) ([]string, error) {
 	rel = filepath.ToSlash(rel)
 	if rel == "" || strings.HasPrefix(rel, "/") || strings.ContainsRune(rel, 0) {
-		return nil, errors.New("ruta inválida: " + rel)
+		return nil, errors.New("invalid path: " + rel)
 	}
 	var out []string
 	for _, p := range strings.Split(rel, "/") {
@@ -49,12 +49,12 @@ func partes(rel string) ([]string, error) {
 		case "", ".":
 			continue
 		case "..":
-			return nil, errors.New("la ruta sale de la raíz: " + rel)
+			return nil, errors.New("the path leaves the root: " + rel)
 		}
 		out = append(out, p)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("ruta inválida: " + rel)
+		return nil, errors.New("invalid path: " + rel)
 	}
 	return out, nil
 }
@@ -136,10 +136,10 @@ func (r *raizConf) Leer(rel string, tope int64) ([]byte, error) {
 		return nil, err
 	}
 	if !st.Mode().IsRegular() {
-		return nil, &os.PathError{Op: "read", Path: f.Name(), Err: errors.New("no es un archivo común")}
+		return nil, &os.PathError{Op: "read", Path: f.Name(), Err: errors.New("not a regular file")}
 	}
 	if st.Size() > tope {
-		return nil, &os.PathError{Op: "read", Path: f.Name(), Err: errors.New("archivo demasiado grande")}
+		return nil, &os.PathError{Op: "read", Path: f.Name(), Err: errors.New("file too large")}
 	}
 	return io.ReadAll(io.LimitReader(f, tope+1))
 }
@@ -256,7 +256,7 @@ func (r *raizConf) BorrarArbol(rel string) error {
 
 func borrarEn(pfd int, nombre string, nivel int) error {
 	if nivel > 64 {
-		return errors.New("árbol demasiado profundo")
+		return errors.New("tree too deep")
 	}
 	err := unlinkat(pfd, nombre, 0)
 	if err == nil || errors.Is(err, syscall.ENOENT) {

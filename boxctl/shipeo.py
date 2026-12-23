@@ -54,14 +54,14 @@ def _run(cmd: list[str], timeout: int = 40) -> tuple[int, str, str]:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return r.returncode, r.stdout, r.stderr
     except FileNotFoundError:
-        return 127, "", f"no esta instalado: {cmd[0]}"
+        return 127, "", f"not installed: {cmd[0]}"
     except subprocess.TimeoutExpired:
         return 124, "", f"timeout ({timeout}s)"
 
 
 def _motivo(err: str) -> str:
     lineas = [l.strip() for l in (err or "").splitlines() if l.strip()]
-    m = re.sub(r"(?i)(bearer|token|pat|password)[=: ]+\S+", r"\1 ***", lineas[-1] if lineas else "sin detalle")
+    m = re.sub(r"(?i)(bearer|token|pat|password)[=: ]+\S+", r"\1 ***", lineas[-1] if lineas else "no detail")
     return m[:120]
 
 
@@ -207,37 +207,37 @@ def actividad(c: dict, ahora: _dt.datetime | None = None) -> dict:
     agente = (c.get("sesionAgente") or "").lower()
 
     if fase == "escalado":
-        return {"palabra": "escalada: necesita destrabar", "tono": "atencion", "desde": c.get("actualizado")}
+        return {"palabra": "escalated: needs unblock", "tono": "atencion", "desde": c.get("actualizado")}
     if fase == "frenado":
-        return {"palabra": f"frenada en {c.get('ultimoGate') or 'un gate'}", "tono": "atencion", "desde": c.get("actualizado")}
+        return {"palabra": f"stopped at {c.get('ultimoGate') or 'a gate'}", "tono": "atencion", "desde": c.get("actualizado")}
     if fase == "listo":
-        return {"palabra": "publicada", "tono": "listo", "desde": c.get("actualizado")}
+        return {"palabra": "published", "tono": "listo", "desde": c.get("actualizado")}
     if fase == "cerrado":
-        return {"palabra": "cerrada (PR mergeado por fuera del reloj)", "tono": "listo", "desde": c.get("actualizado")}
+        return {"palabra": "closed (PR merged outside the clock)", "tono": "listo", "desde": c.get("actualizado")}
     if viva is False:
-        return {"palabra": "caja apagada", "tono": "apagado", "desde": ult}
+        return {"palabra": "box off", "tono": "apagado", "desde": ult}
     if etapa == "publicando":
-        return {"palabra": "publicando (gates de salida)", "tono": "activo", "desde": a.get("desde")}
+        return {"palabra": "publishing (exit gates)", "tono": "activo", "desde": a.get("desde")}
     if etapa == "gates":
-        return {"palabra": f"corriendo {a.get('detalle') or 'gate'}", "tono": "activo", "desde": a.get("desde")}
+        return {"palabra": f"running {a.get('detalle') or 'gate'}", "tono": "activo", "desde": a.get("desde")}
     if agente in ("waiting", "blocked"):
-        return {"palabra": "espera tu respuesta en Orca", "tono": "atencion", "desde": ult}
+        return {"palabra": "waiting for your answer in Orca", "tono": "atencion", "desde": ult}
     if isinstance(cpu, (int, float)) and cpu >= CPU_ACTIVA:
-        return {"palabra": f"procesando ({cpu:.0f}% CPU)", "tono": "activo", "desde": a.get("desde") or ult}
+        return {"palabra": f"processing ({cpu:.0f}% CPU)", "tono": "activo", "desde": a.get("desde") or ult}
     if etapa in ("codigo", "tests", "e2e", "docs") and (quieta is None or quieta < QUIETA_MIN):
-        return {"palabra": {"codigo": "editando codigo", "tests": "escribiendo tests", "e2e": "escribiendo e2e",
-                            "docs": "escribiendo docs"}[etapa], "tono": "activo", "desde": a.get("desde")}
+        return {"palabra": {"codigo": "editing code", "tests": "writing tests", "e2e": "writing e2e",
+                            "docs": "writing docs"}[etapa], "tono": "activo", "desde": a.get("desde")}
     if agente == "working":
-        return {"palabra": "el agente esta trabajando", "tono": "activo", "desde": ult}
+        return {"palabra": "the agent is working", "tono": "activo", "desde": ult}
     if agente == "done" and fase == "trabajando":
-        return {"palabra": "el agente termino y no publico", "tono": "atencion", "desde": ult}
+        return {"palabra": "the agent finished without publishing", "tono": "atencion", "desde": ult}
     if fase == "admitido" or etapa == "sin-cambios":
         if quieta is not None and quieta >= ESTANCADA_MIN:
-            return {"palabra": "admitida y sin arrancar", "tono": "atencion", "desde": ult}
-        return {"palabra": "por arrancar", "tono": "quieto", "desde": ult}
+            return {"palabra": "admitted but not started", "tono": "atencion", "desde": ult}
+        return {"palabra": "about to start", "tono": "quieto", "desde": ult}
     if quieta is not None and quieta >= ESTANCADA_MIN:
-        return {"palabra": "estancada", "tono": "atencion", "desde": ult}
-    return {"palabra": "quieta (pensando o esperando)", "tono": "quieto", "desde": ult}
+        return {"palabra": "stalled", "tono": "atencion", "desde": ult}
+    return {"palabra": "idle (thinking or waiting)", "tono": "quieto", "desde": ult}
 
 
 # --------------------------------------------------------------- veredicto
@@ -247,67 +247,67 @@ def chip_gates(c: dict) -> dict:
     cor = c.get("corrida") or {}
     gates = cor.get("gates") or []
     if not gates:
-        return {"estado": "falta", "texto": "sin corrida"}
+        return {"estado": "falta", "texto": "no run"}
     rojos = [g["nombre"] for g in gates if not g.get("verde")]
     if rojos:
-        return {"estado": "mal", "texto": "rojo: " + ", ".join(rojos)}
+        return {"estado": "mal", "texto": "red: " + ", ".join(rojos)}
     if cor.get("tipo") != "publicar":
-        return {"estado": "duda", "texto": f"{len(gates)} verdes en un paso (no es la corrida de salida)"}
+        return {"estado": "duda", "texto": f"{len(gates)} green in a step (not the exit run)"}
     pre = [g["nombre"] for g in gates if g.get("exit") not in (0, None)]
     if pre:
-        return {"estado": "duda", "texto": f"{len(gates)} verdes; {', '.join(pre)} con fallos preexistentes de la base"}
-    return {"estado": "ok", "texto": f"{len(gates)}/{len(gates)} verdes"}
+        return {"estado": "duda", "texto": f"{len(gates)} green; {', '.join(pre)} with failures already in the base"}
+    return {"estado": "ok", "texto": f"{len(gates)}/{len(gates)} green"}
 
 
 def chip_e2e(ev: dict | None) -> dict:
     if not ev or ev.get("error"):
-        return {"estado": "falta", "texto": (ev or {}).get("error") or "sin leer"}
+        return {"estado": "falta", "texto": (ev or {}).get("error") or "not read"}
     r = ev.get("e2e")
     if not r:
-        return {"estado": "falta", "texto": "sin reporte e2e"}
+        return {"estado": "falta", "texto": "no e2e report"}
     if r["fallaron"]:
-        return {"estado": "mal", "texto": f"{r['fallaron']} fallan de {r['total']}"}
+        return {"estado": "mal", "texto": f"{r['fallaron']} of {r['total']} failing"}
     if not r["pasaron"]:
-        return {"estado": "falta", "texto": "reporte vacio"}
+        return {"estado": "falta", "texto": "empty report"}
     if ev.get("e2eViejo"):
-        return {"estado": "duda", "texto": f"{r['pasaron']} pasan, reporte anterior a la corrida"}
-    return {"estado": "ok", "texto": f"{r['pasaron']} pasan"}
+        return {"estado": "duda", "texto": f"{r['pasaron']} pass, report older than the run"}
+    return {"estado": "ok", "texto": f"{r['pasaron']} pass"}
 
 
 def chip_ac(wi: dict | None, cob: list[dict] | None) -> dict:
     if not wi or wi.get("error"):
-        return {"estado": "falta", "texto": (wi or {}).get("error") or "tarjeta sin leer"}
+        return {"estado": "falta", "texto": (wi or {}).get("error") or "work item not read"}
     if not wi.get("ac"):
-        return {"estado": "duda", "texto": "la tarjeta no tiene AC" if wi.get("tipo") != "Bug" else "bug sin AC"}
+        return {"estado": "duda", "texto": "the work item has no AC" if wi.get("tipo") != "Bug" else "bug without AC"}
     cub = sum(1 for x in cob or [] if x["cubierto"])
     tot = len(wi["ac"])
     if any(x.get("falla") for x in cob or []):
-        return {"estado": "mal", "texto": f"{cub}/{tot}, con un test de AC fallando"}
-    return {"estado": "ok" if cub == tot else "duda", "texto": f"{cub}/{tot} AC con test"}
+        return {"estado": "mal", "texto": f"{cub}/{tot}, with a failing AC test"}
+    return {"estado": "ok" if cub == tot else "duda", "texto": f"{cub}/{tot} AC with a test"}
 
 
 def chip_revision(c: dict, pr: dict | None) -> dict:
     v = c.get("veredicto")
     if not v:
-        return {"estado": "falta", "texto": "sin revisor"}
+        return {"estado": "falta", "texto": "no reviewer"}
     if not v.get("aprobado"):
-        return {"estado": "mal", "texto": "revisor rechazo"}
+        return {"estado": "mal", "texto": "reviewer rejected"}
     head = (pr or {}).get("head")
     if not head:
-        return {"estado": "duda", "texto": f"aprobado {str(v.get('sha'))[:8]}; no veo el commit del PR"}
+        return {"estado": "duda", "texto": f"approved {str(v.get('sha'))[:8]}; the PR commit is not visible"}
     if head != v.get("sha"):
-        return {"estado": "duda", "texto": f"aprobado {str(v.get('sha'))[:8]}, el PR va por {head[:8]}"}
-    return {"estado": "ok", "texto": f"aprobado sobre {head[:8]}"}
+        return {"estado": "duda", "texto": f"approved {str(v.get('sha'))[:8]}, the PR is at {head[:8]}"}
+    return {"estado": "ok", "texto": f"approved on {head[:8]}"}
 
 
 def chip_pr(pr: dict | None, pr_estado: str | None) -> dict:
     if pr:
         if pr.get("borrador"):
-            return {"estado": "duda", "texto": f"PR {pr['id']} en borrador"}
+            return {"estado": "duda", "texto": f"PR {pr['id']} is a draft"}
         if pr.get("estado") == "cambios":
-            return {"estado": "mal", "texto": f"PR {pr['id']}: piden cambios"}
-        return {"estado": "ok", "texto": f"PR {pr['id']} " + ("aprobado" if pr.get("estado") == "aprobado" else "abierto")}
-    return {"estado": "falta", "texto": "sin PR abierto" if pr_estado != "desconocido" else "PR sin leer"}
+            return {"estado": "mal", "texto": f"PR {pr['id']}: changes requested"}
+        return {"estado": "ok", "texto": f"PR {pr['id']} " + ("approved" if pr.get("estado") == "aprobado" else "open")}
+    return {"estado": "falta", "texto": "no open PR" if pr_estado != "desconocido" else "PR not read"}
 
 
 def chip_informe(c: dict, ev: dict | None) -> dict | None:
@@ -315,12 +315,12 @@ def chip_informe(c: dict, ev: dict | None) -> dict | None:
     if not (c.get("reglas") or {}).get("informe"):
         return None
     if not ev or ev.get("error"):
-        return {"estado": "falta", "texto": "informe sin leer"}
+        return {"estado": "falta", "texto": "report not read"}
     if not ev.get("informeHtml"):
-        return {"estado": "falta", "texto": "sin .caja/informe.html"}
+        return {"estado": "falta", "texto": "no .caja/informe.html"}
     if ev.get("informeViejo"):
-        return {"estado": "mal", "texto": "informe.html anterior a la corrida"}
-    return {"estado": "ok", "texto": "informe.html de esta corrida"}
+        return {"estado": "mal", "texto": "informe.html older than the run"}
+    return {"estado": "ok", "texto": "informe.html from this run"}
 
 
 def veredicto(c: dict, wi: dict | None, ev: dict | None, cob: list[dict] | None) -> dict:
@@ -410,7 +410,7 @@ def seguir_ambiente(merge_ts: str | None, imagen: str, bumps: list[dict], argo: 
     """
     ahora = ahora or _ahora()
     if not merge_ts:
-        return {"paso": "sin-merge", "texto": "todavia no mergeado", "tono": "quieto"}
+        return {"paso": "sin-merge", "texto": "not merged yet", "tono": "quieto"}
     t_merge = _ts(merge_ts)
     propios = sorted([b for b in bumps if b.get("imagen") and _sufijo_imagen(b["ref"], imagen)
                       and _ts(b["fecha"]) and _ts(b["fecha"]) >= t_merge], key=lambda b: b["fecha"])
@@ -418,12 +418,12 @@ def seguir_ambiente(merge_ts: str | None, imagen: str, bumps: list[dict], argo: 
     if not propios:
         alerta = espera >= 20
         return {"paso": "construyendo", "tono": "atencion" if alerta else "activo",
-                "texto": (f"mergeado hace {espera:.0f} min y sin imagen nueva: mirar el CI y el registro de imagenes"
-                          if alerta else f"construyendo imagen (mergeado hace {espera:.0f} min)")}
+                "texto": (f"merged {espera:.0f} min ago and no new image: check CI and the image registry"
+                          if alerta else f"building image (merged {espera:.0f} min ago)")}
     b = propios[0]
     if not argo or argo.get("error"):
         return {"paso": "imagen", "build": b["build"], "tono": "atencion",
-                "texto": f"imagen {b['tag']} (inferida); Argo sin leer: {(argo or {}).get('error', '')}".strip()}
+                "texto": f"image {b['tag']} (inferred); Argo not read: {(argo or {}).get('error', '')}".strip()}
     corriendo = build_corriendo(argo.get("imagenes") or [], imagen)
     # La salud que importa es la del Deployment de ese servicio, no la de toda la app.
     rec = (argo.get("recursos") or {}).get(imagen.rsplit("/", 1)[-1])
@@ -436,19 +436,19 @@ def seguir_ambiente(merge_ts: str | None, imagen: str, bumps: list[dict], argo: 
     if not corriendo or max(corriendo) < (b["build"] or 0):
         demora = (ahora - _ts(b["fecha"])).total_seconds() / 60.0
         return {"paso": "imagen", "build": b["build"], "tono": "atencion" if demora >= 15 else "activo",
-                "texto": f"imagen {b['tag']} lista hace {demora:.0f} min; Argo todavia corre "
-                         f"{', '.join(map(str, corriendo)) or 'otra'}"}
+                "texto": f"image {b['tag']} ready {demora:.0f} min ago; Argo still runs "
+                         f"{', '.join(map(str, corriendo)) or 'another'}"}
     if len(corriendo) > 1 or not sano:
-        conviven = f"; {imagen} {' y '.join(map(str, corriendo))} a la vez" if len(corriendo) > 1 else ""
+        conviven = f"; {imagen} {' and '.join(map(str, corriendo))} at the same time" if len(corriendo) > 1 else ""
         return {"paso": "desplegando", "build": b["build"], "tono": "atencion",
-                "texto": f"{imagen} en Argo {estado_txt}{conviven}"}
+                "texto": f"{imagen} in Argo {estado_txt}{conviven}"}
     # El build no lleva el SHA: el primer bump posterior al merge pudo haber arrancado antes.
     # Es seguro si corre un build posterior a ese, o si el bump llego bastante despues del merge.
     seguro = max(corriendo) > (b["build"] or 0) or \
         (_ts(b["fecha"]) - t_merge).total_seconds() / 60.0 >= 2 * BUILD_MIN
     return {"paso": "sano", "build": b["build"], "tono": "listo", "seguro": seguro,
-            "texto": f"{imagen}:{corriendo[-1]} corriendo, Synced/Healthy"
-                     + ("" if seguro else " (inferido: puede ser el build anterior al merge; espero el siguiente)")}
+            "texto": f"{imagen}:{corriendo[-1]} running, Synced/Healthy"
+                     + ("" if seguro else " (inferred: may be the build from before the merge; waiting for the next one)")}
 
 
 def imagen_de_caja(c: dict, conf_repo: dict) -> str | None:
@@ -473,11 +473,11 @@ def despliegue(c: dict, wi: dict | None, merges: dict, conf: dict, bumps: dict, 
     rama = c.get("rama") or ""
     m = merges.get((repo, rama))
     if c.get("pr"):
-        base = {"etapa": "por-aprobar", "texto": "PR abierto esperando aprobacion", "tono": "quieto"}
+        base = {"etapa": "por-aprobar", "texto": "open PR awaiting approval", "tono": "quieto"}
     elif m and m.get("estado") == "abandonado":
-        base = {"etapa": "abandonada", "texto": f"PR {m.get('id')} abandonado", "tono": "apagado"}
+        base = {"etapa": "abandonada", "texto": f"PR {m.get('id')} abandoned", "tono": "apagado"}
     elif not m:
-        base = {"etapa": "sin-pr", "texto": "no veo PR abierto ni mergeado de esta rama", "tono": "atencion"}
+        base = {"etapa": "sin-pr", "texto": "no open or merged PR found for this branch", "tono": "atencion"}
     else:
         base = None
     out = {"ambientes": {}, "tarjeta": None, "propuesta": None, "configurado": bool(cr)}
@@ -490,12 +490,12 @@ def despliegue(c: dict, wi: dict | None, merges: dict, conf: dict, bumps: dict, 
         return out
     if not cr:
         out.update({"etapa": "mergeada", "tono": "quieto",
-                    "texto": f"mergeado (PR {m['id']}); repo {repo} sin mapeo de Argo en despliegue.json"})
+                    "texto": f"merged (PR {m['id']}); repo {repo} has no Argo mapping in despliegue.json"})
         return out
     imagen = imagen_de_caja(c, cr)
     if not imagen:
         out.update({"etapa": "mergeada", "tono": "atencion",
-                    "texto": "mergeado; no se a que imagen va (agregar 'prefijo' en despliegue.json)"})
+                    "texto": "merged; the target image is unknown (add 'prefijo' in despliegue.json)"})
         return out
     etapa, texto, tono = "mergeada", "", "activo"
     for amb in ("qa", "prod"):
@@ -510,7 +510,7 @@ def despliegue(c: dict, wi: dict | None, merges: dict, conf: dict, bumps: dict, 
             continue
         etapa = f"{amb}:{s['paso']}"
         texto, tono = f"{amb.upper()}: {s['texto']}", s["tono"]
-    out.update({"etapa": etapa, "texto": texto or f"mergeado (PR {m['id']})", "tono": tono, "imagen": imagen})
+    out.update({"etapa": etapa, "texto": texto or f"merged (PR {m['id']})", "tono": tono, "imagen": imagen})
     # La tarjeta: adelantada (dice un ambiente al que no llego) o atrasada (llego y no lo dice).
     if wi and not wi.get("error"):
         ca_wi = ambiente_wi(conf, wi.get("tipo") or "")
@@ -532,9 +532,9 @@ def comparar_tarjeta(out: dict, wi: dict, ca_wi: dict) -> None:
     amb_seguro = max(seguros, key=lambda a: rango_amb[a], default=None)
     if amb_seguro and r_tarjeta < rango_amb[amb_seguro]:
         out["propuesta"] = {"campo": ca_wi["campo"], "de": wi.get("env") or "", "a": ca_wi[amb_seguro]}
-        out["tarjeta"]["aviso"] = f"la tarjeta dice '{wi.get('env') or 'vacio'}' y ya esta sano en {amb_seguro.upper()}"
+        out["tarjeta"]["aviso"] = f"the work item says '{wi.get('env') or 'empty'}' and it is already healthy in {amb_seguro.upper()}"
     elif r_tarjeta > llego and r_tarjeta >= rango_amb.get("qa", 0) > 0:
-        out["tarjeta"]["aviso"] = f"la tarjeta dice '{wi.get('env')}' y no lo veo sano en ese ambiente"
+        out["tarjeta"]["aviso"] = f"the work item says '{wi.get('env')}' and it is not seen healthy in that environment"
 
 
 # ---------------------------------------------------- lectores (con red, cache)
@@ -574,14 +574,14 @@ def proyectar_wi(d: dict, conf: dict | None = None) -> dict:
 
 def leer_wi(org: str, wid: str, conf: dict | None = None) -> dict:
     if not re.fullmatch(r"\d+", str(wid)):
-        return {"id": wid, "error": "id no numerico"}
+        return {"id": wid, "error": "id is not numeric"}
     rc, out, err = _run(["az", "boards", "work-item", "show", "--org", org, "--id", str(wid), "-o", "json"])
     if rc != 0:
         return {"id": wid, "error": _motivo(err or out)}
     try:
         return proyectar_wi(json.loads(out), conf)
     except ValueError:
-        return {"id": wid, "error": "respuesta ilegible"}
+        return {"id": wid, "error": "unreadable response"}
 
 
 def proyectar_merges(salida: str) -> dict:
@@ -607,7 +607,7 @@ def leer_merges(org: str, project: str, repo: str, rama_qa: str = "qa", rama_pro
     try:
         crudo = json.loads(out or "[]")
     except ValueError:
-        return {"error": "respuesta ilegible"}
+        return {"error": "unreadable response"}
     porrama = proyectar_merges(json.dumps([p for p in crudo if (p.get("targetRefName") or "").endswith("/" + rama_qa)]))
     # Release qa -> main: un cambio esta en prod (rama) cuando un PR qa->main se completo despues de su merge.
     releases = sorted([p.get("closedDate") for p in crudo if p.get("status") == "completed"
@@ -639,11 +639,11 @@ def leer_bumps(org: str, project: str, repo: str, path: str) -> list[dict] | dic
 def leer_argo(app: str) -> dict:
     rc, out, err = _run(["argocd", "app", "get", app, "--grpc-web", "-o", "json"], timeout=40)
     if rc != 0 or not out.strip():
-        return {"error": _motivo(err) if err else "argocd vacio (red o sesion)"}
+        return {"error": _motivo(err) if err else "empty argocd output (network or session)"}
     try:
         d = json.loads(out)
     except ValueError:
-        return {"error": "respuesta ilegible"}
+        return {"error": "unreadable response"}
     s = d.get("status") or {}
     hist = s.get("history") or []
     return {"sync": (s.get("sync") or {}).get("status"), "health": (s.get("health") or {}).get("status"),
@@ -662,7 +662,7 @@ def leer_evidencia(c: dict, ssh: str | None) -> dict:
     wt = c.get("worktree") or ""
     rel = c.get("e2e") or ".caja/e2e.json"
     if not wt or ".." in rel.split("/") or rel.startswith("/"):
-        return {"error": "sin worktree"}
+        return {"error": "no worktree"}
     archivos = {"e2e": f"{wt.rstrip('/')}/{rel}", "test": f"{wt.rstrip('/')}/.caja/test.json"}
     script = "; ".join(f"echo '@@{k}'; stat -c %Y {shlex.quote(p)} 2>/dev/null || stat -f %m {shlex.quote(p)} 2>/dev/null; "
                        f"cat {shlex.quote(p)} 2>/dev/null" for k, p in archivos.items())
@@ -677,7 +677,7 @@ def leer_evidencia(c: dict, ssh: str | None) -> dict:
         cmd = ["sh", "-c", script]
     rc, out, err = _run(cmd, timeout=40)
     if rc == 255:
-        return {"error": "sin respuesta por ssh"}
+        return {"error": "no response over ssh"}
     partes = {}
     for bloque in out.split("@@")[1:]:
         k, _, resto = bloque.partition("\n")
@@ -777,7 +777,7 @@ def leer_conf(path: Path | None = None) -> dict:
 def es_medicion(c: dict) -> bool:
     """Cajas que miden la base (no son un WI): fuera del flujo."""
     t = (c.get("titulo") or "").lower()
-    return t.startswith("base ") or "no es un work item" in t
+    return t.startswith("base ") or "no es un work item" in t or "not a work item" in t
 
 
 class Seguimiento:
@@ -931,7 +931,7 @@ class Seguimiento:
             else:
                 c["shipeo"] = None
                 c["deploy"] = None
-        apps = [{"app": a, **(v or {"error": "sin leer"})} for a, v in argo.items()]
+        apps = [{"app": a, **(v or {"error": "not read"})} for a, v in argo.items()]
         return {"argo": apps, "avisos": avisos, "configurado": bool(self.conf.get("repos"))}
 
     def detalle(self, nodo: str, wid: str, cajas: list[dict]) -> dict | None:

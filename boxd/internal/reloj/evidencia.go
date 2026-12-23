@@ -35,7 +35,7 @@ func PayloadVinculo(urlAdjunto, nombre string) string {
 		"op": "add", "path": "/relations/-",
 		"value": map[string]any{
 			"rel": "AttachedFile", "url": urlAdjunto,
-			"attributes": map[string]string{"name": nombre, "comment": "reporte e2e del reloj"},
+			"attributes": map[string]string{"name": nombre, "comment": "clock e2e report"},
 		},
 	}})
 	return string(b)
@@ -87,7 +87,7 @@ func adjuntarE2E(ctx context.Context, w WI, prov Proveedor, sal Salida, ruta, he
 	// archivo del host. Se leen los bytes una vez, confinado, y se sube una copia de boxd.
 	datos, err := leerArtefacto(ruta)
 	if err != nil {
-		return "", &Error{Codigo: "adjunto", Mensaje: "el reporte e2e no se pudo leer como archivo del worktree: " + err.Error()}
+		return "", &Error{Codigo: "adjunto", Mensaje: "the e2e report could not be read as a worktree file: " + err.Error()}
 	}
 	tmp, err := os.CreateTemp("", "boxd-adjunto-*.json")
 	if err != nil {
@@ -108,7 +108,7 @@ func adjuntarE2E(ctx context.Context, w WI, prov Proveedor, sal Salida, ruta, he
 		return "", err
 	}
 	if !strings.HasPrefix(url, "http") {
-		return "", &Error{Codigo: "adjunto", Mensaje: "la subida no devolvió una url"}
+		return "", &Error{Codigo: "adjunto", Mensaje: "the upload did not return a url"}
 	}
 	if _, err := ej.Correr(ctx, pa.AdjuntoVincular(w, url, nombre)); err != nil {
 		return "", err
@@ -124,16 +124,16 @@ func tablaPorAC(w WI, final map[string]string) string {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("<p><b>Criterios de aceptación</b></p><table><tr><th>AC</th><th>Journey</th><th>Rojo inicial</th><th>Verde final</th></tr>")
+	b.WriteString("<p><b>Acceptance criteria</b></p><table><tr><th>AC</th><th>Journey</th><th>Initial red</th><th>Final green</th></tr>")
 	for _, j := range w.Plan.Journeys {
 		k := ClaveAC(j.Titulo)
 		rojo := "no"
 		if h := w.Historial[k]; h != nil && h.Rojo {
-			rojo = "sí"
+			rojo = "yes"
 		}
 		verde := "no"
 		if final[k] == "passed" {
-			verde = "sí"
+			verde = "yes"
 		}
 		fmt.Fprintf(&b, "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>",
 			html.EscapeString(k), html.EscapeString(recortar(j.Titulo, 160)), rojo, verde)

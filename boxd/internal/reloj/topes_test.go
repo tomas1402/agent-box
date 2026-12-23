@@ -71,7 +71,7 @@ func TestTechoQueNoSePuedePonerAvisaYNoFrenaElGate(t *testing.T) {
 	if _, err := d.Aplicar("1", 2048, 0); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(aviso, "box-1 sigue sin techo") {
+	if !strings.Contains(aviso, "box-1 still has no CPU") {
 		t.Fatalf("aviso = %q", aviso)
 	}
 }

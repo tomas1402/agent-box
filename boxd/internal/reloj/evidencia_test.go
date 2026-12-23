@@ -63,13 +63,13 @@ func TestPublicarAdjuntaElReporteYComentaTablaPorAC(t *testing.T) {
 		}
 	}
 	// Las dos frases son contrato: herramientas de afuera las buscan en el comentario.
-	if !strings.Contains(txt, "Reloj 123: gates en verde") || !strings.Contains(txt, "E2E: 2 pasaron, ninguno salteado") {
+	if !strings.Contains(txt, "Clock 123: gates green") || !strings.Contains(txt, "E2E: 2 passed, none skipped") {
 		t.Fatalf("frases rotas: %s", txt)
 	}
 	for _, quiero := range []string{
-		"<th>AC</th><th>Journey</th><th>Rojo inicial</th><th>Verde final</th>",
-		"<td>AC1</td><td>AC1: el usuario ve sus pedidos</td><td>sí</td><td>sí</td>",
-		"<td>AC2</td><td>AC2: no ve los de otro tenant</td><td>no</td><td>sí</td>",
+		"<th>AC</th><th>Journey</th><th>Initial red</th><th>Final green</th>",
+		"<td>AC1</td><td>AC1: el usuario ve sus pedidos</td><td>yes</td><td>yes</td>",
+		"<td>AC2</td><td>AC2: no ve los de otro tenant</td><td>no</td><td>yes</td>",
 	} {
 		if !strings.Contains(txt, quiero) {
 			t.Fatalf("falta %q en %s", quiero, txt)

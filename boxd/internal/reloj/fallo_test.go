@@ -37,7 +37,7 @@ Failed!  - Failed:     1, Passed:   120`
 		{"oom del cgroup", 1, "algo", true, CausaMemoria, nil},
 		{"exit 137", 137, "Killed", false, CausaMemoria, nil},
 		{"heap de node", 134, "FATAL ERROR: Reached heap limit Allocation failed - JavaScript heap out of memory", false, CausaMemoria, nil},
-		{"plazo", 124, "corriendo\n[boxd] el gate pasó su plazo y se cortó", false, CausaTimeout, nil},
+		{"plazo", 124, "corriendo\n[boxd] the gate exceeded its time limit and was cut off", false, CausaTimeout, nil},
 		{"jest", 1, jest, false, CausaCodigo, []string{"Pedido › rechaza sin cantidad", "Pedido › calcula el total"}},
 		{"vitest", 1, vitest, false, CausaCodigo, []string{"src/b.test.ts > Carrito > suma el total", "src/b.test.ts > Carrito > vacia"}},
 		{"dotnet", 1, dotnet, false, CausaCodigo, []string{"Acme.Tests.OrderTests.PlacesOrder"}},
@@ -66,15 +66,15 @@ Failed!  - Failed:     1, Passed:   120`
 
 func TestDiagnosticoEnCastellano(t *testing.T) {
 	f := Fallo{Gate: "test", Causa: CausaCodigo, Tests: []string{"A", "B", "C", "D"}}
-	if d := Diagnosticar(f, 0); d != "Fallaron 4 tests: A, B, C y 1 más" {
+	if d := Diagnosticar(f, 0); d != "4 tests failed: A, B, C and 1 more" {
 		t.Fatal(d)
 	}
 	f = Fallo{Gate: "test", Causa: CausaCodigo, Tests: []string{"A", "B", "C"}}
-	if d := Diagnosticar(f, 0); d != "Fallaron 3 tests: A, B, C" {
+	if d := Diagnosticar(f, 0); d != "3 tests failed: A, B, C" {
 		t.Fatal(d)
 	}
 	f = Fallo{Gate: "test", Causa: CausaMemoria, Reintentos: 1, PedidoMB: 5324}
-	if d := Diagnosticar(f, 4198); d != "Se quedó sin memoria dos veces: el gate pide 5,2 GB y el nodo tiene 4,1 libres" {
+	if d := Diagnosticar(f, 4198); d != "Ran out of memory twice: the gate asks for 5.2 GB and the node has 4.1 free" {
 		t.Fatal(d)
 	}
 	f = Fallo{Gate: "build", Causa: CausaCodigo, Exit: 2, Salida: "x\nerror TS2304: Cannot find name 'y'.\n"}

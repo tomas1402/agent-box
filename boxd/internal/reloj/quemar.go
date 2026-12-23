@@ -101,7 +101,7 @@ func contenidoEnDestino(ctx context.Context, q Quemador, repo string, w WI, sha 
 	if comandoArgv(ctx, gitNeutro(repo, "merge-base", "--is-ancestor", sha, punta)).Run() != nil {
 		return ""
 	}
-	return "HEAD está contenido en origin/" + w.PRTarget + " (ls-remote)"
+	return "HEAD is contained in origin/" + w.PRTarget + " (ls-remote)"
 }
 
 func (q Quemador) ahora() time.Time {
@@ -115,15 +115,15 @@ func (q Quemador) ahora() time.Time {
 func (q Quemador) raiz() (string, error) {
 	r := strings.TrimSpace(q.Raiz)
 	if r == "" {
-		return "", &Error{Codigo: "sin_raiz", Mensaje: "falta raiz-worktrees (o WORKSPACE en /etc/agent-box/box.env): sin ella boxd no borra nada"}
+		return "", &Error{Codigo: "sin_raiz", Mensaje: "worktrees-root is missing (or WORKSPACE in /etc/agent-box/box.env): without it boxd deletes nothing"}
 	}
 	r = filepath.Clean(r)
 	if !filepath.IsAbs(r) || strings.Count(r, string(os.PathSeparator)) < 2 {
-		return "", &Error{Codigo: "raiz_invalida", Mensaje: "la raíz de los worktrees tiene que ser absoluta y de al menos dos niveles: " + r}
+		return "", &Error{Codigo: "raiz_invalida", Mensaje: "the worktrees root has to be absolute and at least two levels deep: " + r}
 	}
 	real, err := filepath.EvalSymlinks(r)
 	if err != nil {
-		return "", &Error{Codigo: "raiz_invalida", Mensaje: "no existe la raíz de los worktrees " + r}
+		return "", &Error{Codigo: "raiz_invalida", Mensaje: "the worktrees root does not exist " + r}
 	}
 	return real, nil
 }
@@ -144,10 +144,10 @@ func reToken(id string) *regexp.Regexp {
 func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool) (PlanQuema, error) {
 	p := PlanQuema{WI: w.ID, Fase: w.Fase}
 	if w.Quemada {
-		return p, &Error{Codigo: "ya_quemada", Mensaje: "la caja " + w.ID + " ya se quemó el " + w.QuemadaTS}
+		return p, &Error{Codigo: "ya_quemada", Mensaje: "box " + w.ID + " was already burned on " + w.QuemadaTS}
 	}
 	if !permitirFase && w.Fase != Cerrado {
-		return p, &Error{Codigo: "no_cerrada", Mensaje: "solo se quema una caja cerrada (PR mergeado confirmado por el tracker): `boxd cerrar --wi " + w.ID + "` primero"}
+		return p, &Error{Codigo: "no_cerrada", Mensaje: "only a closed box can be burned (merged PR confirmed by the tracker): run `boxd close --wi " + w.ID + "` first"}
 	}
 	raiz, err := q.raiz()
 	if err != nil {
@@ -166,11 +166,11 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 		if _, err := os.Lstat(limpio); err == nil {
 			real, err := filepath.EvalSymlinks(limpio)
 			if err != nil || !hijoDirecto(raiz, real) {
-				return p, &Error{Codigo: "fuera_de_raiz", Mensaje: "el worktree " + limpio + " no es un hijo directo de " + raiz + ": no se borra"}
+				return p, &Error{Codigo: "fuera_de_raiz", Mensaje: "worktree " + limpio + " is not a direct child of " + raiz + ": not deleting it"}
 			}
 			for _, o := range todos {
 				if o.ID != w.ID && !o.Quemada && filepath.Clean(o.Worktree) == limpio {
-					return p, &Error{Codigo: "worktree_compartido", Mensaje: "el worktree " + limpio + " también es del WI " + o.ID + ": no se borra"}
+					return p, &Error{Codigo: "worktree_compartido", Mensaje: "worktree " + limpio + " also belongs to WI " + o.ID + ": not deleting it"}
 				}
 			}
 			wt = real
@@ -183,12 +183,12 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 			// Solo se deja borrar un directorio vacío (o con nada más que .caja).
 			ents, e := os.ReadDir(wt)
 			if e != nil {
-				bloquear("git", "no se pudo leer el worktree: "+e.Error())
+				bloquear("git", "could not read the worktree: "+e.Error())
 				return p, nil
 			}
 			for _, x := range ents {
 				if x.Name() != ".caja" {
-					bloquear("git", "el worktree no tiene .git y tiene archivos (el primero: "+x.Name()+"): boxd no puede saber si hay trabajo sin publicar")
+					bloquear("git", "the worktree has no .git and has files (the first: "+x.Name()+"): boxd cannot know if there is unpublished work")
 					return p, nil
 				}
 			}
@@ -201,17 +201,17 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 			ent := q.entrega(st)
 			leido, u, err := st.leerGit(w)
 			if err != nil {
-				bloquear("git", "no se pudo leer el repo del worktree: "+mensajeDe(err))
+				bloquear("git", "could not read the worktree repo: "+mensajeDe(err))
 				return p, nil
 			}
 			repoObs := ent.repoDe(w)
 			if _, err := ent.importar(ctx, w, false); err != nil {
-				bloquear("git", "boxd no tiene el commit "+recortarSHA(leido.SHA)+" de la caja y no lo pudo traer: "+mensajeDe(err))
+				bloquear("git", "boxd does not have commit "+recortarSHA(leido.SHA)+" of the box and could not fetch it: "+mensajeDe(err))
 				return p, nil
 			}
 			cambios, err := estadoArbol(ctx, repoObs, wt, leido.SHA, true, excluirDe(repoObs, u))
 			if err != nil {
-				bloquear("git", "no se pudo comparar el worktree con su commit: "+mensajeDe(err))
+				bloquear("git", "could not compare the worktree with its commit: "+mensajeDe(err))
 				return p, nil
 			}
 			var sucio []string
@@ -222,7 +222,7 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 				sucio = append(sucio, c.ruta)
 			}
 			if len(sucio) > 0 {
-				bloquear("cambios_sin_publicar", "hay "+strconv.Itoa(len(sucio))+" archivos sin commitear en el worktree (el primero: "+sucio[0]+")")
+				bloquear("cambios_sin_publicar", "there are "+strconv.Itoa(len(sucio))+" uncommitted files in the worktree (the first: "+sucio[0]+")")
 				return p, nil
 			}
 			// Lo que está solo en stage (el archivo del worktree volvió a ser el del commit)
@@ -233,7 +233,7 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 				return p, nil
 			}
 			if len(staged) > 0 {
-				bloquear("cambios_sin_publicar", "hay "+strconv.Itoa(len(staged))+" archivos con cambios en stage sin commitear (el primero: "+staged[0]+")")
+				bloquear("cambios_sin_publicar", "there are "+strconv.Itoa(len(staged))+" files with staged uncommitted changes (the first: "+staged[0]+")")
 				return p, nil
 			}
 			head := leido.SHA
@@ -246,22 +246,22 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 			p.Rama = leido.Rama
 			switch {
 			case head != "" && head == w.HeadMergeado:
-				p.Verificado = "HEAD es el commit del PR mergeado que confirmó el tracker"
+				p.Verificado = "HEAD is the commit of the merged PR the tracker confirmed"
 			default:
 				// La prueba sale del remoto de verdad (ls-remote a la URL del harness), no de
 				// los refs/remotes del clon, que escribe el agente.
 				if q.Remoto != nil && p.Rama != "" && q.Remoto(ctx, w, p.Rama) == head {
-					p.Verificado = "HEAD es la punta de origin/" + p.Rama + " (ls-remote)"
+					p.Verificado = "HEAD is the tip of origin/" + p.Rama + " (ls-remote)"
 				} else if q.Remoto != nil && w.Rama != "" && w.Rama != p.Rama && q.Remoto(ctx, w, w.Rama) == head {
 					// El push salió del repo de boxd a la rama del estado: el clon de la
 					// caja no se entera, y su rama local puede llamarse distinto.
-					p.Verificado = "HEAD es la punta de origin/" + w.Rama + " (ls-remote)"
+					p.Verificado = "HEAD is the tip of origin/" + w.Rama + " (ls-remote)"
 				} else if d := contenidoEnDestino(ctx, q, repoObs, w, head); d != "" {
 					p.Verificado = d
 				}
 			}
 			if p.Verificado == "" {
-				bloquear("rama_sin_publicar", "el commit "+recortarSHA(head)+" del worktree no está en el remoto ni es el del PR mergeado")
+				bloquear("rama_sin_publicar", "commit "+recortarSHA(head)+" of the worktree is not on the remote and is not the one of the merged PR")
 				return p, nil
 			}
 		}
@@ -274,16 +274,16 @@ func (q Quemador) Planear(ctx context.Context, st Store, w WI, permitirFase bool
 				p.Rama, p.Clon = w.Rama, clon
 				switch {
 				case punta == w.HeadMergeado:
-					p.Verificado = "la rama local apunta al commit del PR mergeado que confirmó el tracker"
+					p.Verificado = "the local branch points to the commit of the merged PR the tracker confirmed"
 				default:
 					if d := contenidoEnDestino(ctx, q, st.Repo(w.ID), w, punta); d != "" {
-						p.Verificado = "la punta de la rama local: " + d
+						p.Verificado = "the tip of the local branch: " + d
 					} else if q.Remoto != nil && q.Remoto(ctx, WI{ID: w.ID, Worktree: filepath.Dir(clon)}, w.Rama) == punta {
-						p.Verificado = "la rama local es la punta de origin/" + w.Rama + " (ls-remote)"
+						p.Verificado = "the local branch is the tip of origin/" + w.Rama + " (ls-remote)"
 					}
 				}
 				if p.Verificado == "" {
-					bloquear("rama_sin_publicar", "el worktree ya no está, pero la rama local "+w.Rama+" de "+w.Tracker.Repo+" está en "+recortarSHA(punta)+", que no está en el remoto ni es el commit del PR mergeado")
+					bloquear("rama_sin_publicar", "the worktree is gone, but local branch "+w.Rama+" of "+w.Tracker.Repo+" is at "+recortarSHA(punta)+", which is not on the remote and is not the commit of the merged PR")
 					return p, nil
 				}
 			}
@@ -313,7 +313,7 @@ func recortarSHA(s string) string {
 	if len(s) > 10 {
 		return s[:10]
 	}
-	return o(s, "(sin HEAD)")
+	return o(s, "(no HEAD)")
 }
 
 // restosConocidos es la lista CERRADA de lo que se borra fuera del worktree. boxd mismo no
@@ -372,7 +372,7 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 		return PlanQuema{WI: id}, err
 	}
 	if ocupado {
-		return PlanQuema{WI: id}, &Error{Codigo: "en_curso", Mensaje: "boxd está corriendo algo sobre " + id}
+		return PlanQuema{WI: id}, &Error{Codigo: "en_curso", Mensaje: "boxd is running something on " + id}
 	}
 	defer suelta()
 	p, err := q.Planear(ctx, st, w, permitirFase)
@@ -385,7 +385,7 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 			w.evento(q.ahora(), "quemar", "bloqueada", p.Bloqueo.Motivo)
 			_ = st.Save(w)
 		}
-		return p, &Error{Codigo: p.Bloqueo.Codigo, Mensaje: "no se quema " + id + ": " + p.Bloqueo.Motivo + ". Queda cerrable con cambios sin publicar: publicalos o descartalos a mano"}
+		return p, &Error{Codigo: p.Bloqueo.Codigo, Mensaje: "not burning " + id + ": " + p.Bloqueo.Motivo + ". It stays closeable with unpublished changes: publish them or discard them by hand"}
 	}
 	if !aplicar {
 		return p, nil
@@ -396,7 +396,7 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 	}
 	if p.Contenedor != "" {
 		if err := q.Docker.Quitar(ctx, id); err != nil {
-			p.Errores = append(p.Errores, "contenedor: "+err.Error())
+			p.Errores = append(p.Errores, "container: "+err.Error())
 		}
 	}
 	if p.Worktree != "" {
@@ -404,7 +404,7 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 		if real, err := filepath.EvalSymlinks(p.Worktree); err == nil {
 			if hijoDirecto(raiz, real) {
 				if err := os.RemoveAll(real); err != nil {
-					p.Errores = append(p.Errores, "borrar worktree: "+err.Error())
+					p.Errores = append(p.Errores, "delete worktree: "+err.Error())
 				}
 			}
 		}
@@ -412,10 +412,10 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 		// correr git en ese clon: en el modelo viejo la caja lo tuvo montado con escritura.
 		if p.Clon != "" && filepath.Dir(p.enlace) == "worktrees" {
 			if r, err := abrirRaiz(p.Clon); err != nil {
-				p.Errores = append(p.Errores, "entrada del worktree en el clon: "+err.Error())
+				p.Errores = append(p.Errores, "worktree entry in the clone: "+err.Error())
 			} else {
 				if err := r.BorrarArbol(p.enlace); err != nil {
-					p.Errores = append(p.Errores, "entrada del worktree en el clon: "+err.Error())
+					p.Errores = append(p.Errores, "worktree entry in the clone: "+err.Error())
 				}
 				r.Cerrar()
 			}
@@ -423,12 +423,12 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 	}
 	if p.Rama != "" && p.Clon != "" && !ramasProtegidas[p.Rama] && p.Rama != w.PRTarget {
 		if err := borrarRamaLocal(p.Clon, p.Rama); err != nil {
-			p.Errores = append(p.Errores, "rama local: "+err.Error())
+			p.Errores = append(p.Errores, "local branch: "+err.Error())
 		}
 	}
 	if p.Repo != "" && p.Repo == st.Repo(id) {
 		if err := os.RemoveAll(p.Repo); err != nil {
-			p.Errores = append(p.Errores, "repo de boxd: "+err.Error())
+			p.Errores = append(p.Errores, "boxd repo: "+err.Error())
 		}
 		_ = os.Remove(p.Repo + ".bundle")
 	}
@@ -437,18 +437,18 @@ func (q Quemador) Quemar(ctx context.Context, st Store, id string, aplicar, perm
 		rel, err := filepath.Rel(ws, r)
 		ok := err == nil && rel == filepath.Join("_capturas", id)
 		if !ok {
-			p.Errores = append(p.Errores, "resto fuera del workspace, no se borra: "+r)
+			p.Errores = append(p.Errores, "leftover outside the workspace, not deleted: "+r)
 			continue
 		}
 		if err := os.RemoveAll(r); err != nil {
-			p.Errores = append(p.Errores, "resto: "+err.Error())
+			p.Errores = append(p.Errores, "leftover: "+err.Error())
 		}
 	}
 	ts := q.ahora().Format(time.RFC3339)
 	lapida := WI{ID: w.ID, Fase: w.Fase, PR: w.PR, Modelo: w.Modelo, Quemada: true, QuemadaTS: ts, Actualizado: ts}
-	detalle := "contenedor, worktree, rama local y restos borrados"
+	detalle := "container, worktree, local branch and leftovers deleted"
 	if len(p.Errores) > 0 {
-		detalle += "; con errores: " + strings.Join(p.Errores, "; ")
+		detalle += "; with errors: " + strings.Join(p.Errores, "; ")
 	}
 	lapida.evento(q.ahora(), "quemar", "quemada", detalle)
 	if err := st.Save(lapida); err != nil {

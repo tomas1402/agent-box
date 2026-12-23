@@ -170,8 +170,8 @@ func contieneAlguna(b string, ms []string) bool {
 // MarcaPlazo es la línea que los runners agregan a la salida cuando cortan un gate por plazo.
 // MarcaSinConfirmar la acompaña si boxd no pudo confirmar que los procesos del gate terminaron.
 const (
-	MarcaPlazo        = "[boxd] el gate pasó su plazo"
-	MarcaSinConfirmar = "NO se pudo confirmar que sus procesos terminaron"
+	MarcaPlazo        = "[boxd] the gate exceeded its time limit"
+	MarcaSinConfirmar = "could NOT confirm that its processes ended"
 )
 
 // ClasificarGate dice por qué falló un gate. oom es la evidencia de afuera del gate: docker
@@ -202,9 +202,9 @@ func ClasificarGate(exit int, salida string, oom bool) (string, []string) {
 	return CausaDesconocida, nil
 }
 
-// gb muestra megas como gigas con coma decimal: 5324 -> "5,2 GB".
+// gb muestra megas como gigas: 5324 -> "5.2 GB".
 func gb(mb int) string {
-	return strings.Replace(strconv.FormatFloat(float64(mb)/1024, 'f', 1, 64), ".", ",", 1) + " GB"
+	return strconv.FormatFloat(float64(mb)/1024, 'f', 1, 64) + " GB"
 }
 
 // ultimaUtil es la última línea con algo, recortada, para el diagnóstico.
@@ -218,7 +218,7 @@ func ultimaUtil(s string) string {
 			return t
 		}
 	}
-	return "sin salida"
+	return "no output"
 }
 
 // Diagnosticar arma la línea en castellano que lee una persona. libresMB es la memoria
@@ -231,42 +231,42 @@ func Diagnosticar(f Fallo, libresMB int) string {
 			nombres := f.Tests
 			resto := ""
 			if n > 3 {
-				nombres, resto = f.Tests[:3], fmt.Sprintf(" y %d más", n-3)
+				nombres, resto = f.Tests[:3], fmt.Sprintf(" and %d more", n-3)
 			}
 			if n == 1 {
-				return "Falló 1 test: " + nombres[0]
+				return "1 test failed: " + nombres[0]
 			}
-			return fmt.Sprintf("Fallaron %d tests: %s%s", n, strings.Join(nombres, ", "), resto)
+			return fmt.Sprintf("%d tests failed: %s%s", n, strings.Join(nombres, ", "), resto)
 		}
-		return fmt.Sprintf("El gate %s falló por el código (exit %d): %s", f.Gate, f.Exit, ultimaUtil(f.Salida))
+		return fmt.Sprintf("Gate %s failed because of the code (exit %d): %s", f.Gate, f.Exit, ultimaUtil(f.Salida))
 	case CausaMemoria:
 		pide := ""
 		if f.PedidoMB > 0 {
-			pide = " el gate pide " + gb(f.PedidoMB)
+			pide = " the gate asks for " + gb(f.PedidoMB)
 		}
 		libres := ""
 		if libresMB > 0 {
-			libres = " y el nodo tiene " + strings.TrimSuffix(gb(libresMB), " GB") + " libres"
+			libres = " and the node has " + strings.TrimSuffix(gb(libresMB), " GB") + " free"
 		}
 		if dos {
-			return strings.TrimSpace("Se quedó sin memoria dos veces:" + pide + libres)
+			return strings.TrimSpace("Ran out of memory twice:" + pide + libres)
 		}
-		return strings.TrimSpace("Se quedó sin memoria:" + pide + libres)
+		return strings.TrimSpace("Ran out of memory:" + pide + libres)
 	case CausaTimeout:
-		d := "Pasó su plazo (" + strconv.FormatInt(f.DuracionMS/60000, 10) + " min) y no se reintenta: " + ultimaUtil(f.Salida)
+		d := "Exceeded its time limit (" + strconv.FormatInt(f.DuracionMS/60000, 10) + " min) and is not retried: " + ultimaUtil(f.Salida)
 		if strings.Contains(f.Salida, MarcaSinConfirmar) {
-			d += ". " + MarcaSinConfirmar + ": puede quedar memoria tomada en la caja"
+			d += ". " + MarcaSinConfirmar + ": memory may still be held in the box"
 		}
 		return d
 	case CausaRed:
 		if dos {
-			return "Falló la red dos veces (DNS o registro de paquetes): " + ultimaUtil(f.Salida)
+			return "The network failed twice (DNS or package registry): " + ultimaUtil(f.Salida)
 		}
-		return "Falló la red (DNS o registro de paquetes): " + ultimaUtil(f.Salida)
+		return "The network failed (DNS or package registry): " + ultimaUtil(f.Salida)
 	case CausaCredencial:
-		return "Credencial rechazada: " + ultimaUtil(f.Salida) + ". Hay que renovar la credencial del nodo"
+		return "Credential rejected: " + ultimaUtil(f.Salida) + ". The node credential has to be renewed"
 	}
-	d := fmt.Sprintf("El gate %s salió con exit %d sin causa reconocible: %s", f.Gate, f.Exit, ultimaUtil(f.Salida))
+	d := fmt.Sprintf("Gate %s ended with exit %d with no recognizable cause: %s", f.Gate, f.Exit, ultimaUtil(f.Salida))
 	return d + pistaDesconocida(f.Salida)
 }
 
@@ -287,13 +287,13 @@ func pistaDesconocida(salida string) string {
 		if n == "" {
 			n = m[2]
 		}
-		out += ". La salida dice " + n + " passed y ningún test rojo: el exit distinto de cero no viene de un test (mirar qué más corre el comando del gate: cobertura, reporte, pasos después de los tests)"
+		out += ". The output says " + n + " passed and no failing test: the non-zero exit does not come from a test (check what else the gate command runs: coverage, report, steps after the tests)"
 	}
 	if l := reSinReporte.FindString(salida); l != "" {
-		out += ". El comando del gate avisa que falta el reporte de tests (el mensaje es del script del harness, no de boxd): " + recortar(strings.TrimSpace(l), 160)
+		out += ". The gate command warns that the test report is missing (the message is from the harness script, not from boxd): " + recortar(strings.TrimSpace(l), 160)
 	}
 	if l := strings.TrimSpace(rePrimerErr.FindString(salida)); l != "" && !strings.Contains(out, recortar(l, 160)) && recortar(l, 160) != ultimaUtil(salida) {
-		out += ". Primera línea con error: " + recortar(l, 160)
+		out += ". First line with an error: " + recortar(l, 160)
 	}
 	return out
 }

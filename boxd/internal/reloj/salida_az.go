@@ -26,7 +26,7 @@ type SalidaAz struct {
 func LeerEnvFile(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, &Error{Codigo: "credencial_ausente", Mensaje: "no se pudo leer el env del supervisor"}
+		return nil, &Error{Codigo: "credencial_ausente", Mensaje: "could not read the supervisor env"}
 	}
 	defer f.Close()
 	var out []string
@@ -57,7 +57,7 @@ func (s SalidaAz) correr(ctx context.Context, argv []string) (string, error) {
 	c.Stderr = &errb
 	out, err := c.Output()
 	if err != nil {
-		return "", &Error{Codigo: "cli", Mensaje: nombreCmd(argv) + " falló: " + Saneado(errb.String())}
+		return "", &Error{Codigo: "cli", Mensaje: nombreCmd(argv) + " failed: " + Saneado(errb.String())}
 	}
 	return string(out), nil
 }
@@ -98,7 +98,7 @@ func Saneado(stderr string) string {
 		s = s[:400] + "…"
 	}
 	if s == "" {
-		return "sin detalle en stderr"
+		return "no detail in stderr"
 	}
 	return s
 }
@@ -115,11 +115,11 @@ func (s SalidaAz) BuscarPR(ctx context.Context, argv []string) (string, error) {
 func (s SalidaAz) Empujar(ctx context.Context, p Empuje) error {
 	switch {
 	case !esSHA(p.SHA) || p.Repo == "":
-		return &Error{Codigo: "sin_commit", Mensaje: "no hay un commit importado al repo de boxd: publicar no empuja lo que no fijó"}
+		return &Error{Codigo: "sin_commit", Mensaje: "there is no commit imported into the boxd repo: publish does not push what it did not pin"}
 	case ValidarRemoto(p.URL, p.Tracker) != nil:
 		return ValidarRemoto(p.URL, p.Tracker)
 	case !ramaValida(p.Rama) || ramasProtegidas[p.Rama]:
-		return &Error{Codigo: "rama_protegida", Mensaje: "boxd no empuja a " + p.Rama}
+		return &Error{Codigo: "rama_protegida", Mensaje: "boxd does not push to " + p.Rama}
 	}
 	argv := gitConCredencial(p.Repo, "push", "--porcelain", "--", p.URL, p.SHA+":refs/heads/"+p.Rama)
 	if s.Exec != nil {
@@ -136,9 +136,9 @@ func (s SalidaAz) Empujar(ctx context.Context, p Empuje) error {
 	if out, err := c.Output(); err != nil {
 		msj := Saneado(errb.String() + "\n" + string(out))
 		if strings.Contains(msj, "could not read Username") || strings.Contains(msj, "Authentication failed") {
-			msj = "el usuario del push no tiene credencial de git para este remoto (ver --push-como): " + msj
+			msj = "the push user has no git credential for this remote (see --push-as): " + msj
 		}
-		return &Error{Codigo: "cli", Mensaje: "git push falló (solo fast-forward): " + msj}
+		return &Error{Codigo: "cli", Mensaje: "git push failed (fast-forward only): " + msj}
 	}
 	return nil
 }
