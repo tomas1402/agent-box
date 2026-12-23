@@ -38,7 +38,7 @@ You need four things. If one is missing, ask; do not invent it.
    - **Each criterion, cited.** The title of each e2e test carries the id of the criterion it proves (`AC1`,
      `AC2`, in ticket order if the ticket does not number them):
      `test("AC2: 4xx rejection, the client can retry", ...)`. The panel crosses those ids with the ticket's
-     criteria and with the gate report; a criterion no approved test cites is left "sin test" (untested).
+     criteria and with the gate report; a criterion no approved test cites is left untested.
    - **Evidence you can see.** At the point where the test demonstrates the criterion, leave the proof in the
      worktree's `.caja/evidencia/`, with the id at the start of the name: a screenshot
      (`await page.screenshot({ path: ".caja/evidencia/AC2-retry.png" })`), a Playwright video or trace, or for
