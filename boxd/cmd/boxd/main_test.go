@@ -18,6 +18,10 @@ var salidaPreflight string
 // Los tests no leen la configuración de quien los corre ni salen a la red: el preflight
 // usa un ejecutor falso y un env del supervisor temporal.
 func TestMain(m *testing.M) {
+	// El binario de tests hace de boxd para poder matarlo de verdad (ver agente_test.go).
+	if os.Getenv("BOXD_HIJO") == "1" {
+		os.Exit(Ejecutar(os.Args[1:], os.Stdout, os.Stderr))
+	}
 	dir, _ := os.MkdirTemp("", "boxd-test")
 	sup := filepath.Join(dir, "supervisor.env")
 	os.WriteFile(sup, []byte("AZURE_DEVOPS_EXT_PAT=falso\n"), 0o600)

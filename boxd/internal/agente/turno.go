@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,8 @@ type entradaTurno struct {
 	Evento    *eventoTurno   `json:"evento"`
 	Acciones  []tipoTurno    `json:"acciones"`
 	Ultimas   []accionPasada `json:"ultimas"`
+	// RechazadasPorMandato: hoy, cuántas propuestas no entraron. Sin decir cuáles.
+	RechazadasPorMandato int `json:"rechazadasPorMandato"`
 }
 
 type eventoTurno struct {
@@ -47,7 +50,9 @@ type tipoTurno struct {
 }
 
 type accionPasada struct {
-	Tipo   string            `json:"tipo"`
+	Tipo  string `json:"tipo"`
+	Clave string `json:"clave"`
+	// Campos: solo los de identidad, recortados.
 	Campos map[string]string `json:"campos"`
 	Estado string            `json:"estado"`
 	Codigo string            `json:"codigo,omitempty"`
@@ -78,7 +83,7 @@ func ArgsTurno(id string, n int, t TurnoCfg, runtime string) []string {
 		"--cpus", strconv.FormatFloat(t.CPUs, 'f', -1, 64),
 		"--pids-limit", strconv.Itoa(t.Pids),
 		"--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-		"--user", "65534:65534", "--log-driver", "none"}
+		"--user", "65534:65534", "--log-driver", "none", "--pull", "never"}
 	if runtime != "" {
 		args = append(args, "--runtime", runtime)
 	}
@@ -113,6 +118,33 @@ func (g Gestor) contenedores(id string) ([]string, error) {
 	return strings.Fields(out), err
 }
 
+var reImagenID = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// resolverImagen da el Id local de la imagen del alta. No la baja, y no admite VOLUME: sería
+// un disco escribible sin techo.
+func (g Gestor) resolverImagen(ref string) (string, error) {
+	// Se pide la configuración entera: sin VOLUME, algunas versiones de docker no traen la clave
+	// y una plantilla que la nombre falla.
+	out, err := g.docker("image", "inspect", "--format", "{{.Id}} {{json .Config}}", ref)
+	if err != nil {
+		return "", fallo("imagen_ausente", "no se pudo inspeccionar "+ref+" (bajala en el nodo antes del alta): "+err.Error())
+	}
+	id, config, _ := strings.Cut(strings.TrimSpace(out), " ")
+	var cfg struct{ Volumes map[string]any }
+	if !reImagenID.MatchString(id) || json.Unmarshal([]byte(config), &cfg) != nil {
+		return "", fallo("imagen_ausente", "docker no dio el Id y la configuración de "+ref)
+	}
+	if len(cfg.Volumes) > 0 {
+		var rutas []string
+		for r := range cfg.Volumes {
+			rutas = append(rutas, r)
+		}
+		slices.Sort(rutas)
+		return "", invalido("la imagen %s declara VOLUME (%s): no se admite", ref, limpio(strings.Join(rutas, ", ")))
+	}
+	return id, nil
+}
+
 // borrar hace docker rm -f de los contenedores del agente (y de nombre, aunque todavía no
 // se vea) y confirma que no quedó ninguno.
 func (g Gestor) borrar(id, nombre string) error {
@@ -134,7 +166,7 @@ func (g Gestor) borrar(id, nombre string) error {
 		}
 		for _, n := range hay {
 			// Puede no existir ya, o estar borrándose por --rm: lo que vale es el ps.
-			_, _ = g.docker("rm", "-f", n)
+			_, _ = g.docker("rm", "-f", "-v", n)
 		}
 		if quedan, err = g.contenedores(id); err != nil {
 			return err
@@ -168,6 +200,8 @@ func (w *topeSalida) Write(p []byte) (int, error) {
 // falloTurno es un turno que corrió mal: cuenta para fallosSeguidos.
 type falloTurno struct {
 	codigo, detalle, stderr string
+	// infra: la causa es del nodo (docker, imagen); no cuenta como intento del evento.
+	infra bool
 }
 
 // correr hace el docker run. sinConfirmar: el contenedor puede haber quedado vivo.
@@ -191,25 +225,35 @@ func (g Gestor) correr(id string, n int, t TurnoCfg, entrada []byte) (out salida
 	vencio := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	sinConfirmar = g.borrar(id, contenedor(id, n))
 	stderr := limpio(errs.String())
+	var salio *exec.ExitError
 	switch {
 	case stdout.paso:
-		mal = &falloTurno{"salida_excedida", "stdout pasó los 256 KB", stderr}
+		mal = &falloTurno{codigo: "salida_excedida", detalle: "stdout pasó los 256 KB", stderr: stderr}
 	case vencio:
-		mal = &falloTurno{"plazo", fmt.Sprintf("pasó su plazo de %s", plazo), stderr}
+		mal = &falloTurno{codigo: "plazo", detalle: fmt.Sprintf("pasó su plazo de %s", plazo), stderr: stderr}
 	case err != nil:
-		mal = &falloTurno{"salida_error", err.Error(), stderr}
+		mal = &falloTurno{codigo: "salida_error", detalle: err.Error(), stderr: stderr}
+		// 125 es docker que no pudo correrlo; si no salió, ni arrancó.
+		if !errors.As(err, &salio) || salio.ExitCode() == 125 {
+			mal.codigo, mal.infra = "infra_docker", true
+		}
 	default:
 		if e := estricto(stdout.buf.Bytes(), &out); e != nil {
-			mal = &falloTurno{"salida_invalida", limpio(e.Error()), stderr}
+			mal = &falloTurno{codigo: "salida_invalida", detalle: limpio(e.Error()), stderr: stderr}
 		} else if out.Resumen == nil || out.Acciones == nil {
-			mal = &falloTurno{"salida_invalida", "faltan resumen o acciones", stderr}
+			mal = &falloTurno{codigo: "salida_invalida", detalle: "faltan resumen o acciones", stderr: stderr}
 		}
+	}
+	// Si ni siquiera se puede preguntar qué contenedores hay, falló docker.
+	if mal != nil && sinConfirmar != nil {
+		mal.infra = true
 	}
 	return out, mal, sinConfirmar
 }
 
-// fallado anota un turno fallido: intento del evento, racha y freno al llegar al tope.
-func (c *cambio) fallado(en EnCurso, que string, datos map[string]any) error {
+// fallado anota un turno fallido: intento del evento (si la causa es del agente), racha y
+// freno al llegar al tope.
+func (c *cambio) fallado(en EnCurso, que string, datos map[string]any, cuentaEvento bool) error {
 	datos["turno"] = en.Turno
 	if err := c.anotar(que, datos); err != nil {
 		return err
@@ -217,17 +261,49 @@ func (c *cambio) fallado(en EnCurso, que string, datos map[string]any) error {
 	c.e.EnCurso = nil
 	c.e.FallosSeguidos++
 	c.e.Hoy.Fallidos++
-	if err := c.falloEvento(en.Evento); err != nil {
-		return err
+	if cuentaEvento {
+		if err := c.falloEvento(en.Evento); err != nil {
+			return err
+		}
 	}
+	return c.frenarSiRacha()
+}
+
+// frenarSiRacha guarda y, si la racha llegó al tope, frena.
+func (c *cambio) frenarSiRacha() error {
 	if c.e.Frenado == "" && c.m.Topes.FallosSeguidos > 0 && c.e.FallosSeguidos >= c.m.Topes.FallosSeguidos {
 		return c.frenar("fallos_seguidos", fmt.Sprintf("%d turnos fallidos seguidos", c.e.FallosSeguidos))
 	}
 	return c.guardar()
 }
 
-// saltear deja constancia de por qué no corrió. Solo audita cuando la causa cambia, para que
-// un tic por minuto no llene la auditoría.
+// infra cuenta una causa del nodo que impidió arrancar: suma a la racha, no toca el evento
+// ni gasta turno.
+func (g Gestor) infra(id string, motivo error) error {
+	cod := "interno"
+	var er *reloj.Error
+	if errors.As(motivo, &er) {
+		cod = er.Codigo
+	}
+	err := g.con(id, func(c *cambio) error {
+		if err := c.negativa(); err != nil {
+			return err
+		}
+		if err := c.anotar("turno_fallo_infra", map[string]any{"codigo": cod, "detalle": limpio(motivo.Error())}); err != nil {
+			return err
+		}
+		c.e.FallosSeguidos++
+		c.e.Hoy.Fallidos++
+		return c.frenarSiRacha()
+	})
+	if err != nil {
+		return err
+	}
+	return motivo
+}
+
+// saltear deja constancia de por qué no corrió. Solo audita cuando la causa cambia, y hasta
+// auditadasPorDia veces por día.
 func (g Gestor) saltear(id string, motivo error) error {
 	cod := "interno"
 	if e, ok := motivo.(*reloj.Error); ok {
@@ -238,8 +314,11 @@ func (g Gestor) saltear(id string, motivo error) error {
 			c.tocarTope("turnos")
 		}
 		if c.e.SinTurno != cod {
-			if err := c.anotar("sin_turno", map[string]any{"codigo": cod, "motivo": limpio(motivo.Error())}); err != nil {
-				return err
+			c.e.Hoy.SinTurnos++
+			if c.e.Hoy.SinTurnos <= auditadasPorDia {
+				if err := c.anotar("sin_turno", map[string]any{"codigo": cod, "motivo": limpio(motivo.Error())}); err != nil {
+					return err
+				}
 			}
 			c.e.SinTurno = cod
 		}
@@ -303,27 +382,29 @@ func (g Gestor) turno(ctx context.Context, id string) (*Resultado, error) {
 		return nil, fallo("ocupado", "ya hay un turno de este agente corriendo")
 	}
 	defer soltarTurno()
+	// Con un turno a medias el contenedor puede seguir: se borra aunque ya no se corra.
+	if enCurso {
+		_ = g.borrar(id, "")
+	}
 
 	var cfg TurnoCfg
 	err = g.con(id, func(c *cambio) error {
 		if en := c.e.EnCurso; en != nil {
-			if err := c.fallado(*en, "turno_interrumpido", map[string]any{"desde": en.Desde}); err != nil {
+			if err := c.fallado(*en, "turno_interrumpido", map[string]any{"desde": en.Desde}, true); err != nil {
 				return err
 			}
 		}
-		cfg = c.m.Turno
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	if err := g.borrar(id, ""); err != nil {
-		return nil, g.saltear(id, err)
-	}
-	err = g.con(id, func(c *cambio) error {
 		if err := c.negativa(); err != nil {
 			return err
 		}
+		if n := c.e.Hoy.Violaciones; n >= c.m.Topes.RechazosPorDia {
+			if err := c.frenar("rechazos", fmt.Sprintf("%d propuestas fuera del mandato hoy", n)); err != nil {
+				return err
+			}
+			return c.negativa()
+		}
+		cfg = c.m.Turno
+		cfg.Imagen = c.e.ImagenID
 		if c.e.Hoy.Turnos >= c.m.Topes.TurnosPorDia {
 			return fallo("tope_turnos", fmt.Sprintf("ya corrió %d turnos hoy (UTC)", c.e.Hoy.Turnos))
 		}
@@ -336,6 +417,13 @@ func (g Gestor) turno(ctx context.Context, id string) (*Resultado, error) {
 		}
 		return nil, err
 	}
+	// Antes de pedir lugar: fuera los huérfanos, y la imagen del alta tiene que estar.
+	if err := g.borrar(id, ""); err != nil {
+		return nil, g.infra(id, err)
+	}
+	if _, err := g.docker("image", "inspect", "--format", "{{.Id}}", cfg.Imagen); err != nil || !reImagenID.MatchString(cfg.Imagen) {
+		return nil, g.infra(id, fallo("imagen_ausente", "la imagen del alta ("+cfg.Imagen+") no está en el nodo"))
+	}
 	soltarNodo, err := g.nodoLibre()
 	if err != nil {
 		return nil, g.saltear(id, err)
@@ -343,8 +431,7 @@ func (g Gestor) turno(ctx context.Context, id string) (*Resultado, error) {
 	defer soltarNodo()
 	nodo := g.Nodo
 	nodo.SinEspera = true
-	// ":" no puede ser parte de un id de WI: el ticket no se confunde con el de una caja.
-	soltarMem, err := nodo.Admitir(ctx, "agente:"+id, "turno", cfg.MemMB, nil)
+	soltarMem, err := nodo.Admitir(ctx, reloj.PrefijoAgente+id, "turno", cfg.MemMB, nil)
 	if err != nil {
 		return nil, g.saltear(id, err)
 	}
@@ -357,22 +444,25 @@ func (g Gestor) turno(ctx context.Context, id string) (*Resultado, error) {
 		if err := c.negativa(); err != nil {
 			return err
 		}
-		cola, err := g.cola(id)
+		cola, err := g.pendientes(id)
 		if err != nil {
 			return err
 		}
 		n := c.e.Turnos + 1
-		in := entradaTurno{Agente: id, Turno: n, Proposito: c.m.Proposito, Acciones: []tipoTurno{}, Ultimas: []accionPasada{}}
+		in := entradaTurno{Agente: id, Turno: n, Proposito: c.m.Proposito, Acciones: []tipoTurno{}, Ultimas: []accionPasada{}, RechazadasPorMandato: c.e.Hoy.Violaciones}
 		for _, a := range c.m.Acciones {
 			in.Acciones = append(in.Acciones, tipoTurno{a.Tipo, a.Campos})
 		}
 		for _, a := range c.e.Ultimas {
-			in.Ultimas = append(in.Ultimas, accionPasada{a.Tipo, a.Campos, a.Estado, a.Codigo})
+			in.Ultimas = append(in.Ultimas, accionPasada{a.Tipo, a.Clave, a.Campos, a.Estado, a.Codigo})
 		}
 		en = EnCurso{Turno: n, Contenedor: contenedor(id, n), Desde: c.ahora.UTC().Format(time.RFC3339)}
 		datos := map[string]any{"turno": n}
 		if len(cola) > 0 {
-			ev := cola[0]
+			ev, err := g.leerEvento(id, cola[0])
+			if err != nil {
+				return err
+			}
 			in.Evento = &eventoTurno{ev.Clave, ev.Datos}
 			en.Evento, res.Evento = ev.Seq, ev.Clave
 			datos["evento"] = map[string]any{"seq": ev.Seq, "clave": limpio(ev.Clave), "datos": limpio(string(ev.Datos)), "intento": ev.Intentos + 1}
@@ -407,7 +497,7 @@ func (g Gestor) turno(ctx context.Context, id string) (*Resultado, error) {
 		}
 		if mal != nil {
 			falla = fallo(mal.codigo, mal.detalle)
-			return c.fallado(en, "turno_fallo", map[string]any{"codigo": mal.codigo, "detalle": mal.detalle, "stderr": mal.stderr})
+			return c.fallado(en, "turno_fallo", map[string]any{"codigo": mal.codigo, "detalle": mal.detalle, "stderr": mal.stderr}, !mal.infra)
 		}
 		// Frenado, dado de baja o vencido mientras corría: lo que contestó no vale.
 		if n := c.negativa(); n != nil {
@@ -426,7 +516,8 @@ func (g Gestor) turno(ctx context.Context, id string) (*Resultado, error) {
 		if err := c.anotar("turno_fin", map[string]any{"turno": en.Turno, "resumen": res.Resumen}); err != nil {
 			return err
 		}
-		c.e.EnCurso, c.e.FallosSeguidos = nil, 0
+		// Atendido va en el mismo guardado: si se cae antes de borrar el archivo, se borra después.
+		c.e.EnCurso, c.e.FallosSeguidos, c.e.Atendido = nil, 0, en.Evento
 		if err := c.guardar(); err != nil {
 			return err
 		}
@@ -434,6 +525,9 @@ func (g Gestor) turno(ctx context.Context, id string) (*Resultado, error) {
 			if err := os.Remove(g.rutaEvento(id, en.Evento)); err != nil && !os.IsNotExist(err) {
 				return err
 			}
+		}
+		if n := c.e.Hoy.Violaciones; n >= c.m.Topes.RechazosPorDia {
+			return c.frenar("rechazos", fmt.Sprintf("%d propuestas fuera del mandato hoy", n))
 		}
 		return nil
 	})

@@ -6,7 +6,10 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"time"
+
+	"github.com/tomas1402/agent-box/boxd/internal/reloj"
 )
 
 // Estados de una acción. En esta versión nada sale a otro sistema.
@@ -81,17 +84,23 @@ func limpios(campos map[string]string) map[string]string {
 	return out
 }
 
-// delMandato dice por qué una propuesta no entra en el mandato, o "".
+// delMandato dice por qué una propuesta no entra en el mandato, o "". Todo lo que devuelve
+// cuenta para rechazosPorDia.
 func delMandato(m Mandato, p Propuesta) (TipoAccion, string) {
 	t, ok := m.tipo(p.Tipo)
+	nombres := make([]string, 0, len(p.Campos))
+	control := conControl(p.Tipo)
+	for k, v := range p.Campos {
+		nombres = append(nombres, k)
+		control = control || conControl(k) || conControl(v)
+	}
+	sort.Strings(nombres)
+	if control {
+		return t, "caracter_de_control"
+	}
 	if !ok {
 		return t, "tipo_no_declarado"
 	}
-	nombres := make([]string, 0, len(p.Campos))
-	for k := range p.Campos {
-		nombres = append(nombres, k)
-	}
-	sort.Strings(nombres)
 	for _, k := range nombres {
 		if !slices.Contains(t.Campos, k) {
 			return t, "campo_no_declarado"
@@ -99,6 +108,10 @@ func delMandato(m Mandato, p Propuesta) (TipoAccion, string) {
 		// Lo que se hashea y se aprueba no se recorta: si es muy grande, no entra.
 		if len(p.Campos[k]) > textoMax {
 			return t, "campo_grande"
+		}
+		// Ni se aprueba algo tapado.
+		if reloj.Redactar(p.Campos[k]) != p.Campos[k] {
+			return t, "parece_credencial"
 		}
 	}
 	for _, c := range t.Campos {
@@ -109,6 +122,96 @@ func delMandato(m Mandato, p Propuesta) (TipoAccion, string) {
 	return t, ""
 }
 
+// identidadMax: cuánto de cada campo de identidad vuelve a ver el agente.
+const identidadMax = 100
+
+// reducida es lo que se recuerda para contarle al agente: sin su texto libre.
+func reducida(t TipoAccion, a Accion) Accion {
+	campos := map[string]string{}
+	for _, c := range t.Identidad {
+		v := []rune(a.Campos[c])
+		if len(v) > identidadMax {
+			v = v[:identidadMax]
+		}
+		campos[c] = string(v)
+	}
+	a.Campos, a.Hash, a.Quien = campos, "", ""
+	return a
+}
+
+var (
+	// accionesMax y accionesEdad: cuántas acciones resueltas quedan enteras en acciones.json.
+	accionesMax  = 5000
+	accionesEdad = 90 * 24 * time.Hour
+)
+
+// repetidas son las claves de las acciones podadas: solo la clave, una por línea.
+func (g Gestor) repetidas(id string) (map[string]bool, error) {
+	out := map[string]bool{}
+	b, err := os.ReadFile(g.ruta(id, "repetidas.txt"))
+	if errors.Is(err, os.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range strings.Fields(string(b)) {
+		out[l] = true
+	}
+	return out, nil
+}
+
+// podar saca de acciones.json las resueltas viejas o que sobran; su clave queda en el
+// registro compacto, así siguen sin poder repetirse.
+func (c *cambio) podar(guardadas map[string]Accion) error {
+	var resueltas []Accion
+	for _, a := range guardadas {
+		if a.Estado != EsperaOK {
+			resueltas = append(resueltas, a)
+		}
+	}
+	sort.Slice(resueltas, func(i, j int) bool {
+		if resueltas[i].TS != resueltas[j].TS {
+			return resueltas[i].TS < resueltas[j].TS
+		}
+		return resueltas[i].Turno < resueltas[j].Turno
+	})
+	limite := c.ahora.Add(-accionesEdad).UTC().Format(time.RFC3339)
+	n := max(len(resueltas)-accionesMax, 0)
+	for n < len(resueltas) && resueltas[n].TS < limite {
+		n++
+	}
+	if n == 0 {
+		return nil
+	}
+	if err := c.anotar("acciones_podadas", map[string]any{"cantidad": n}); err != nil {
+		return err
+	}
+	var claves strings.Builder
+	for _, a := range resueltas[:n] {
+		claves.WriteString(a.Clave + "\n")
+		delete(guardadas, a.Clave)
+	}
+	f, err := os.OpenFile(c.g.ruta(c.e.ID, "repetidas.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(claves.String())
+	if err == nil {
+		err = f.Sync()
+	}
+	if e := f.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	if err := guardar(c.g.ruta(c.e.ID, "acciones.json"), guardadas); err != nil {
+		return err
+	}
+	return c.guardar()
+}
+
 func (c *cambio) tocarTope(cual string) {
 	if !slices.Contains(c.e.TopesHoy, cual) {
 		c.e.TopesHoy = append(c.e.TopesHoy, cual)
@@ -116,9 +219,13 @@ func (c *cambio) tocarTope(cual string) {
 }
 
 // juzgar pasa las propuestas de un turno por el mandato y los topes. Cada decisión se audita
-// antes de guardarse.
+// antes de guardarse; si no se puede auditar, corta.
 func (c *cambio) juzgar(turno int, props []Propuesta) ([]Accion, error) {
 	guardadas, err := c.g.acciones(c.e.ID)
+	if err != nil {
+		return nil, err
+	}
+	podadas, err := c.g.repetidas(c.e.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -128,17 +235,22 @@ func (c *cambio) juzgar(turno int, props []Propuesta) ([]Accion, error) {
 	}
 	out := []Accion{}
 	enTurno := 0
-	for _, p := range props {
-		a := Accion{Tipo: limpio(p.Tipo), Campos: limpios(p.Campos), Turno: turno, TS: c.ahora.UTC().Format(time.RFC3339)}
+	for i, p := range props {
 		t, codigo := delMandato(c.m, p)
+		violacion := codigo != ""
+		a := Accion{Tipo: p.Tipo, Campos: p.Campos, Turno: turno, TS: c.ahora.UTC().Format(time.RFC3339)}
 		repetida := false
-		if codigo == "" {
-			a.Clave = claveDe(t, p.Campos)
+		if violacion {
+			// Solo lo que no entra se limpia: lo aceptado se guarda tal cual se hashea.
+			a.Tipo, a.Campos = limpio(p.Tipo), limpios(p.Campos)
+		} else {
+			a.Clave = claveDe(t, a.Campos)
 			a.Hash = hashDe(c.e.ID, a.Clave, a.Tipo, a.Campos)
 			_, repetida = guardadas[a.Clave]
+			repetida = repetida || podadas[a.Clave]
 		}
 		switch {
-		case codigo != "":
+		case violacion:
 		case repetida:
 			codigo = "repetida"
 		case enTurno >= c.m.Topes.AccionesPorTurno:
@@ -175,18 +287,26 @@ func (c *cambio) juzgar(turno int, props []Propuesta) ([]Accion, error) {
 				return out, err
 			}
 		}
-		c.e.Ultimas = ultimos(append(c.e.Ultimas, a), ultimasMax)
+		if violacion {
+			c.e.Hoy.Violaciones++
+		} else {
+			c.e.Ultimas = ultimos(append(c.e.Ultimas, reducida(t, a)), ultimasMax)
+		}
 		if err := c.guardar(); err != nil {
 			return out, err
 		}
 		out = append(out, a)
+		if violacion && c.e.Hoy.Violaciones >= c.m.Topes.RechazosPorDia {
+			sobran += len(props) - i - 1
+			break
+		}
 	}
 	if sobran > 0 {
 		if err := c.anotar("acciones_descartadas", map[string]any{"turno": turno, "cantidad": sobran}); err != nil {
 			return out, err
 		}
 	}
-	return out, nil
+	return out, c.podar(guardadas)
 }
 
 // Resolver aprueba o rechaza una acción que espera OK. hash es el del contenido que la
@@ -226,8 +346,8 @@ func (g Gestor) Resolver(id, clave, hash, quien string, aprobar bool) (Accion, e
 		}
 		todas[clave] = a
 		for i := range c.e.Ultimas {
-			if c.e.Ultimas[i].Clave == clave && c.e.Ultimas[i].Estado == EsperaOK {
-				c.e.Ultimas[i] = a
+			if u := &c.e.Ultimas[i]; u.Clave == clave && u.Estado == EsperaOK {
+				u.Estado, u.Codigo = a.Estado, a.Codigo
 			}
 		}
 		if err := guardar(g.ruta(id, "acciones.json"), todas); err != nil {

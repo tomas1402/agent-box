@@ -18,7 +18,8 @@
     "accionesPorDia": 20,
     "fallosSeguidos": 3,
     "eventosEnCola": 100,
-    "avisosPorDia": 10
+    "avisosPorDia": 10,
+    "rechazosPorDia": 10
   },
   "acciones": [
     {"tipo": "comentar", "modo": "aprobar", "porDia": 10, "campos": ["ticket", "texto"], "identidad": ["ticket"]},

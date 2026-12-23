@@ -1,6 +1,7 @@
 package agente
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tomas1402/agent-box/boxd/internal/reloj"
 )
@@ -40,9 +42,23 @@ func (e Entrada) calcular() string {
 	return sumar(b)
 }
 
-// limpio deja un texto de afuera listo para guardar: sin credenciales y recortado.
+// esControl: caracteres de control (C0, C1) y de formato, incluidos los que cambian el
+// sentido del texto en pantalla. Tab y salto de línea se permiten.
+func esControl(r rune) bool {
+	return r != '\t' && r != '\n' && (unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp))
+}
+
+func conControl(s string) bool { return strings.ContainsFunc(s, esControl) }
+
+// limpio deja un texto de afuera listo para guardar: sin credenciales, sin caracteres de
+// control y recortado.
 func limpio(s string) string {
-	s = reloj.Redactar(s)
+	s = strings.Map(func(r rune) rune {
+		if esControl(r) {
+			return '\uFFFD'
+		}
+		return r
+	}, reloj.Redactar(s))
 	if len(s) > textoMax {
 		s = s[:textoMax]
 	}
@@ -101,29 +117,64 @@ func ultima(ruta string) (Entrada, error) {
 	}
 }
 
-// Cadena lee y verifica la auditoría entera.
-func Cadena(ruta string) ([]Entrada, error) {
-	b, err := os.ReadFile(ruta)
+// lineaMax corta la lectura de una línea que boxd no pudo haber escrito.
+const lineaMax = 4 << 20
+
+// Verificar recorre la cadena línea por línea, sin cargar el archivo, y devuelve cuántas
+// hay y las últimas n. audSeq y audHash son lo que el estado dice que tiene que estar.
+func Verificar(ruta string, n, audSeq int, audHash string) (total int, ultimas []Entrada, err error) {
+	f, err := os.Open(ruta)
+	if errors.Is(err, os.ErrNotExist) && audSeq > 0 {
+		return 0, nil, rota("falta el archivo")
+	}
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
-	var out []Entrada
+	defer f.Close()
+	r := bufio.NewReader(f)
 	previo := ""
-	for len(b) > 0 {
-		i := bytes.IndexByte(b, '\n')
-		if i < 0 {
-			return out, rota("la última línea está cortada")
+	for {
+		var l []byte
+		for {
+			parte, e := r.ReadSlice('\n')
+			l = append(l, parte...)
+			if len(l) > lineaMax {
+				return total, ultimas, rota("la línea %d es demasiado larga", total+1)
+			}
+			if e == bufio.ErrBufferFull {
+				continue
+			}
+			err = e
+			break
 		}
-		e, err := leerLinea(b[:i])
+		if err == io.EOF && len(l) == 0 {
+			break
+		}
+		if err == io.EOF {
+			return total, ultimas, rota("la última línea está cortada")
+		}
 		if err != nil {
-			return out, err
+			return total, ultimas, err
 		}
-		if e.Seq != len(out)+1 || e.Previo != previo {
-			return out, rota("la cadena se corta antes de la línea %d", len(out)+1)
+		e, err := leerLinea(l[:len(l)-1])
+		if err != nil {
+			return total, ultimas, err
 		}
-		out, previo, b = append(out, e), e.Hash, b[i+1:]
+		if e.Seq != total+1 || e.Previo != previo {
+			return total, ultimas, rota("la cadena se corta antes de la línea %d", total+1)
+		}
+		total, previo = e.Seq, e.Hash
+		if e.Seq == audSeq && e.Hash != audHash {
+			return total, ultimas, rota("la línea %d no es la que respalda el estado", e.Seq)
+		}
+		if ultimas = append(ultimas, e); len(ultimas) > n {
+			ultimas = ultimas[1:]
+		}
 	}
-	return out, nil
+	if total < audSeq {
+		return total, ultimas, rota("le faltan líneas al final")
+	}
+	return total, ultimas, nil
 }
 
 // anotar agrega una línea detrás de previa y la deja en disco.

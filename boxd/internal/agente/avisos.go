@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
@@ -12,7 +14,7 @@ import (
 	"time"
 )
 
-// Niveles de un aviso.
+// Niveles de un aviso. Cada uno tiene su cupo diario.
 const (
 	NivelDecision = "decision"
 	NivelProblema = "problema"
@@ -22,8 +24,16 @@ const (
 // PorVencer: con cuánta anticipación se avisa que un agente vence.
 const PorVencer = 72 * time.Hour
 
-// topeSinMandato: con el mandato alterado no se le cree el tope, y el aviso tiene que salir.
-const topeSinMandato = 5
+const (
+	// topeSinMandato: con el mandato alterado no se le cree el tope, y el aviso tiene que salir.
+	topeSinMandato = 5
+	// entreIntentos: como mucho un intento por causa en este lapso.
+	entreIntentos = time.Minute
+	// porAvisarMax y porAvisarEdad acotan lo que espera salir. Lo que sigue pasando se
+	// vuelve a encolar solo.
+	porAvisarMax  = 100
+	porAvisarEdad = 48 * time.Hour
+)
 
 var plazoAviso = 10 * time.Second
 
@@ -53,53 +63,200 @@ func (g Gestor) enviar(a Aviso) error {
 	return c.Run()
 }
 
-// El texto llega ya limpio: lo del agente se guarda redactado, y redactar de nuevo taparía la
-// clave y el hash, que son de boxd y hacen falta para aprobar.
-//
-// avisar manda un aviso una sola vez por causa y dentro del tope diario. El último lugar del
-// tope se usa para avisar que se llegó. Que falle no rompe nada, pero queda auditado y la
-// causa se vuelve a intentar.
-func (g Gestor) avisar(id, nivel, causa, texto string) {
-	if g.AvisoCmd == "" {
-		return
+// reciente dice si la causa se intentó hace menos de entreIntentos.
+func (e Estado) reciente(causa string, ahora time.Time) bool {
+	t, err := time.Parse(time.RFC3339, e.Intentos[causa])
+	return err == nil && !ahora.Before(t) && ahora.Sub(t) < entreIntentos
+}
+
+func (e *Estado) intento(causa string, ahora time.Time) {
+	if e.Intentos == nil {
+		e.Intentos = map[string]string{}
 	}
-	var a *Aviso
-	err := g.con(id, func(c *cambio) error {
-		tope := c.m.Topes.AvisosPorDia
-		if tope == 0 {
-			tope = topeSinMandato
+	for k := range e.Intentos {
+		if !e.reciente(k, ahora) {
+			delete(e.Intentos, k)
 		}
-		if slices.Contains(c.e.Avisadas, causa) || c.e.Hoy.Avisos >= tope {
-			return nil
-		}
-		if c.e.Hoy.Avisos+1 == tope {
-			texto = fmt.Sprintf("llegó al tope de %d avisos de hoy (UTC): no salen más hasta mañana. El último era: %s", tope, texto)
-			nivel, causa = NivelProblema, "tope:avisos:"+c.e.Hoy.Dia
-		}
-		x := Aviso{Agente: id, Duenio: c.m.Duenio, Nivel: nivel, Causa: causa, Texto: texto, TS: c.ahora.UTC().Format(time.RFC3339)}
-		if err := c.anotar("aviso", map[string]any{"nivel": x.Nivel, "causa": x.Causa, "texto": x.Texto}); err != nil {
+	}
+	e.Intentos[causa] = ahora.UTC().Format(time.RFC3339)
+}
+
+// encolar deja un aviso esperando salir, una vez por causa. El texto llega ya limpio: lo del
+// agente se guarda sin credenciales, y redactar de nuevo taparía la clave y el hash, que son
+// de boxd y hacen falta para aprobar.
+func (c *cambio) encolar(nivel, causa, texto string) bool {
+	if slices.Contains(c.e.Avisadas, causa) || slices.ContainsFunc(c.e.PorAvisar, func(a Aviso) bool { return a.Causa == causa }) {
+		return false
+	}
+	c.e.PorAvisar = ultimos(append(c.e.PorAvisar, Aviso{Agente: c.e.ID, Duenio: c.m.Duenio, Nivel: nivel, Causa: causa, Texto: texto, TS: c.ahora.UTC().Format(time.RFC3339)}), porAvisarMax)
+	return true
+}
+
+// escribible dice si se puede agregar a la auditoría.
+func (g Gestor) escribible(id string) bool {
+	f, err := os.OpenFile(g.auditoria(id), os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return false
+	}
+	f.Close()
+	return true
+}
+
+// reservar elige el próximo aviso que puede salir y le guarda el lugar en el cupo.
+func (g Gestor) reservar(id string, vistos map[string]bool) (envio *Aviso, causa string) {
+	_ = g.con(id, func(c *cambio) error {
+		todas, err := g.acciones(id)
+		if err != nil {
 			return err
 		}
-		c.e.Hoy.Avisos++
-		c.e.Avisadas = ultimos(append(c.e.Avisadas, causa), 500)
-		a = &x
-		return c.guardar()
+		antes := len(c.e.PorAvisar)
+		limite := c.ahora.Add(-porAvisarEdad).UTC().Format(time.RFC3339)
+		c.e.PorAvisar = slices.DeleteFunc(c.e.PorAvisar, func(a Aviso) bool {
+			k, decision := strings.CutPrefix(a.Causa, "decision:")
+			return a.TS < limite || decision && todas[k].Estado != EsperaOK
+		})
+		cambio := len(c.e.PorAvisar) != antes
+		for _, p := range c.e.PorAvisar {
+			if vistos[p.Causa] {
+				continue
+			}
+			vistos[p.Causa] = true
+			tope := c.m.Topes.AvisosPorDia
+			if tope == 0 {
+				tope = topeSinMandato
+			}
+			if p.Nivel == NivelResumen {
+				tope = 1
+			}
+			n := c.e.Hoy.Avisos[p.Nivel]
+			if n >= tope {
+				continue
+			}
+			x := p
+			// El último lugar del cupo se usa para decir que se llegó.
+			if p.Nivel != NivelResumen && n+1 == tope {
+				x.Causa = "tope:avisos:" + p.Nivel + ":" + c.e.Hoy.Dia
+				x.Texto = fmt.Sprintf("llegó al tope de %d avisos de %s de hoy (UTC): no salen más hasta mañana. El último era: %s", tope, p.Nivel, p.Texto)
+				if slices.Contains(c.e.Avisadas, x.Causa) {
+					continue
+				}
+			}
+			if c.e.reciente(x.Causa, c.ahora) {
+				continue
+			}
+			c.e.intento(x.Causa, c.ahora)
+			if c.e.Hoy.Avisos == nil {
+				c.e.Hoy.Avisos = map[string]int{}
+			}
+			c.e.Hoy.Avisos[p.Nivel]++
+			x.TS = c.ahora.UTC().Format(time.RFC3339)
+			envio, causa = &x, p.Causa
+			cambio = true
+			break
+		}
+		if cambio {
+			return c.guardar()
+		}
+		return nil
 	})
-	if err != nil || a == nil {
+	return envio, causa
+}
+
+// despachar manda lo que espera salir. La causa se marca como avisada recién cuando salió;
+// un envío que falla devuelve el lugar y se reintenta.
+func (g Gestor) despachar(id string) {
+	if g.AvisoCmd == "" || !g.escribible(id) {
 		return
 	}
-	if err := g.enviar(*a); err != nil {
+	vistos := map[string]bool{}
+	for {
+		a, causa := g.reservar(id, vistos)
+		if a == nil {
+			return
+		}
+		errEnvio := g.enviar(*a)
 		_ = g.con(id, func(c *cambio) error {
-			if err := c.anotar("aviso_fallo", map[string]any{"causa": a.Causa, "error": limpio(err.Error())}); err != nil {
+			if errEnvio != nil {
+				if c.e.Hoy.Avisos[a.Nivel] > 0 {
+					c.e.Hoy.Avisos[a.Nivel]--
+				}
+				if !slices.Contains(c.e.Hoy.AvisosFallos, a.Causa) {
+					if err := c.anotar("aviso_fallo", map[string]any{"causa": a.Causa, "error": limpio(errEnvio.Error())}); err != nil {
+						return err
+					}
+					c.e.Hoy.AvisosFallos = ultimos(append(c.e.Hoy.AvisosFallos, a.Causa), porAvisarMax)
+				}
+				return c.guardar()
+			}
+			if err := c.anotar("aviso", map[string]any{"nivel": a.Nivel, "causa": a.Causa, "texto": a.Texto}); err != nil {
 				return err
 			}
-			c.e.Avisadas = slices.DeleteFunc(c.e.Avisadas, func(x string) bool { return x == a.Causa })
+			c.e.Avisadas = ultimos(append(c.e.Avisadas, a.Causa), 500)
+			delete(c.e.Intentos, a.Causa)
+			if a.Causa == causa {
+				c.e.PorAvisar = slices.DeleteFunc(c.e.PorAvisar, func(p Aviso) bool { return p.Causa == causa })
+			}
 			return c.guardar()
 		})
 	}
 }
 
-// avisarPendientes mira el estado y avisa lo que todavía no se avisó.
+// avisar encola un aviso y trata de mandarlo.
+func (g Gestor) avisar(id, nivel, causa, texto string) {
+	if g.AvisoCmd == "" {
+		return
+	}
+	_ = g.con(id, func(c *cambio) error {
+		if c.encolar(nivel, causa, texto) {
+			return c.guardar()
+		}
+		return nil
+	})
+	g.despachar(id)
+}
+
+// avisarAuditoria avisa que no se puede auditar. No depende de poder escribir: si el estado
+// tampoco se guarda, avisa en cada llamada (una por tic).
+func (g Gestor) avisarAuditoria(id string) {
+	if g.AvisoCmd == "" {
+		return
+	}
+	e, err := g.leerEstado(id)
+	if err != nil || e.Baja {
+		return
+	}
+	ahora := g.ahora()
+	a := Aviso{Agente: id, Nivel: NivelProblema, TS: ahora.UTC().Format(time.RFC3339)}
+	switch _, err := g.integra(e); {
+	case errors.Is(err, errRota):
+		a.Causa, a.Texto = causaAuditoria+":"+e.FrenadoEn, "quedó frenado: "+err.Error()
+	case err != nil || !g.escribible(id):
+		a.Causa = "auditoria_no_escribible:" + ahora.UTC().Format("2006-01-02")
+		a.Texto = "no se puede escribir su auditoría: no se hace nada hasta que se arregle"
+	default:
+		return
+	}
+	if soltar, _, err := trabar(g.ruta(id, "estado.lock"), true); err == nil {
+		defer soltar()
+		if x, err := g.leerEstado(id); err == nil {
+			e = x
+		}
+	}
+	if slices.Contains(e.Avisadas, a.Causa) || e.reciente(a.Causa, ahora) {
+		return
+	}
+	if m, err := g.mandato(e); err == nil {
+		a.Duenio = m.Duenio
+	}
+	e.intento(a.Causa, ahora)
+	_ = guardar(g.ruta(id, "estado.json"), e)
+	if g.enviar(a) == nil {
+		e.Avisadas = ultimos(append(e.Avisadas, a.Causa), 500)
+		_ = guardar(g.ruta(id, "estado.json"), e)
+	}
+}
+
+// avisarPendientes mira el estado, encola lo que todavía no se avisó y manda lo que espera.
 func (g Gestor) avisarPendientes(id string) {
 	if g.AvisoCmd == "" {
 		return
@@ -108,48 +265,56 @@ func (g Gestor) avisarPendientes(id string) {
 	if err != nil || e.Baja {
 		return
 	}
-	// Con la auditoría rota el aviso ya salió al frenar.
-	if _, err := g.integra(e); err != nil {
-		return
-	}
-	m, err := g.mandato(e)
-	if e.Frenado != "" {
-		g.avisar(id, NivelProblema, "frenado:"+e.Frenado+":"+e.FrenadoEn, "quedó frenado ("+e.Frenado+"): "+e.FrenoMotivo)
-	}
-	if err != nil {
-		return
-	}
-	ahora := g.ahora()
-	switch {
-	case !ahora.Before(m.Vence()):
-		g.avisar(id, NivelProblema, "vencido", "venció el "+m.VenceEn+" y ya no corre")
-		return
-	case m.Vence().Sub(ahora) <= PorVencer:
-		g.avisar(id, NivelProblema, "por_vencer", "vence el "+m.VenceEn)
-	}
-	e.rodar(ahora)
-	if len(e.TopesHoy) > 0 {
-		for _, t := range e.TopesHoy {
-			g.avisar(id, NivelProblema, "tope:"+t+":"+e.Hoy.Dia, "llegó al tope diario de "+t)
+	_ = g.con(id, func(c *cambio) error {
+		hay := false
+		poner := func(nivel, causa, texto string) { hay = c.encolar(nivel, causa, texto) || hay }
+		g.derivar(c, poner)
+		if hay {
+			return c.guardar()
 		}
+		return nil
+	})
+	g.despachar(id)
+}
+
+// derivar son los avisos que salen de cómo está el agente.
+func (g Gestor) derivar(c *cambio, poner func(nivel, causa, texto string)) {
+	e := c.e
+	if e.Frenado != "" && e.Frenado != causaAuditoria {
+		poner(NivelProblema, "frenado:"+e.Frenado+":"+e.FrenadoEn, "quedó frenado ("+e.Frenado+"): "+e.FrenoMotivo)
+	}
+	if c.m.VenceEn == "" {
+		return
+	}
+	switch {
+	case e.relojAtras(c.ahora):
+		poner(NivelProblema, "reloj_atras:"+e.Hora, "no corre: el reloj del nodo está atrás de "+e.Hora)
+		return
+	case !c.ahora.Before(c.m.Vence()):
+		poner(NivelProblema, "vencido", "venció el "+c.m.VenceEn+" y ya no corre")
+		return
+	case c.m.Vence().Sub(c.ahora) <= PorVencer:
+		poner(NivelProblema, "por_vencer", "vence el "+c.m.VenceEn)
+	}
+	for _, t := range e.TopesHoy {
+		poner(NivelProblema, "tope:"+t+":"+e.Hoy.Dia, "llegó al tope diario de "+t)
 	}
 	for _, seq := range e.Apartados {
-		g.avisar(id, NivelProblema, fmt.Sprintf("apartado:%d", seq), fmt.Sprintf("el evento %d falló %d veces y se apartó", seq, IntentosMax))
+		poner(NivelProblema, fmt.Sprintf("apartado:%d", seq), fmt.Sprintf("el evento %d falló %d veces y se apartó", seq, IntentosMax))
 	}
-	todas, err := g.acciones(id)
+	todas, err := g.acciones(e.ID)
 	if err != nil {
 		return
 	}
-	var claves []string
-	for k, a := range todas {
+	var esperan []Accion
+	for _, a := range todas {
 		if a.Estado == EsperaOK {
-			claves = append(claves, k)
+			esperan = append(esperan, a)
 		}
 	}
-	slices.Sort(claves)
-	for _, k := range claves {
-		a := todas[k]
+	ordenar(esperan)
+	for _, a := range esperan {
 		campos, _ := json.Marshal(a.Campos)
-		g.avisar(id, NivelDecision, "decision:"+k, strings.Join([]string{"espera OK:", a.Tipo, "accion", k, "hash", a.Hash, "campos", string(campos)}, " "))
+		poner(NivelDecision, "decision:"+a.Clave, strings.Join([]string{"espera OK:", a.Tipo, "accion", a.Clave, "hash", a.Hash, "campos", string(campos)}, " "))
 	}
 }

@@ -1,6 +1,7 @@
 package agente
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,7 +24,8 @@ const (
 	clavesMax = 5000
 )
 
-// Evento es un archivo de eventos/. Datos es el JSON del archivo, o su texto como cadena.
+// Evento es un archivo de eventos/. Datos es el JSON del archivo, compacto, o su texto como
+// cadena.
 type Evento struct {
 	Seq      int             `json:"seq"`
 	Clave    string          `json:"clave"`
@@ -31,12 +33,18 @@ type Evento struct {
 	Intentos int             `json:"intentos,omitempty"`
 }
 
+// sufijoNuevo marca un evento escrito que todavía no está en la cola.
+const sufijoNuevo = ".nuevo"
+
+// profundidadMax es cuánto se pueden anidar los datos de un evento.
+const profundidadMax = 32
+
 func (g Gestor) rutaEvento(id string, seq int) string {
 	return filepath.Join(g.dir(id), "eventos", fmt.Sprintf("%012d.json", seq))
 }
 
-// cola devuelve los eventos pendientes, el más viejo primero.
-func (g Gestor) cola(id string) ([]Evento, error) {
+// pendientes son los números de los eventos en cola, el más viejo primero. No los lee.
+func (g Gestor) pendientes(id string) ([]int, error) {
 	ents, err := os.ReadDir(g.ruta(id, "eventos"))
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -44,24 +52,119 @@ func (g Gestor) cola(id string) ([]Evento, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []Evento
+	var out []int
 	for _, d := range ents {
-		seq, err := strconv.Atoi(strings.TrimSuffix(d.Name(), ".json"))
-		if err != nil || !strings.HasSuffix(d.Name(), ".json") {
-			continue
+		if n, ok := strings.CutSuffix(d.Name(), ".json"); ok {
+			if seq, err := strconv.Atoi(n); err == nil {
+				out = append(out, seq)
+			}
 		}
-		b, err := os.ReadFile(g.rutaEvento(id, seq))
-		if err != nil {
+	}
+	sort.Ints(out)
+	return out, nil
+}
+
+func (g Gestor) leerEvento(id string, seq int) (Evento, error) {
+	var e Evento
+	b, err := os.ReadFile(g.rutaEvento(id, seq))
+	if err != nil {
+		return e, err
+	}
+	if err := json.Unmarshal(b, &e); err != nil {
+		return e, fmt.Errorf("evento %d ilegible: %v", seq, err)
+	}
+	return e, nil
+}
+
+// compacto es JSON sin indentar y sin escapar <, > ni &: lo escrito no crece respecto de lo
+// que entró.
+func compacto(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(v)
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), err
+}
+
+// profundo dice si el JSON anida más que profundidadMax.
+func profundo(b []byte) bool {
+	nivel, cadena := 0, false
+	for i := 0; i < len(b); i++ {
+		switch c := b[i]; {
+		case cadena && c == '\\':
+			i++
+		case c == '"':
+			cadena = !cadena
+		case cadena:
+		case c == '{' || c == '[':
+			if nivel++; nivel > profundidadMax {
+				return true
+			}
+		case c == '}' || c == ']':
+			nivel--
+		}
+	}
+	return false
+}
+
+// datosDe prepara los datos que se guardan.
+func datosDe(b []byte) (json.RawMessage, error) {
+	t := bytes.TrimSpace(b)
+	if len(t) > 0 && (t[0] == '{' || t[0] == '[') && profundo(t) {
+		return nil, fallo("evento_profundo", fmt.Sprintf("los datos anidan más de %d niveles", profundidadMax))
+	}
+	var out []byte
+	if json.Valid(t) {
+		var c bytes.Buffer
+		if err := json.Compact(&c, t); err != nil {
 			return nil, err
 		}
-		var e Evento
-		if err := json.Unmarshal(b, &e); err != nil {
-			return nil, fmt.Errorf("evento %d ilegible: %v", seq, err)
+		out = c.Bytes()
+	} else {
+		var err error
+		if out, err = compacto(string(b)); err != nil {
+			return nil, err
 		}
-		out = append(out, e)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	if len(out) > EventoMax {
+		return nil, fallo("evento_grande", "guardado, el evento pasa los 64 KB")
+	}
 	return out, nil
+}
+
+func (g Gestor) escribirEvento(ruta string, e Evento) error {
+	b, err := compacto(e)
+	if err != nil {
+		return err
+	}
+	return escribirSeguro(ruta, b)
+}
+
+func (g Gestor) claves(id string) ([]string, error) {
+	var claves []string
+	b, err := os.ReadFile(g.ruta(id, "claves.json"))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return claves, json.Unmarshal(b, &claves)
+}
+
+// encolado recuerda la clave y pasa el archivo preparado a la cola. Se puede repetir.
+func (g Gestor) encolado(id string, ev Evento) error {
+	claves, err := g.claves(id)
+	if err != nil {
+		return err
+	}
+	if h := sumar([]byte(ev.Clave)); !slices.Contains(claves, h) {
+		if err := guardar(g.ruta(id, "claves.json"), ultimos(append(claves, h), clavesMax)); err != nil {
+			return err
+		}
+	}
+	ruta := g.rutaEvento(id, ev.Seq)
+	return os.Rename(ruta+sufijoNuevo, ruta)
 }
 
 // Evento encola un evento. descartado: la clave ya había llegado.
@@ -72,39 +175,42 @@ func (g Gestor) Evento(id, clave string, datos []byte) (descartado bool, err err
 	if len(datos) > EventoMax {
 		return false, fallo("evento_grande", "el evento pasa los 64 KB")
 	}
+	guardados, err := datosDe(datos)
+	if err != nil {
+		return false, err
+	}
 	err = g.con(id, func(c *cambio) error {
-		// Frenado se encola igual: se atiende cuando lo reanuden.
-		if n := c.negativa(); n != nil && n.(*reloj.Error).Codigo != "frenado" {
-			return n
+		// Frenado o con el reloj atrás se encola igual: se atiende después.
+		if n := c.negativa(); n != nil {
+			if cod := n.(*reloj.Error).Codigo; cod != "frenado" && cod != "reloj_atras" {
+				return n
+			}
 		}
-		cola, err := g.cola(id)
+		cola, err := g.pendientes(id)
 		if err != nil {
 			return err
 		}
-		h := sumar([]byte(clave))
-		var claves []string
-		if b, err := os.ReadFile(g.ruta(id, "claves.json")); err == nil {
-			if err := json.Unmarshal(b, &claves); err != nil {
-				return err
-			}
-		} else if !os.IsNotExist(err) {
+		claves, err := g.claves(id)
+		if err != nil {
 			return err
 		}
-		repetido := slices.Contains(claves, h)
-		for _, e := range cola {
-			repetido = repetido || e.Clave == clave
-		}
 		base := map[string]any{"clave": limpio(clave), "sha256": sumar(datos), "bytes": len(datos)}
-		if repetido {
+		if slices.Contains(claves, sumar([]byte(clave))) {
 			descartado = true
-			if err := c.anotar("evento_duplicado", base); err != nil {
-				return err
+			c.e.Hoy.Duplicados++
+			if c.e.Hoy.Duplicados <= auditadasPorDia {
+				if err := c.anotar("evento_duplicado", base); err != nil {
+					return err
+				}
 			}
 			return c.guardar()
 		}
 		if len(cola) >= c.m.Topes.EventosEnCola {
-			if err := c.anotar("cola_llena", base); err != nil {
-				return err
+			c.e.Hoy.ColaLlena++
+			if c.e.Hoy.ColaLlena <= auditadasPorDia {
+				if err := c.anotar("cola_llena", base); err != nil {
+					return err
+				}
 			}
 			c.tocarTope("eventos")
 			if err := c.guardar(); err != nil {
@@ -112,28 +218,26 @@ func (g Gestor) Evento(id, clave string, datos []byte) (descartado bool, err err
 			}
 			return fallo("cola_llena", fmt.Sprintf("la cola ya tiene %d eventos", len(cola)))
 		}
-		ev := Evento{Seq: c.e.Eventos + 1, Clave: clave, Datos: datos}
-		if !json.Valid(datos) {
-			ev.Datos, _ = json.Marshal(string(datos))
+		// Primero el archivo aparte, después la auditoría y el estado, y recién entonces a la
+		// cola: una caída en el medio se completa (o se descarta) en la pasada siguiente.
+		ev := Evento{Seq: c.e.Eventos + 1, Clave: clave, Datos: guardados}
+		if err := os.MkdirAll(g.ruta(id, "eventos"), 0o700); err != nil {
+			return err
 		}
+		nuevo := g.rutaEvento(id, ev.Seq) + sufijoNuevo
+		if err := g.escribirEvento(nuevo, ev); err != nil {
+			return err
+		}
+		base["seq"] = ev.Seq
 		if err := c.anotar("evento", base); err != nil {
+			os.Remove(nuevo)
 			return err
 		}
 		c.e.Eventos = ev.Seq
 		if err := c.guardar(); err != nil {
 			return err
 		}
-		if err := os.MkdirAll(g.ruta(id, "eventos"), 0o700); err != nil {
-			return err
-		}
-		if err := guardar(g.rutaEvento(id, ev.Seq), ev); err != nil {
-			return err
-		}
-		claves = append(claves, h)
-		if len(claves) > clavesMax {
-			claves = claves[len(claves)-clavesMax:]
-		}
-		return guardar(g.ruta(id, "claves.json"), claves)
+		return g.encolado(id, ev)
 	})
 	var e *reloj.Error
 	if errors.As(err, &e) && e.Codigo == "cola_llena" {
@@ -147,32 +251,29 @@ func (c *cambio) falloEvento(seq int) error {
 	if seq == 0 {
 		return nil
 	}
-	cola, err := c.g.cola(c.e.ID)
+	ev, err := c.g.leerEvento(c.e.ID, seq)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
-	for _, ev := range cola {
-		if ev.Seq != seq {
-			continue
-		}
-		ev.Intentos++
-		ruta := c.g.rutaEvento(c.e.ID, seq)
-		if ev.Intentos < IntentosMax {
-			return guardar(ruta, ev)
-		}
-		if err := c.anotar("evento_apartado", map[string]any{"evento": seq, "clave": limpio(ev.Clave), "intentos": ev.Intentos}); err != nil {
-			return err
-		}
-		c.e.Apartados = ultimos(append(c.e.Apartados, seq), 50)
-		if err := os.MkdirAll(c.g.ruta(c.e.ID, "apartados"), 0o700); err != nil {
-			return err
-		}
-		if err := guardar(ruta, ev); err != nil {
-			return err
-		}
-		return os.Rename(ruta, filepath.Join(c.g.ruta(c.e.ID, "apartados"), filepath.Base(ruta)))
+	ev.Intentos++
+	ruta := c.g.rutaEvento(c.e.ID, seq)
+	if ev.Intentos < IntentosMax {
+		return c.g.escribirEvento(ruta, ev)
 	}
-	return nil
+	if err := c.anotar("evento_apartado", map[string]any{"evento": seq, "clave": limpio(ev.Clave), "intentos": ev.Intentos}); err != nil {
+		return err
+	}
+	c.e.Apartados = ultimos(append(c.e.Apartados, seq), 50)
+	if err := os.MkdirAll(c.g.ruta(c.e.ID, "apartados"), 0o700); err != nil {
+		return err
+	}
+	if err := c.g.escribirEvento(ruta, ev); err != nil {
+		return err
+	}
+	return os.Rename(ruta, filepath.Join(c.g.ruta(c.e.ID, "apartados"), filepath.Base(ruta)))
 }
 
 func ultimos[T any](s []T, n int) []T {

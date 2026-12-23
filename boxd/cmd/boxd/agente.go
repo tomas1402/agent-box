@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/tomas1402/agent-box/boxd/internal/agente"
@@ -43,6 +45,7 @@ func verboAgente(ctx context.Context, g agente.Gestor, aplicar, conDocker bool, 
 	quien := sub.String("quien", "", "")
 	accion := sub.String("accion", "", "")
 	hash := sub.String("hash", "", "")
+	ultimas := sub.Int("ultimas", 50, "")
 	if err := sub.Parse(args[1:]); err != nil {
 		return 2
 	}
@@ -54,6 +57,10 @@ func verboAgente(ctx context.Context, g agente.Gestor, aplicar, conDocker bool, 
 	}
 	seco := func(que string) int {
 		return fin(map[string]any{"agente": *id, "codigo": "seco", "que": que}, nil)
+	}
+	// alta y baja hablan con docker: resolver la imagen y cortar contenedores.
+	if aplicar && !conDocker && (verbo == "alta" || verbo == "baja") {
+		return uso("agente " + verbo + " --aplicar exige --docker")
 	}
 	switch verbo {
 	case "alta":
@@ -127,15 +134,14 @@ func verboAgente(ctx context.Context, g agente.Gestor, aplicar, conDocker bool, 
 		}
 		return fin(map[string]any{"agente": *id, "accion": a}, nil)
 	case "auditoria":
-		entradas, err := g.Auditoria(*id)
-		datos := map[string]any{"agente": *id, "lineas": len(entradas)}
+		if *ultimas < 0 || *ultimas > 10000 {
+			return uso("--ultimas va de 0 a 10000")
+		}
+		total, entradas, err := g.Auditoria(*id, *ultimas)
+		datos := map[string]any{"agente": *id, "lineas": total, "entradas": entradas}
 		if len(entradas) > 0 {
 			datos["ultimoHash"] = entradas[len(entradas)-1].Hash
 		}
-		if len(entradas) > 20 {
-			entradas = entradas[len(entradas)-20:]
-		}
-		datos["entradas"] = entradas
 		return fin(datos, err)
 	case "baja":
 		if !aplicar {
@@ -144,9 +150,16 @@ func verboAgente(ctx context.Context, g agente.Gestor, aplicar, conDocker bool, 
 			}
 			return seco("daría de baja el agente; la auditoría se conserva")
 		}
-		return fin(map[string]any{"agente": *id, "baja": true}, g.Baja(*id, conDocker))
+		return fin(map[string]any{"agente": *id, "baja": true}, g.Baja(*id))
 	}
 	return uso(usoAgente)
+}
+
+func citado(s string) string {
+	if s == "" {
+		return ""
+	}
+	return fmt.Sprintf("%q", s)
 }
 
 // humanoAgente es la salida sin --json de los verbos de agente.
@@ -177,20 +190,32 @@ func humanoAgente(w io.Writer, op string, ok bool, d map[string]any) {
 				atrasado = " atrasado"
 			}
 			fmt.Fprintf(w, "%s: %s%s, %s en cola, %s esperan OK, último turno %s %s\n", texto(a, "id"), texto(a, "estado"), atrasado,
-				texto(a, "eventosEnCola"), texto(a, "esperanOk"), o(a["ultimoTurno"], "(nunca)"), texto(a, "motivo"))
+				texto(a, "eventosEnCola"), texto(a, "esperanOk"), o(a["ultimoTurno"], "(nunca)"), citado(texto(a, "motivo")))
 			pend, _ := a["pendientes"].([]any)
 			for _, x := range pend {
 				p, _ := x.(map[string]any)
-				fmt.Fprintf(w, "  espera OK: %s %v\n    --accion %s --hash %s\n", texto(p, "tipo"), p["campos"], texto(p, "clave"), texto(p, "hash"))
+				// Lo que propuso el agente va siempre entre comillas y escapado.
+				fmt.Fprintf(w, "  espera OK: %q\n", texto(p, "tipo"))
+				campos, _ := p["campos"].(map[string]any)
+				nombres := []string{}
+				for k := range campos {
+					nombres = append(nombres, k)
+				}
+				sort.Strings(nombres)
+				for _, k := range nombres {
+					fmt.Fprintf(w, "    %q: %q\n", k, fmt.Sprint(campos[k]))
+				}
+				fmt.Fprintf(w, "    --accion %s --hash %s\n", texto(p, "clave"), texto(p, "hash"))
 			}
 		}
 	case op == "agente-tic":
 		for _, a := range lista("agentes") {
-			fmt.Fprintf(w, "%s: %s %s\n", texto(a, "id"), o(a["codigo"], "turno ok"), texto(a, "mensaje"))
+			fmt.Fprintf(w, "%s: %s %s\n", texto(a, "id"), o(a["codigo"], "turno ok"), citado(texto(a, "mensaje")))
 		}
 	case op == "agente-auditoria":
 		for _, a := range lista("entradas") {
-			fmt.Fprintf(w, "%s %s %s %v\n", texto(a, "seq"), texto(a, "ts"), texto(a, "que"), a["datos"])
+			datos, _ := json.Marshal(a["datos"])
+			fmt.Fprintf(w, "%s %s %s %q\n", texto(a, "seq"), texto(a, "ts"), texto(a, "que"), datos)
 		}
 		if ok {
 			fmt.Fprintf(w, "cadena ok: %s líneas, último hash %s\n", texto(d, "lineas"), texto(d, "ultimoHash"))

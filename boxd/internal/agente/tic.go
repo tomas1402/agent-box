@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -62,6 +64,8 @@ func (g Gestor) Ver(id string) (Vista, error) {
 		v.Fase, v.Causa, v.Motivo = "frenado", e.Frenado, e.FrenoMotivo
 	case errM != nil:
 		v.Fase, v.Causa = "frenado", "mandato_alterado"
+	case e.relojAtras(ahora):
+		v.Fase, v.Causa, v.Motivo = "frenado", "reloj_atras", "el reloj del nodo está atrás de "+e.Hora
 	case !ahora.Before(m.Vence()):
 		v.Fase = "vencido"
 	}
@@ -72,7 +76,7 @@ func (g Gestor) Ver(id string) (Vista, error) {
 		}
 	}
 	v.Atrasado = v.Fase == "activo" && atrasado(e, m, ahora)
-	cola, err := g.cola(id)
+	cola, err := g.pendientes(id)
 	if err != nil {
 		return v, err
 	}
@@ -106,10 +110,10 @@ func (g Gestor) toca(e Estado, m Mandato) bool {
 		return true
 	}
 	ahora := g.ahora()
-	if e.Frenado != "" || !ahora.Before(m.Vence()) {
+	if e.Frenado != "" || e.relojAtras(ahora) || !ahora.Before(m.Vence()) {
 		return false
 	}
-	if cola, err := g.cola(e.ID); err != nil || len(cola) > 0 {
+	if cola, err := g.pendientes(e.ID); err != nil || len(cola) > 0 {
 		return true
 	}
 	t, err := time.Parse(time.RFC3339, e.UltimoTurno)
@@ -130,8 +134,49 @@ func (g Gestor) resumen(id string) {
 	g.avisar(id, NivelResumen, "resumen:"+a.Dia, fmt.Sprintf("el %s (UTC): %d turnos (%d fallidos), %d acciones aceptadas y %d rechazadas", a.Dia, a.Turnos, a.Fallidos, a.Aceptadas, a.Rechazadas))
 }
 
-// Tic recorre todos los agentes y corre los turnos que tocan, hasta Paralelos a la vez.
+// latidoCada: cada cuánto un tic que sigue corriendo lo vuelve a marcar.
+var latidoCada = time.Minute
+
+// latir marca que el tic anda. El vigía del nodo mira la fecha de este archivo.
+func (g Gestor) latir() error {
+	dir := filepath.Join(g.raiz(), ".nodo")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, "ultimo-tic"), []byte(g.ahora().UTC().Format(time.RFC3339)+"\n"), 0o600)
+}
+
+// barrer borra los contenedores de un agente que no tiene un turno vivo (también de baja,
+// frenado o vencido). La traba del turno dice si hay alguien.
+func (g Gestor) barrer(id string) error {
+	soltar, ocupado, err := trabar(g.ruta(id, "turno.lock"), false)
+	if err != nil || ocupado {
+		return err
+	}
+	defer soltar()
+	return g.borrar(id, "")
+}
+
+// Tic recorre todos los agentes, completa lo que haya quedado a medias y corre los turnos que
+// tocan, hasta Paralelos a la vez.
 func (g Gestor) Tic(ctx context.Context) ([]Paso, error) {
+	if err := g.latir(); err != nil {
+		return nil, err
+	}
+	parar := make(chan struct{})
+	defer close(parar)
+	go func() {
+		t := time.NewTicker(latidoCada)
+		defer t.Stop()
+		for {
+			select {
+			case <-parar:
+				return
+			case <-t.C:
+				_ = g.latir()
+			}
+		}
+	}()
 	ids, err := g.IDs()
 	if err != nil {
 		return nil, err
@@ -139,49 +184,59 @@ func (g Gestor) Tic(ctx context.Context) ([]Paso, error) {
 	pasos := make([]Paso, len(ids))
 	lugar := make(chan struct{}, max(g.Paralelos, 1))
 	var wg sync.WaitGroup
+	anotarError := func(p *Paso, err error) {
+		var er *reloj.Error
+		if errors.As(err, &er) {
+			p.Codigo, p.Mensaje = er.Codigo, er.Mensaje
+		} else if err != nil {
+			p.Codigo, p.Mensaje = "interno", err.Error()
+		}
+	}
 	for i, id := range ids {
-		pasos[i] = Paso{ID: id}
+		p := &pasos[i]
+		p.ID = id
+		// Reconcilia, escribe las líneas debidas y frena lo que haya que frenar.
+		errCon := g.con(id, func(*cambio) error { return nil })
+		errBarrer := g.barrer(id)
+		g.avisarAuditoria(id)
 		e, err := g.leerEstado(id)
 		if err != nil {
-			pasos[i].Codigo, pasos[i].Mensaje = "interno", err.Error()
+			anotarError(p, err)
 			continue
 		}
 		if e.Baja {
-			pasos[i].Codigo = "baja"
+			p.Codigo = "baja"
+			anotarError(p, errBarrer)
+			continue
+		}
+		if errCon != nil {
+			anotarError(p, errCon)
 			continue
 		}
 		m, errM := g.mandato(e)
-		if _, errA := g.integra(e); errM != nil || errA != nil {
-			// Turno los frena y devuelve el código.
-		} else {
-			pasos[i].Atrasado = e.Frenado == "" && g.ahora().Before(m.Vence()) && atrasado(e, m, g.ahora())
-			if pasos[i].Atrasado {
+		if errM == nil {
+			p.Atrasado = e.Frenado == "" && !e.relojAtras(g.ahora()) && g.ahora().Before(m.Vence()) && atrasado(e, m, g.ahora())
+			if p.Atrasado {
 				g.avisar(id, NivelProblema, "atrasado:"+e.UltimoTurno, "está atrasado: no despierta desde "+o(e.UltimoTurno, e.Alta))
 			}
 			g.resumen(id)
-			if !g.toca(e, m) {
-				g.avisarPendientes(id)
-				pasos[i].Codigo = "no_toca"
-				var er *reloj.Error
-				if _, err := g.puede(id); errors.As(err, &er) {
-					pasos[i].Codigo, pasos[i].Mensaje = er.Codigo, er.Mensaje
-				}
-				continue
+		}
+		if errM != nil || !g.toca(e, m) {
+			g.avisarPendientes(id)
+			p.Codigo = "no_toca"
+			if _, err := g.puede(id); err != nil {
+				anotarError(p, err)
 			}
+			continue
 		}
 		lugar <- struct{}{}
 		wg.Add(1)
-		go func(p *Paso) {
+		go func() {
 			defer func() { <-lugar; wg.Done() }()
 			res, err := g.Turno(ctx, p.ID)
 			p.Resultado = res
-			var er *reloj.Error
-			if errors.As(err, &er) {
-				p.Codigo, p.Mensaje = er.Codigo, er.Mensaje
-			} else if err != nil {
-				p.Codigo, p.Mensaje = "interno", err.Error()
-			}
-		}(&pasos[i])
+			anotarError(p, err)
+		}()
 	}
 	wg.Wait()
 	return pasos, nil
@@ -194,18 +249,16 @@ func o(a, b string) string {
 	return b
 }
 
-// Auditoria verifica la cadena entera y la devuelve.
-func (g Gestor) Auditoria(id string) ([]Entrada, error) {
+// Auditoria verifica la cadena entera, leyéndola por líneas, y devuelve cuántas tiene y las
+// últimas n.
+func (g Gestor) Auditoria(id string, n int) (int, []Entrada, error) {
 	e, err := g.leerEstado(id)
 	if err != nil {
-		return nil, err
+		return 0, nil, err
 	}
-	entradas, err := Cadena(g.auditoria(id))
-	if err == nil && (len(entradas) < e.AudSeq || (e.AudSeq > 0 && entradas[e.AudSeq-1].Hash != e.AudHash)) {
-		err = rota("le faltan líneas al final")
-	}
+	total, ultimas, err := Verificar(g.auditoria(id), n, e.AudSeq, e.AudHash)
 	if err != nil {
-		return entradas, fallo("auditoria", err.Error())
+		return total, ultimas, fallo("auditoria", err.Error())
 	}
-	return entradas, nil
+	return total, ultimas, nil
 }

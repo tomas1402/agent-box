@@ -57,6 +57,8 @@ type Topes struct {
 	FallosSeguidos   int `json:"fallosSeguidos"`
 	EventosEnCola    int `json:"eventosEnCola"`
 	AvisosPorDia     int `json:"avisosPorDia"`
+	// RechazosPorDia: propuestas fuera del mandato que se toleran en un día antes de frenar.
+	RechazosPorDia int `json:"rechazosPorDia"`
 }
 
 // TipoAccion es una acción que el agente puede proponer.
@@ -148,6 +150,7 @@ func (m Mandato) validar(ahora time.Time) error {
 		{"topes.fallosSeguidos", m.Topes.FallosSeguidos, 1, 20},
 		{"topes.eventosEnCola", m.Topes.EventosEnCola, 1, 1000},
 		{"topes.avisosPorDia", m.Topes.AvisosPorDia, 1, 100},
+		{"topes.rechazosPorDia", m.Topes.RechazosPorDia, 1, 1000},
 	} {
 		if x.val < x.min || x.val > x.max {
 			return invalido("%s va entre %d y %d", x.nombre, x.min, x.max)

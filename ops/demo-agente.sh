@@ -43,7 +43,7 @@ import datetime, json, sys
 vence = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 print(json.dumps({"proposito": "demo", "duenio": "quien-corre-la-demo", "venceEn": vence, "cadenciaMin": 60,
   "turno": {"imagen": sys.argv[1], "cmd": ["/bin/sh", "-c", sys.argv[3]], "timeoutSec": int(sys.argv[2]), "memMb": 64, "cpus": 0.5, "pids": 64, "tmpMb": 8},
-  "topes": {"turnosPorDia": 10, "accionesPorTurno": 5, "accionesPorDia": 10, "fallosSeguidos": 1, "eventosEnCola": 5, "avisosPorDia": 10},
+  "topes": {"turnosPorDia": 10, "accionesPorTurno": 5, "accionesPorDia": 10, "fallosSeguidos": 1, "eventosEnCola": 5, "avisosPorDia": 10, "rechazosPorDia": 10},
   "acciones": [{"tipo": "comentar", "modo": "ensayo", "porDia": 5, "campos": ["ticket", "texto"], "identidad": ["ticket"]},
                {"tipo": "etiquetar", "modo": "aprobar", "porDia": 5, "campos": ["ticket", "etiqueta"], "identidad": ["ticket", "etiqueta"]}]}))
 P

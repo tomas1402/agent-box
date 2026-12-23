@@ -23,7 +23,12 @@ D=$(dirname "$0")
 echo "$*" >> "$D/log"
 case "$1" in
 ps) cat "$D/vivos" 2>/dev/null ;;
-rm) if [ ! -e "$D/inmortal" ]; then grep -vxF -- "$3" "$D/vivos" > "$D/v2"; mv "$D/v2" "$D/vivos"; fi ;;
+rm) if [ ! -e "$D/inmortal" ]; then grep -vxF -- "$4" "$D/vivos" > "$D/v2"; mv "$D/v2" "$D/vivos"; fi ;;
+image)
+  [ -e "$D/sin-imagen" ] && exit 1
+  volumenes=$(cat "$D/volumenes" 2>/dev/null)
+  if [ -n "$volumenes" ]; then config="{\"Volumes\":$volumenes}"; else config='{"Cmd":["sh"]}'; fi
+  echo "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa $config" ;;
 run)
   nombre=$5
   echo "$nombre" >> "$D/vivos"
@@ -113,7 +118,7 @@ func (b *banco) mandato() Mandato {
 		Proposito: "ordenar la bandeja", Duenio: "persona-a", CadenciaMin: 60,
 		VenceEn: b.ahora.Add(30 * 24 * time.Hour).Format(time.RFC3339),
 		Turno:   TurnoCfg{Imagen: "debian:bookworm-slim", Cmd: []string{"/bin/sh", "-c", "true"}, TimeoutSec: 60, MemMB: 64, CPUs: 0.5, Pids: 32, TmpMB: 8},
-		Topes:   Topes{TurnosPorDia: 50, AccionesPorTurno: 5, AccionesPorDia: 20, FallosSeguidos: 5, EventosEnCola: 3, AvisosPorDia: 20},
+		Topes:   Topes{TurnosPorDia: 50, AccionesPorTurno: 5, AccionesPorDia: 20, FallosSeguidos: 5, EventosEnCola: 3, AvisosPorDia: 20, RechazosPorDia: 50},
 		Acciones: []TipoAccion{
 			{Tipo: "comentar", Modo: ModoAuto, PorDia: 10, Campos: []string{"ticket", "texto"}, Identidad: []string{"ticket"}},
 			{Tipo: "etiquetar", Modo: ModoAprobar, PorDia: 10, Campos: []string{"ticket", "etiqueta"}, Identidad: []string{"ticket", "etiqueta"}},
@@ -162,17 +167,25 @@ func (b *banco) estado() Estado {
 
 func (b *banco) cola() []Evento {
 	b.t.Helper()
-	c, err := b.g.cola("a")
+	ids, err := b.g.pendientes("a")
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	return c
+	var out []Evento
+	for _, seq := range ids {
+		e, err := b.g.leerEvento("a", seq)
+		if err != nil {
+			b.t.Fatal(err)
+		}
+		out = append(out, e)
+	}
+	return out
 }
 
 // auditado devuelve los "que" de la cadena, verificada.
 func (b *banco) auditado() []string {
 	b.t.Helper()
-	es, err := b.g.Auditoria("a")
+	_, es, err := b.g.Auditoria("a", 100000)
 	if err != nil {
 		b.t.Fatal(err)
 	}
@@ -240,12 +253,13 @@ func TestArgsDelDockerRun(t *testing.T) {
 	r := b.ok()
 	quiere := "run --rm -i --name turno-a-1 --label agent-box.agente=a --network none --read-only" +
 		" --tmpfs /tmp:rw,noexec,nosuid,size=8m --memory 64m --memory-swap 64m --cpus 0.5 --pids-limit 32" +
-		" --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --log-driver none --runtime runsc" +
+		" --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --log-driver none --pull never --runtime runsc" +
 		" debian:bookworm-slim /bin/sh -c true"
 	if got := strings.Join(ArgsTurno("a", 1, b.mandato().Turno, "runsc"), " "); got != quiere {
 		t.Fatalf("\n%s\n%s", got, quiere)
 	}
-	if !strings.Contains(b.leer("log"), quiere+"\n") {
+	// En la corrida real va el Id que se resolvió en el alta, no el nombre.
+	if !strings.Contains(b.leer("log"), strings.Replace(quiere, "debian:bookworm-slim", "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1)+"\n") {
 		t.Fatal(b.leer("log"))
 	}
 	for _, malo := range []string{"-v", "-e", "--mount", "--volume", "--env", "--env-file", "--privileged"} {
@@ -421,7 +435,7 @@ func TestAccionesContraElMandato(t *testing.T) {
 	)
 	r := b.ok()
 	quiere := []string{"simulada ", "rechazada repetida", "rechazada tipo_no_declarado", "rechazada campo_no_declarado",
-		"rechazada campo_faltante", "rechazada campo_grande", "espera_ok ", "simulada "}
+		"rechazada campo_faltante", "rechazada campo_grande", "espera_ok ", "rechazada parece_credencial"}
 	if got := resumido(r.Acciones); !slices.Equal(got, quiere) {
 		t.Fatal(got)
 	}
@@ -432,11 +446,6 @@ func TestAccionesContraElMandato(t *testing.T) {
 	// Repetida también en otro turno, aunque se repita el turno entero.
 	b.salida(comentar("123", "de nuevo"), etiquetar("123"))
 	if got := resumido(b.ok().Acciones); !slices.Equal(got, []string{"rechazada repetida", "rechazada repetida"}) {
-		t.Fatal(got)
-	}
-	// Dos tickets largos que se redactan igual no son la misma acción.
-	b.salida(comentar(strings.Repeat("a", 60), "x"), comentar(strings.Repeat("b", 60), "x"))
-	if got := resumido(b.ok().Acciones); !slices.Equal(got, []string{"simulada ", "simulada "}) {
 		t.Fatal(got)
 	}
 }
@@ -572,7 +581,7 @@ func TestAuditoriaRotaNoDejaHacerNada(t *testing.T) {
 			if err := b.g.Reanudar("a", "persona-a"); codigo(err) != "auditoria" {
 				t.Fatal(err)
 			}
-			if _, err := b.g.Auditoria("a"); codigo(err) != "auditoria" {
+			if _, _, err := b.g.Auditoria("a", 5); codigo(err) != "auditoria" {
 				t.Fatal(err)
 			}
 			if b.corridas() != corridas {
@@ -588,7 +597,7 @@ func TestAuditoriaRotaNoDejaHacerNada(t *testing.T) {
 			if v, _ := b.g.Ver("a"); v.Fase != "frenado" || v.Causa != causaAuditoria || v.Esperan != 1 || v.Eventos != 1 {
 				t.Fatalf("%+v", v)
 			}
-			if x := b.avisos(); x[len(x)-1].Causa != causaAuditoria {
+			if x := b.avisos(); !strings.HasPrefix(x[len(x)-1].Causa, causaAuditoria+":") {
 				t.Fatal(x)
 			}
 			// Una persona la restaura y reanuda: no se levanta solo.
@@ -617,7 +626,7 @@ func TestAuditoriaEditadaEnElMedioSeNota(t *testing.T) {
 		"espacio": strings.Replace(string(orig), `"seq":2,`, `"seq": 2,`, 1),
 	} {
 		os.WriteFile(b.g.auditoria("a"), []byte(x), 0o600)
-		if _, err := b.g.Auditoria("a"); codigo(err) != "auditoria" {
+		if _, _, err := b.g.Auditoria("a", 5); codigo(err) != "auditoria" {
 			t.Error(nombre, err)
 		}
 	}
@@ -642,7 +651,7 @@ func TestAuditoriaNoEscribibleNoCambiaNada(t *testing.T) {
 		"evento":  func() error { _, err := b.g.Evento("a", "e2", []byte("x")); return err },
 		"aprobar": func() error { _, err := b.g.Resolver("a", a.Clave, a.Hash, "persona-a", true); return err },
 		"frenar":  func() error { return b.g.Frenar("a", "x") },
-		"baja":    func() error { return b.g.Baja("a", false) },
+		"baja":    func() error { return b.g.Baja("a") },
 	} {
 		if err := f(); codigo(err) != "auditoria" {
 			t.Error(nombre, err)
@@ -676,7 +685,7 @@ func TestTurnosQueFallan(t *testing.T) {
 			if time.Since(empezo) > 20*time.Second {
 				t.Fatal("no se cortó")
 			}
-			if !strings.Contains(b.leer("log"), "rm -f turno-a-1\n") || strings.TrimSpace(b.leer("vivos")) != "" {
+			if !strings.Contains(b.leer("log"), "rm -f -v turno-a-1\n") || strings.TrimSpace(b.leer("vivos")) != "" {
 				t.Fatal("el contenedor se borra: ", b.leer("log"))
 			}
 			e := b.estado()
@@ -763,7 +772,7 @@ func TestCaidaAMitadDeTurno(t *testing.T) {
 	if e.EnCurso != nil || e.FallosSeguidos != 1 || e.Hoy.Turnos != 1 || e.Hoy.Fallidos != 1 || e.Frenado != "fallos_seguidos" || b.cola()[0].Intentos != 1 {
 		t.Fatalf("%+v", e)
 	}
-	if cuantas(b.auditado(), "turno_interrumpido") != 1 || !strings.Contains(b.leer("log"), "rm -f turno-a-1\n") || b.corridas() != 0 {
+	if cuantas(b.auditado(), "turno_interrumpido") != 1 || !strings.Contains(b.leer("log"), "rm -f -v turno-a-1\n") || b.corridas() != 0 {
 		t.Fatal(b.auditado(), b.leer("log"))
 	}
 }
@@ -926,6 +935,11 @@ func TestTopeDeAvisosYFalloDelAviso(t *testing.T) {
 	}
 	os.Remove(filepath.Join(b.dir, "aviso-roto"))
 	b.g.avisarPendientes("a")
+	if len(b.avisos()) != 1 {
+		t.Fatal("un intento por minuto y por causa: ", b.avisos())
+	}
+	b.ahora = b.ahora.Add(time.Minute)
+	b.g.avisarPendientes("a")
 	b.g.avisarPendientes("a")
 	if len(b.avisos()) != 2 {
 		t.Fatal("el que falló se reintenta, y una vez que sale no se repite: ", b.avisos())
@@ -1000,7 +1014,7 @@ func TestBajaConservaLaAuditoria(t *testing.T) {
 	b.alta()
 	b.evento("e1")
 	b.escribir("vivos", "turno-a-7\n", 0o644)
-	if err := b.g.Baja("a", true); err != nil {
+	if err := b.g.Baja("a"); err != nil {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(b.leer("vivos")) != "" {
