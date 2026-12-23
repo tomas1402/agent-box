@@ -2,6 +2,7 @@ package agente
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -105,6 +106,7 @@ func (g Gestor) Evento(id, clave string, datos []byte) (descartado bool, err err
 			if err := c.anotar("cola_llena", base); err != nil {
 				return err
 			}
+			c.tocarTope("eventos")
 			if err := c.guardar(); err != nil {
 				return err
 			}
@@ -133,6 +135,10 @@ func (g Gestor) Evento(id, clave string, datos []byte) (descartado bool, err err
 		}
 		return guardar(g.ruta(id, "claves.json"), claves)
 	})
+	var e *reloj.Error
+	if errors.As(err, &e) && e.Codigo == "cola_llena" {
+		g.avisarPendientes(id)
+	}
 	return descartado, err
 }
 

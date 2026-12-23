@@ -53,6 +53,9 @@ func (g Gestor) enviar(a Aviso) error {
 	return c.Run()
 }
 
+// El texto llega ya limpio: lo del agente se guarda redactado, y redactar de nuevo taparía la
+// clave y el hash, que son de boxd y hacen falta para aprobar.
+//
 // avisar manda un aviso una sola vez por causa y dentro del tope diario. El último lugar del
 // tope se usa para avisar que se llegó. Que falle no rompe nada, pero queda auditado y la
 // causa se vuelve a intentar.
@@ -73,7 +76,7 @@ func (g Gestor) avisar(id, nivel, causa, texto string) {
 			texto = fmt.Sprintf("llegó al tope de %d avisos de hoy (UTC): no salen más hasta mañana. El último era: %s", tope, texto)
 			nivel, causa = NivelProblema, "tope:avisos:"+c.e.Hoy.Dia
 		}
-		x := Aviso{Agente: id, Duenio: c.m.Duenio, Nivel: nivel, Causa: causa, Texto: limpio(texto), TS: c.ahora.UTC().Format(time.RFC3339)}
+		x := Aviso{Agente: id, Duenio: c.m.Duenio, Nivel: nivel, Causa: causa, Texto: texto, TS: c.ahora.UTC().Format(time.RFC3339)}
 		if err := c.anotar("aviso", map[string]any{"nivel": x.Nivel, "causa": x.Causa, "texto": x.Texto}); err != nil {
 			return err
 		}
@@ -147,6 +150,6 @@ func (g Gestor) avisarPendientes(id string) {
 	for _, k := range claves {
 		a := todas[k]
 		campos, _ := json.Marshal(a.Campos)
-		g.avisar(id, NivelDecision, "decision:"+k, strings.Join([]string{"espera OK:", a.Tipo, string(campos), "accion", k, "hash", a.Hash}, " "))
+		g.avisar(id, NivelDecision, "decision:"+k, strings.Join([]string{"espera OK:", a.Tipo, "accion", k, "hash", a.Hash, "campos", string(campos)}, " "))
 	}
 }

@@ -526,8 +526,15 @@ func TestAprobarPideElHashDelContenido(t *testing.T) {
 			decisiones = append(decisiones, x)
 		}
 	}
-	if len(decisiones) != 2 || !strings.Contains(decisiones[0].Texto, "hash ") {
+	if len(decisiones) != 2 {
 		t.Fatal("un aviso por acción, una sola vez: ", decisiones)
+	}
+	for _, x := range []Accion{a, c} {
+		if !slices.ContainsFunc(decisiones, func(d Aviso) bool {
+			return strings.Contains(d.Texto, "accion "+x.Clave+" hash "+x.Hash+" ")
+		}) {
+			t.Fatal("el aviso trae con qué aprobar: ", decisiones)
+		}
 	}
 }
 
@@ -861,6 +868,9 @@ func TestEventosDuplicadosColaYTamanio(t *testing.T) {
 	b.evento("e4")
 	if _, err := b.g.Evento("a", "e5", []byte("texto suelto")); codigo(err) != "cola_llena" || cuantas(b.auditado(), "cola_llena") != 1 {
 		t.Fatal(err)
+	}
+	if x := b.avisos(); len(x) != 1 || x[0].Causa != "tope:eventos:2026-03-10" {
+		t.Fatal("la cola llena se avisa: ", x)
 	}
 	if _, err := b.g.Evento("a", "e6", make([]byte, EventoMax+1)); codigo(err) != "evento_grande" {
 		t.Fatal(err)

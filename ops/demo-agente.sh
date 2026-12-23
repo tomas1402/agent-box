@@ -16,11 +16,10 @@ command -v go >/dev/null || { echo "Falta Go 1.22 o mas nuevo para compilar boxd
 command -v python3 >/dev/null || { echo "Falta python3."; exit 1; }
 docker image inspect "$IMG" >/dev/null 2>&1 || docker pull -q "$IMG" >/dev/null
 
-propios() { docker ps -aq --filter "label=agent-box.agente=$ID" --filter "label=agent-box.agente=$ID-lento"; }
+# Los contenedores de los agentes de la demo (dos --filter label= se combinan con Y: uno por vez).
+propios() { for a in "$ID" "$ID-lento"; do docker ps -aq --filter "label=agent-box.agente=$a"; done; }
 limpiar() {
-  for a in "$ID" "$ID-lento"; do
-    docker ps -aq --filter "label=agent-box.agente=$a" | while read -r c; do docker rm -f "$c" >/dev/null 2>&1 || true; done
-  done
+  propios | while read -r c; do docker rm -f "$c" >/dev/null 2>&1 || true; done
 }
 trap limpiar EXIT
 rm -rf "$D"; mkdir -p "$D/estado"
@@ -84,7 +83,7 @@ echo "5. Un turno colgado: pasa su plazo de 3 s, se borra el contenedor y el age
 mandato 3 "sleep 600" > "$D/lento.json"
 b --aplicar agente alta --id "$ID-lento" --mandato "$D/lento.json" >/dev/null
 (b --aplicar agente turno --id "$ID-lento" || true) | campo "'   resultado: %s' % d['error']['codigo']"
-echo "   contenedores de la demo que quedan: $(docker ps -a --format '{{.Names}}' | grep -c "^turno-$ID" || true)"
+echo "   contenedores de la demo que quedan: $(propios | wc -l | tr -d ' ')"
 (b --aplicar agente turno --id "$ID-lento" || true) | campo "'   siguiente turno: %s' % d['error']['codigo']"
 
 echo "6. La auditoria es una cadena: se verifica, y una linea cambiada se nota."
@@ -99,5 +98,6 @@ echo "7. Avisos que salieron:"
 python3 - "$D/avisos.jsonl" <<'P'
 import json, sys
 for l in open(sys.argv[1]):
-    a = json.loads(l); print("   %-9s %s" % (a["nivel"], a["causa"].split(":")[0]))
+    a = json.loads(l); print("   %-9s %-12s %s" % (a["nivel"], a["causa"].split(":")[0], a["agente"]))
+    if a["nivel"] == "decision": print("            " + a["texto"])
 P
