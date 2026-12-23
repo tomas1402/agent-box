@@ -9,7 +9,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 no() { echo "publicar: $*" >&2; exit 1; }
 # Autores y mensajes los escribe cualquiera: sin esto un commit podria borrar su linea de la pantalla.
-limpio() { LC_ALL=C tr -d '\000-\010\013-\037\177'; }
+limpio() { LC_ALL=C tr -d '\000-\010\013-\037\177' | LC_ALL=C sed $'s/\xc2[\x80-\x9f]//g'; }
 V=${1:-}
 DESDE=${2:-}
 FIRMA=agent-box-release
@@ -42,18 +42,23 @@ if [ -z "$DESDE" ]; then
   if [ -f "$tmp/antes/manifest.json.sig" ] && firmado "$tmp/antes/manifest.json"; then
     DESDE=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["commit"])' "$tmp/antes/manifest.json")
   else
-    no "la ultima version publicada no esta firmada con tu llave. Si es la primera que firmas, pasa el commit desde el que revisar: $0 $V <commit>"
+    no "la ultima version publicada no esta firmada con tu llave. Si ya firmaste alguna, es una senal de alarma: no sigas. Si es la primera, pasa el commit desde el que revisar: $0 $V <commit>"
   fi
 fi
 base=$(git rev-parse -q --verify "$DESDE^{commit}") || no "no encuentro el commit $DESDE"
 [ "$base" != "$commit" ] || no "no hay nada nuevo desde $base"
 git merge-base --is-ancestor "$base" "$commit" || no "$base no es anterior a $V"
 
-echo "Entra en $V (commit $commit), desde $base:"
+# Un filtro cambia los archivos al sacarlos: se firmaria algo distinto de lo que se mostro.
+if git grep -qE 'filter|working-tree-encoding|ident' "$commit" -- ':(icase,glob)**/.gitattributes'; then
+  no "el .gitattributes de $V usa filtros: no se puede firmar"
+fi
+
+echo "Entra en $V (commit $commit), desde $(git describe --tags --always "$base") ($base):"
 git --no-pager log --format='  %h %an: %s' "$base..$commit" | limpio
 echo "Archivos que cambian:"
-git --no-pager -c core.quotePath=true diff --no-ext-diff --stat=120 "$base" "$commit" | limpio
-echo "Para ver el detalle: git diff $base $commit"
+git --no-pager -c core.quotePath=true diff --text --no-textconv --no-ext-diff --stat=120 "$base" "$commit" | limpio
+echo "Para ver el detalle: git diff --text --no-textconv --no-ext-diff $base $commit"
 echo "Los nodos con actualizacion automatica la instalan solos, como root."
 printf 'Para firmarla y publicarla escribi %s: ' "$V"
 read -r ok || true

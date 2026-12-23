@@ -129,7 +129,7 @@ Si una version necesita algo de eso, sus notas lo dicen y va con `install.sh`.
 **En quien confia**: en las llaves de `/etc/agent-box/firmantes`, no en la cuenta de GitHub. Se firma
 el `manifest.json`, que trae la version y el sha256 de cada paquete. Una version sin firma, o firmada
 con otra llave, no se instala, y sin ese archivo no se instala ninguna. Quien tome la cuenta puede
-frenar las versiones nuevas; para meter algo suyo necesita que lo apruebes al firmar. Si mantenes tu propio fork, usa tu llave.
+frenar las versiones nuevas, o dejar a un nodo atrasado en una vieja que vos firmaste; para meter algo suyo necesita que lo apruebes al firmar. Si mantenes tu propio fork, usa tu llave.
 
 La llave se crea una vez, **con clave** y en la maquina de quien publica (nunca en GitHub ni en un
 nodo):

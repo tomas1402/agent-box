@@ -1,5 +1,6 @@
 """ops/publicar.sh: firma lo que hay en el tag, y solo si esta en main, con tests en verde y confirmado."""
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -143,8 +144,27 @@ class Publicar(unittest.TestCase):
 
     def test_no_publica_si_la_firma_no_verifica(self):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(self.d / "ajena")], check=True)
-        (self.d / "llave.pub").write_text((self.d / "ajena.pub").read_text())
-        self.no_publica("")
+        falso = self.d / "bin" / "ssh-keygen"
+        falso.write_text(f"""#!/bin/sh
+if [ "$2" = sign ]; then exec {shutil.which("ssh-keygen")} -Y sign -f {self.d / "ajena"} -n agent-box-release manifest.json; fi
+exec {shutil.which("ssh-keygen")} "$@"
+""")
+        falso.chmod(0o755)
+        self.no_publica("la firma no verifica")
+
+    def test_base_que_no_sirve(self):
+        self.no_publica("no hay nada nuevo", desde="v0.2.0")
+        self.git("checkout", "-q", "-b", "otra", "v0.1.0")
+        self.commit("de costado")
+        self.no_publica("no es anterior", desde="HEAD")
+
+    def test_filtros_de_git(self):
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub" / ".gitattributes").write_text("fuente.txt filter=lfs\n")
+        self.commit("con filtro")
+        self.git("tag", "v0.3.0")
+        self.git("push", "-q", "origin", "main", "v0.3.0")
+        self.no_publica("usa filtros", "v0.3.0")
 
     def test_sin_confirmar(self):
         self.no_publica("cancelado", confirma="si")
