@@ -143,6 +143,23 @@ type Nodo struct {
 	// AlertaPct: uso de la memoria a partir del cual no entra una suite nueva.
 	// 0 usa AlertaPorDefectoPct.
 	AlertaPct int
+	// NoWait: if it does not fit right now, Admitir returns "sin_lugar" without queueing,
+	// and it never goes ahead of a queued gate.
+	NoWait bool
+}
+
+// ExternalPrefix marks a reservation that is not a gate: ":" cannot be part of a work item id.
+const ExternalPrefix = "ext:"
+
+// gatesOnly counts the running tickets that take a parallel-gate slot.
+func gatesOnly(running []ticket) int {
+	n := 0
+	for _, t := range running {
+		if !strings.HasPrefix(t.WI, ExternalPrefix) {
+			n++
+		}
+	}
+	return n
 }
 
 func (n Nodo) margen() int {
@@ -296,7 +313,7 @@ func (n Nodo) reservado(ctx context.Context, corr []ticket) int {
 
 func (n Nodo) foto(ctx context.Context, corr, cola []ticket) Capacidad {
 	total, disp, fuente := n.memoria()
-	c := Capacidad{MemTotalMB: total, GatesCorriendo: len(corr), Cola: len(cola), MargenMB: n.margen(), Slots: n.slots(), Fuente: fuente}
+	c := Capacidad{MemTotalMB: total, GatesCorriendo: gatesOnly(corr), Cola: len(cola), MargenMB: n.margen(), Slots: n.slots(), Fuente: fuente}
 	if fuente == "presupuesto" {
 		// Sin memoria real: lo disponible es el presupuesto menos lo pedido por los que corren.
 		pedido := 0
@@ -397,12 +414,16 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		}
 		caliente := usoPct(c) >= n.alertaPct()
 		entraMem := c.LibresMB >= necesitaMB && !caliente
-		entraCPU := len(corr) < c.Slots
+		// An external reservation holds memory but takes no gate slot.
+		entraCPU := n.NoWait || gatesOnly(corr) < c.Slots
 		// El primero de la cola pasa. Un gate liviano se cuela si entra y deja lugar para
 		// el primero de la cola; uno pesado espera su turno siempre.
 		turno := pos == 1 || len(cola) == 0
 		if !turno && !pesado && c.LibresMB-necesitaMB >= cola[0].NecesitaMB {
 			turno = true
+		}
+		if n.NoWait {
+			turno = len(cola) == 0
 		}
 		if entraMem && entraCPU && turno {
 			t := ticket{WI: id, Gate: gate, NecesitaMB: necesitaMB, Pid: n.pid(), Desde: n.ahora().Format(time.RFC3339)}
@@ -424,9 +445,13 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		case !entraMem:
 			motivo = fmt.Sprintf("memoria: pide %s y hay %s libres", gb(necesitaMB), gb(maxInt(c.LibresMB, 0)))
 		case !entraCPU:
-			motivo = fmt.Sprintf("cpu: %d gates corriendo (tope %d)", len(corr), c.Slots)
+			motivo = fmt.Sprintf("cpu: %d gates corriendo (tope %d)", gatesOnly(corr), c.Slots)
 		default:
 			motivo = "turno: hay gates antes en la cola"
+		}
+		if n.NoWait {
+			soltarLock()
+			return nil, &Error{Codigo: "sin_lugar", Mensaje: motivo}
 		}
 		if miTicket == "" {
 			t := ticket{WI: id, Gate: gate, NecesitaMB: necesitaMB, Pid: n.pid(), Desde: inicio.Format(time.RFC3339), Motivo: motivo}

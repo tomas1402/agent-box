@@ -84,6 +84,9 @@ Verbos
   conciliar --wi ID deja listo un WI con gates verdes que freno al salir y cuyo PR ya existe
   comentar --wi ID --informe JSON
                     vuelve a dejar el comentario de un publicar
+  reserve --id ID --mem-mb N --status-file PATH -- CMD [ARGS...]
+                    runs CMD on the host while holding N MB of the node's admission budget.
+                    Never waits: with no room CMD does not run (exit 75)
   version
 
 Los verbos que crean, borran o publican (caja alta, caja baja, preparar, publicar, quemar,
@@ -136,13 +139,17 @@ func globalesAdelante(fs *flag.FlagSet, args []string) []string {
 	var adelante, resto []string
 	for i := 0; i < len(args); i++ {
 		a := args[i]
+		if a == "--" { // what follows belongs to another command
+			resto = append(resto, args[i:]...)
+			break
+		}
 		nombre := strings.TrimLeft(a, "-")
 		valor := false
 		if j := strings.IndexByte(nombre, '='); j >= 0 {
 			nombre, valor = nombre[:j], true
 		}
 		f := fs.Lookup(nombre)
-		if !strings.HasPrefix(a, "-") || a == "--" || f == nil {
+		if !strings.HasPrefix(a, "-") || f == nil {
 			resto = append(resto, a)
 			continue
 		}
@@ -288,6 +295,9 @@ func Ejecutar(args []string, stdout, stderr io.Writer) int {
 	}
 
 	switch rest[0] {
+	case "reserve":
+		nodoCap.Mem = nodeMemory
+		return runReserve(ctx, *nodoCap, rest[1:], stdout, stderr)
 	case "caja":
 		if len(rest) >= 2 && rest[1] == "baja" {
 			sub := flag.NewFlagSet("baja", flag.ContinueOnError)

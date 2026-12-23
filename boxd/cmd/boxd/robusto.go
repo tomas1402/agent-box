@@ -13,7 +13,7 @@ import (
 
 // capacidades dice qué entiende este binario, para que el plugin de avisos y los
 // scripts de deploy sepan si ya corre la versión con los campos nuevos del latido.
-var capacidades = []string{"preflight", "fallo", "capacidad", "cola", "enfriar", "quemar", "harness", "quieta"}
+var capacidades = []string{"preflight", "fallo", "capacidad", "cola", "enfriar", "quemar", "harness", "quieta", "reserve"}
 
 // rutaMeminfo y rutaBoxEnv se cambian en los tests.
 var (
