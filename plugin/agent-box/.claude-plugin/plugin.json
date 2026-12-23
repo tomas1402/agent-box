@@ -1,6 +1,6 @@
 {
   "name": "agent-box",
   "version": "0.1.0",
-  "description": "Operar la box de agentes (nodos como nodo-a y nodo-b) desde Claude Code: envoltorio de boxctl.",
+  "description": "Operate the agent box (nodes such as nodo-a and nodo-b) from Claude Code: a wrapper around boxctl.",
   "author": {"name": "agent-box"}
 }

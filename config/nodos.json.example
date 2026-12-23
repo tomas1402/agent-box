@@ -1,5 +1,5 @@
 {
-  "_comentario": "Va en ~/.config/agent-box/nodos.json de la maquina del operador. ssh = alias de ~/.ssh/config del usuario admin del nodo (no el de agent). Con una VPN tipo Tailscale, HostName = nombre MagicDNS. Opcional por nodo: \"perfil\" (perfil de memoria de boxd; por defecto el nombre del nodo).",
+  "_comentario": "Goes in ~/.config/agent-box/nodos.json on the operator's machine. ssh = ~/.ssh/config alias of the node's admin user (not agent's). With a VPN such as Tailscale, HostName = MagicDNS name. Optional per node: \"perfil\" (boxd memory profile; defaults to the node name).",
   "nodos": [
     {"nombre": "nodo-a", "ssh": "nodo-a-admin", "orcaEnvironment": "nodo-a", "habilitado": true},
     {"nombre": "nodo-b", "ssh": "nodo-b-admin", "orcaEnvironment": "nodo-b", "habilitado": false}

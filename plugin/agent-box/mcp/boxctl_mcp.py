@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Servidor MCP (stdio) de la box de agentes: envoltorio fino de `boxctl --json`.
+"""MCP server (stdio) for the agent box: a thin wrapper around `boxctl --json`.
 
-No tiene logica propia: cada tool arma argv, llama a boxctl y devuelve el sobre JSON tal cual
-(structuredContent) y como texto. Los errores del contrato vuelven con isError=true y el codigo.
+It has no logic of its own: each tool builds argv, calls boxctl and returns the JSON envelope as is
+(structuredContent) and as text. Contract errors come back with isError=true and the code.
 
-El recorrido de un work item (alta, paso, veredicto, publicar) no está acá a propósito: lo
-impone `boxd` por CLI, con exit code. Un tool que reimplementara esas etapas podría saltearlas.
+A work item's path (create, step, verdict, publish) is deliberately not here: `boxd` enforces it
+through the CLI, with exit codes. A tool that reimplemented those stages could skip them.
 
-A proposito NO expone verbos destructivos (caja-reiniciar, limpiar --aplicar, firewall aplicar/
-quitar, worker baja --aplicar): esos los corre un humano o un agente con OK explicito de quien opera,
-por la CLI. `worker_alta` crea solo con aplicar=true.
+Destructive verbs (box-restart, clean --apply, firewall apply/remove, worker remove --apply) are
+deliberately NOT exposed: a human, or an agent with the operator's explicit OK, runs them from the
+CLI. `worker_alta` (create a worker) only creates with aplicar=true (apply).
 
-Transporte: JSON-RPC 2.0, un mensaje por linea en stdin/stdout (MCP stdio). Sin dependencias.
-BOXCTL = ruta a boxctl (default: `boxctl` del PATH).
+Transport: JSON-RPC 2.0, one message per line on stdin/stdout (MCP stdio). No dependencies.
+BOXCTL = path to boxctl (default: `boxctl` from PATH).
 """
 from __future__ import annotations
 
@@ -24,41 +24,41 @@ import sys
 PROTOCOLO = "2025-06-18"
 BOXCTL = os.environ.get("BOXCTL", "boxctl")
 
-NODO = {"type": "string", "description": "nodo de nodos.json (p. ej. nodo-a, nodo-b)"}
+NODO = {"type": "string", "description": "node from nodos.json (e.g. nodo-a, nodo-b)"}
 TOOLS = {
     "box_estado": {
-        "description": "Estado de un nodo: host, caja, capacidad (workersCaben, suitesCaben), deriva de config.",
+        "description": "Status of one node: host, box, capacity (workersCaben, suitesCaben), config drift.",
         "inputSchema": {"type": "object", "properties": {"nodo": NODO}, "required": ["nodo"]},
         "argv": lambda a: ["--nodo", a["nodo"], "estado"],
     },
     "box_nodos": {
-        "description": "Estado de todos los nodos del pool en una sola llamada.",
+        "description": "Status of all the pool's nodes in a single call.",
         "inputSchema": {"type": "object", "properties": {}},
         "argv": lambda a: ["nodos"],
     },
     "box_suites": {
-        "description": "Cola de suites de test del nodo: slots por RAM, ocupados y libres.",
+        "description": "The node's test suite queue: slots by RAM, busy and free.",
         "inputSchema": {"type": "object", "properties": {"nodo": NODO}, "required": ["nodo"]},
         "argv": lambda a: ["--nodo", a["nodo"], "suites"],
     },
     "box_limpiar_plan": {
-        "description": "Dry-run de la poda: worktrees por balde y cuales serian podables. No borra nada.",
+        "description": "Dry run of pruning: worktrees by bucket and which would be prunable. Deletes nothing.",
         "inputSchema": {"type": "object", "properties": {"nodo": NODO}, "required": ["nodo"]},
         "argv": lambda a: ["--nodo", a["nodo"], "limpiar"],
     },
     "box_logs": {
-        "description": "Ultimas operaciones auditadas del nodo (JSON por linea).",
+        "description": "The node's latest audited operations (JSON per line).",
         "inputSchema": {"type": "object", "properties": {"nodo": NODO, "n": {"type": "integer", "default": 30}},
                         "required": ["nodo"]},
         "argv": lambda a: ["--nodo", a["nodo"], "logs", "-n", str(int(a.get("n", 30)))],
     },
     "box_workers": {
-        "description": "Workers (worktrees de Orca) de todos los nodos con el estado de sus agentes.",
+        "description": "Workers (Orca worktrees) of all nodes with the status of their agents.",
         "inputSchema": {"type": "object", "properties": {}},
         "argv": lambda a: ["worker", "lista"],
     },
     "box_worker_alta": {
-        "description": "Elige nodo por capacidad y crea el worktree en Orca. Sin aplicar=true solo devuelve el plan.",
+        "description": "Picks a node by capacity and creates the worktree in Orca. Without aplicar=true (apply) it only returns the plan.",
         "inputSchema": {"type": "object", "properties": {
             "repo": {"type": "string"}, "rama": {"type": "string"}, "wi": {"type": "string"},
             "nodo": {"type": "string", "default": "auto"}, "base": {"type": "string", "default": "origin/main"},
@@ -75,7 +75,7 @@ def llamar(argv: list[str]) -> tuple[dict, bool]:
     try:
         r = subprocess.run([BOXCTL, "--json", *argv], capture_output=True, text=True, timeout=600)
     except FileNotFoundError:
-        return {"ok": False, "error": {"codigo": "dependencia_faltante", "mensaje": f"no se encontro {BOXCTL}"}}, True
+        return {"ok": False, "error": {"codigo": "dependencia_faltante", "mensaje": f"{BOXCTL} not found"}}, True
     try:
         sobre = json.loads(r.stdout)
     except ValueError:
