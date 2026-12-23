@@ -280,6 +280,19 @@ func (n Nodo) escribir(sub, nombre string, t ticket) (string, error) {
 	return p, os.Rename(p+".tmp", p)
 }
 
+// PrefijoAgente marca el ticket de un turno: ":" no puede ser parte de un id de WI.
+const PrefijoAgente = "agente:"
+
+func soloGates(corr []ticket) int {
+	n := 0
+	for _, t := range corr {
+		if !strings.HasPrefix(t.WI, PrefijoAgente) {
+			n++
+		}
+	}
+	return n
+}
+
 // reservado suma, de los gates que corren, lo que pidieron y todavía no usan.
 func (n Nodo) reservado(ctx context.Context, corr []ticket) int {
 	suma := 0
@@ -299,7 +312,7 @@ func (n Nodo) reservado(ctx context.Context, corr []ticket) int {
 
 func (n Nodo) foto(ctx context.Context, corr, cola []ticket) Capacidad {
 	total, disp, fuente := n.memoria()
-	c := Capacidad{MemTotalMB: total, GatesCorriendo: len(corr), Cola: len(cola), MargenMB: n.margen(), Slots: n.slots(), Fuente: fuente}
+	c := Capacidad{MemTotalMB: total, GatesCorriendo: soloGates(corr), Cola: len(cola), MargenMB: n.margen(), Slots: n.slots(), Fuente: fuente}
 	if fuente == "presupuesto" {
 		// Sin memoria real: lo disponible es el presupuesto menos lo pedido por los que corren.
 		pedido := 0
@@ -400,7 +413,8 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		}
 		caliente := usoPct(c) >= n.alertaPct()
 		entraMem := c.LibresMB >= necesitaMB && !caliente
-		entraCPU := len(corr) < c.Slots
+		// Un turno de agente tiene su propio tope: reserva memoria pero no ocupa lugar de gates.
+		entraCPU := n.SinEspera || soloGates(corr) < c.Slots
 		// El primero de la cola pasa. Un gate liviano se cuela si entra y deja lugar para
 		// el primero de la cola; uno pesado espera su turno siempre.
 		turno := pos == 1 || len(cola) == 0
@@ -430,7 +444,7 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 		case !entraMem:
 			motivo = fmt.Sprintf("memoria: pide %s y hay %s libres", gb(necesitaMB), gb(maxInt(c.LibresMB, 0)))
 		case !entraCPU:
-			motivo = fmt.Sprintf("cpu: %d gates corriendo (tope %d)", len(corr), c.Slots)
+			motivo = fmt.Sprintf("cpu: %d gates corriendo (tope %d)", soloGates(corr), c.Slots)
 		default:
 			motivo = "turno: hay gates antes en la cola"
 		}

@@ -267,3 +267,30 @@ func TestSinEsperaNoHaceColaNiPasaDelante(t *testing.T) {
 	}
 	soltar()
 }
+
+func TestUnTurnoDeAgenteNoOcupaLugarDeGates(t *testing.T) {
+	disp := 9000
+	n := nodoDePrueba(t, &disp, map[int]bool{1: true})
+	n.Pid, n.Slots, n.MaxEspera = 1, 1, time.Second
+	a := n
+	a.SinEspera = true
+	turno, err := a.Admitir(context.Background(), PrefijoAgente+"a", "turno", 3000, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer turno()
+	if c := n.Foto(context.Background()); c.GatesCorriendo != 0 || c.ReservadoMB != 3000 {
+		t.Fatalf("reserva memoria y no cuenta como gate: %+v", c)
+	}
+	gate, err := n.Admitir(context.Background(), "123", "test", 1000, nil)
+	if err != nil {
+		t.Fatal("el turno no puede dejar sin lugar a un gate: ", err)
+	}
+	// Con el lugar de gates tomado, un turno igual entra.
+	otro, err := a.Admitir(context.Background(), PrefijoAgente+"b", "turno", 100, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otro()
+	gate()
+}
