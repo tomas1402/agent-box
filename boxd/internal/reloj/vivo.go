@@ -118,6 +118,18 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 	if v.rob != nil {
 		necesita = Necesidad(*v.w, nombre, v.rob.BurstMB, v.rob.PisoMB, v.rob.Picos)
 		tope, origen = v.rob.tope()
+		// What was learned never asks for more than the node can give once its gates end: it would
+		// wait forever at the head of the queue. What the harness declares is respected.
+		if v.rob.Nodo != nil {
+			if r := v.rob.Nodo.reachable(ctx); r > 0 && (tope <= 0 || r < tope) {
+				if base := Necesidad(*v.w, nombre, v.rob.BurstMB, v.rob.PisoMB, Picos{}); necesita > r {
+					necesita = minEntero(necesita, maxInt(base, r))
+				}
+				if necesita <= r {
+					tope, origen = r, "what the node has free with no gate running"
+				}
+			}
+		}
 		if tope > 0 && necesita > tope {
 			necesita = tope
 		}
@@ -142,12 +154,15 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 		// La caja murió durante el gate: se levanta ya, haya reintento o no. Si no, los
 		// gates que siguen (y el agente) encuentran "container is not running".
 		var rearranque error
-		if r.muerta && r.noCorrio == "" {
+		if r.muerta && r.noCorrio == "" && !r.killed {
 			rearranque = v.rearrancar(ctx, nombre, r.fin)
 		}
 		causa, tests := ClasificarGate(r.exit, r.cola, r.oom)
 		if r.admision != nil || r.sinTecho {
 			causa = CausaMemoria
+		}
+		if r.killed {
+			causa, tests = CausaDetenida, nil
 		}
 		// El plazo confirmado por boxd gana, aunque además haya habido un OOM: un gate que
 		// ya gastó su plazo entero no se vuelve a correr.
@@ -157,7 +172,7 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 		// El mismo rojo que ya tenía la base no es un fallo de esta caja. Pero lo que es del
 		// nodo (memoria, plazo, caja muerta, gate que no corrió, reporte que falta) no se
 		// tapa con la base: ese exit no dice nada del código.
-		delNodo := causa == CausaMemoria || causa == CausaTimeout || r.muerta || r.noCorrio != "" || reSinReporte.MatchString(r.cola)
+		delNodo := causa == CausaMemoria || causa == CausaTimeout || r.muerta || r.killed || r.noCorrio != "" || reSinReporte.MatchString(r.cola)
 		if delNodo {
 			if v.delNodo == nil {
 				v.delNodo = map[string]bool{}
@@ -221,6 +236,8 @@ func (v *vivo) Run(ctx context.Context, dir, nombre, cmd string) (int, string, e
 			if causa == CausaTimeout {
 				f.Diagnostico += ". It also exceeded its time limit: not retrying"
 			}
+		case causa == CausaDetenida:
+			f.Diagnostico = "The box was stopped or removed during gate " + nombre + ": it is not a lack of memory and boxd neither restarts it nor retries"
 		default:
 			f.Diagnostico = Diagnosticar(*f, libres)
 			if r.muerta {
@@ -282,6 +299,8 @@ type corridaGate struct {
 	// muerta: docker dice que el contenedor no corre. fin: cómo terminó.
 	muerta bool
 	fin    FinCaja
+	// killed: someone stopped or removed the box during the gate, and nothing says it ran out of memory.
+	killed bool
 }
 
 func noCorrio(motivo string) corridaGate {
@@ -427,7 +446,8 @@ func (v *vivo) uno(ctx context.Context, dir, nombre, cmd string, plazo time.Dura
 			// llegó a mostrarla (o alguien ya lo arrancó de nuevo).
 			r.muerta, r.fin = true, FinCaja{Estado: "exited", OOMKilled: ev.OOM, Exit: ev.Exit, PorEventos: true}
 		}
-		if (r.muerta && r.fin.OOM()) || ev.OOM || (ev.Murio && ev.Exit == 137) {
+		r.killed = ev.Killed && !ev.OOM && !r.fin.OOMKilled && !r.oom
+		if !r.killed && ((r.muerta && r.fin.OOM()) || ev.OOM || (ev.Murio && ev.Exit == 137)) {
 			r.oom = true
 		}
 	}
@@ -473,6 +493,13 @@ func (v *vivo) forenseTrasElGate(ctx context.Context, sensor Sensor, desde time.
 			}
 		}
 		if ev.OOM || ev.Murio || (ok && !f.Corre()) {
+			// inspect can show the death before its events were read: they say whether someone
+			// took the box down.
+			if cron != nil && !ev.OOM && !ev.Murio {
+				if e, eok := cron.Eventos(ctx, id, desde, time.Now()); eok {
+					ev = e
+				}
+			}
 			return f, ok, ev
 		}
 		select {

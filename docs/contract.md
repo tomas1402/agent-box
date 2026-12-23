@@ -191,7 +191,7 @@ have it, and the consumer can degrade without guessing.
 | `datos.capacidad.libresMb`, `margenMb`, `slots`, `fuente` | int, int, int, string | What a new gate can ask for now (`available - margin - reserved`), the margin, the cap on concurrent gates and where the memory figure comes from (`meminfo` or `presupuesto`, budget). |
 | `cajas[].fallo` | object or absent | The box's last red gate (failure). Cleared when that gate passes. |
 | `fallo.gate` | string | Gate name (`setup:N` for the setup step of `prepare`). |
-| `fallo.causa` | string | Cause: `memoria` (memory), `red` (network), `timeout`, `credencial` (credential), `codigo` (code) or `desconocida` (unknown). |
+| `fallo.causa` | string | Cause: `memoria` (memory), `red` (network), `timeout`, `credencial` (credential), `codigo` (code), `detenida` (the box was stopped or removed during the gate) or `desconocida` (unknown). |
 | `fallo.diagnostico` | string | One line for a person. A gate that died from memory starts with `oom (gate X, limit Y MB)`. |
 | `fallo.salida` | string | Last 60 lines of output, with credentials masked (URL with a user, JWT, `key=value`, `Bearer`, long strings without `/`). |
 | `fallo.exit` | int | Exit code of the last attempt (-1 if it could not be run; 1 if there was no memory in the queue). |

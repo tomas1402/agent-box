@@ -1,9 +1,12 @@
 package reloj
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -48,7 +51,16 @@ func (p Picos) ruta() string { return filepath.Join(p.Dir, "picos.json") }
 func claveGate(w WI, gate string) string {
 	repo := w.Tracker.Repo
 	if repo == "" {
-		repo = "-"
+		// Without a repo, the project's own gates tell it apart: what one project learns does not
+		// move another. Gates a single box adds (repro, journeys) are left out.
+		h := sha256.New()
+		for _, g := range w.Gates {
+			if !g.Hard || strings.HasPrefix(g.Nombre, "viaje:") {
+				continue
+			}
+			fmt.Fprintf(h, "%q %q\n", g.Nombre, g.Cmd)
+		}
+		repo = fmt.Sprintf("-%x", h.Sum(nil)[:4])
 	}
 	return repo + "|" + gate
 }

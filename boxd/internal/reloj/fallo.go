@@ -16,6 +16,8 @@ const (
 	CausaCredencial  = "credencial"
 	CausaCodigo      = "codigo"
 	CausaDesconocida = "desconocida"
+	// CausaDetenida: the box was stopped or removed from outside while the gate ran.
+	CausaDetenida = "detenida"
 )
 
 // LineasFallo es cuánto de la salida de un gate rojo queda en el estado.

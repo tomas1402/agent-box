@@ -148,6 +148,9 @@ type Nodo struct {
 	NoWait bool
 }
 
+// aloneMax is how long the first gate in the queue waits for memory with nothing else running.
+const aloneMax = 10 * time.Minute
+
 // ExternalPrefix marks a reservation that is not a gate: ":" cannot be part of a work item id.
 const ExternalPrefix = "ext:"
 
@@ -332,6 +335,28 @@ func (n Nodo) foto(ctx context.Context, corr, cola []ticket) Capacidad {
 	return c
 }
 
+// reachable is what a gate could get once the gates running now end: available memory plus what
+// their boxes use, minus the margin. 0 without real memory figures.
+func (n Nodo) reachable(ctx context.Context) int {
+	if n.Dir == "" {
+		return 0
+	}
+	_, avail, source := n.memoria()
+	if source != "meminfo" {
+		return 0
+	}
+	for _, t := range n.leer("corriendo") {
+		used := t.NecesitaMB
+		if n.Sensor != nil && !strings.HasPrefix(t.WI, ExternalPrefix) {
+			if u, ok := n.Sensor.UsoMB(ctx, t.WI); ok {
+				used = u
+			}
+		}
+		avail += used
+	}
+	return maxInt(avail-n.margen(), 0)
+}
+
 // Foto lee la capacidad sin admitir nada.
 func (n Nodo) Foto(ctx context.Context) Capacidad {
 	if n.Dir == "" {
@@ -388,6 +413,7 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 	pesado := necesitaMB >= n.pesado()
 	inicio := n.ahora()
 	miTicket := ""
+	var alone time.Time
 	var ultimo EnCola
 	salirDeCola := func() {
 		if miTicket != "" {
@@ -486,6 +512,19 @@ func (n Nodo) Admitir(ctx context.Context, id, gate string, necesitaMB int, avis
 			avisar(&x)
 		}
 		ultimo = ahora
+		// First in line, nothing running and still no room: no gate is going to free memory. It
+		// leaves the queue instead of holding everyone behind.
+		if pos == 1 && len(corr) == 0 && !entraMem {
+			if alone.IsZero() {
+				alone = n.ahora()
+			}
+			if n.ahora().Sub(alone) >= aloneMax {
+				salirDeCola()
+				return nil, &Error{Codigo: "no_entra", Mensaje: fmt.Sprintf("gate %s asks for %s and, with no gate running for %d min, the node has only %s free", gate, gb(necesitaMB), int(aloneMax/time.Minute), gb(maxInt(c.LibresMB, 0)))}
+			}
+		} else {
+			alone = time.Time{}
+		}
 		if n.ahora().Sub(inicio) >= maxEspera {
 			salirDeCola()
 			return nil, &Error{Codigo: "cola_vencida", Mensaje: fmt.Sprintf("waited %d min in the node queue: gate %s asks for %s and the node has %s free", int(maxEspera/time.Minute), gate, gb(necesitaMB), gb(maxInt(c.LibresMB, 0)))}
